@@ -8,7 +8,9 @@
 //  got      { campagne: nombre } recompenses reclamees par l'extension ; full { campagne: date } toutes
 //  seen     { campagne: date } ses drops ont ete vus en cours ; slugs { jeu: slug Twitch }
 //  hold     pas d'ouverture avant cette date ; reading { id, at } onglet de lecture des campagnes
-//  readFail { at, why } derniere lecture ratee ; lost { at, reading } Chrome vient de redemarrer
+//  readFail { at, why } derniere lecture ratee ; lost { at, had, reading } Chrome vient de redemarrer
+//  tried    { campagne: { tries, fails } } garde quand on quitte un jeu puis qu'on y revient
+//  waiting  l'utilisateur regarde l'onglet du farm : la suite attend qu'il le quitte
 //  urgentAt derniere bascule vers une campagne plus pressee ; seq  numero de la derniere recherche
 const CAMPAIGNS_URL = 'https://www.twitch.tv/drops/campaigns';
 const FARM_SHOW_MS = 5000;                   // duree d'affichage de la chaine, le temps que la video demarre
@@ -40,8 +42,9 @@ function farmQueue(fn) {
       now: Date.now(), settings: data.settings || {}, stats: data.stats || {},
       list: data.campaigns && Array.isArray(data.campaigns.list) ? data.campaigns.list : null,
       listAt: data.campaigns ? data.campaigns.ts : 0, inventoryRead: data.inventoryRead || 0,
-      farm: { none: {}, aside: {}, done: {}, full: {}, got: {}, seen: {}, slugs: {}, ...(data.farm || {}) }
+      farm: { none: {}, aside: {}, done: {}, full: {}, got: {}, tried: {}, seen: {}, slugs: {}, ...(data.farm || {}) }
     };
+    await checkRestart(ctx);
     ctx.games = TAFarm.sanitizeGames(ctx.settings.games);
     ctx.on = farmWanted(ctx.settings);
     await fn(ctx);
@@ -51,11 +54,21 @@ function farmQueue(fn) {
   farmChain = run.catch(() => {});
   return run;
 }
+// Premiere passe depuis le demarrage de Chrome (la memoire de session est vide) : les numeros
+// d'onglet notes ne valent plus rien. Verifie ici, car l'alarme peut passer avant onStartup.
+async function checkRestart({ farm: f, now }) {
+  const { farmSession } = await chrome.storage.session.get('farmSession');
+  if (farmSession) return;
+  await chrome.storage.session.set({ farmSession: true });
+  if (f.tab != null || f.reading) f.lost = { at: now, had: f.tab != null, reading: !!f.reading };
+  f.cur = null; f.tab = null; f.reading = null; f.hold = 0;
+}
 function farmWanted(s) { return !!s && s.enabled !== false && s.autoFarm === true && TAFarm.sanitizeGames(s.games).length > 0; }
 function farmTick() { return farmQueue(farmStep).catch(() => {}); }
 
 async function farmStep(ctx) {
   const { farm: f, now } = ctx;
+  f.waiting = false;
   if (f.reading && now - f.reading.at > FARM_READ_MAX_MS) await endReading(f, { at: now, why: 'unreadable' });
   if (!ctx.on) { f.cur = null; f.hold = 0; f.lost = null; return; }
   if (f.lost) {
@@ -67,7 +80,14 @@ async function farmStep(ctx) {
   // Menage : ce qui concerne une campagne disparue ou un delai passe.
   const ids = new Set(ctx.list.map((c) => c.id));
   for (const k in f.done) if (!ids.has(k) || now - f.done[k] > FARM_DONE_MS) delete f.done[k];
-  for (const o of [f.seen, f.got, f.full]) for (const k in o) if (!ids.has(k)) delete o[k];
+  for (const o of [f.seen, f.got, f.full, f.tried]) for (const k in o) if (!ids.has(k)) delete o[k];
+  // Declaree finie, mais l'inventaire montre encore un de ses drops bien apres : elle ne l'est pas.
+  for (const c of ctx.list) {
+    const at = f.full[c.id] || f.done[c.id];
+    if (at && (ctx.stats.inProgressTs || 0) > at + 10 * 60 * 1000 && (ctx.stats.inProgress || []).some((d) => TAFarm.key(d.game) === TAFarm.key(c.game) && TAFarm.key(d.campaign) === TAFarm.key(c.name))) {
+      delete f.full[c.id]; delete f.done[c.id]; delete f.got[c.id];
+    }
+  }
   for (const k in f.aside) if (f.aside[k].until <= now) delete f.aside[k];
   for (const k in f.none) if (now - f.none[k] > TAFarm.OFFLINE_RETRY_MS) delete f.none[k];
   if (f.cur && !ctx.games.some((g) => TAFarm.key(g) === f.cur.key)) f.cur = null;   // jeu retire de la liste
@@ -86,6 +106,7 @@ async function closeFarmTab(f) {
   if (tab && tab.active) return;
   if (tab && isOurs(tab, f)) await chrome.tabs.remove(tab.id).catch(() => {});
   f.tab = null;
+  f.last = null;
 }
 // Drop reclame : quand toutes les recompenses d'une campagne l'ont ete, elle est finie, sans attendre
 // que l'inventaire se vide. Le bandeau d'un stream ne nomme pas toujours la campagne : on ne compte
@@ -96,7 +117,7 @@ function farmClaim(msg) {
     const { farm: f, now } = ctx;
     const k = TAFarm.key(msg.game);
     const open = k ? (ctx.list || []).filter((c) => TAFarm.key(c.game) === k && c.end > now && c.start <= now) : [];
-    const camp = open.find((c) => msg.campaign && TAFarm.key(c.name) === TAFarm.key(msg.campaign)) || (open.length === 1 ? open[0] : null);
+    const camp = open.find((c) => msg.campaign && TAFarm.key(c.name) === TAFarm.key(msg.campaign)) || (!msg.campaign && open.length === 1 ? open[0] : null);
     if (!camp || camp.subs) return;
     f.got[camp.id] = (f.got[camp.id] || 0) + 1;
     if (f.got[camp.id] < camp.mins.length) return;
@@ -110,7 +131,7 @@ function farmClaim(msg) {
 // campagne) : on y passe. Si personne ne la diffuse, la passe suivante reprend le jeu quitte.
 async function switchToUrgent(ctx) {
   const { farm: f, now } = ctx;
-  if (farmBusy != null || now - (f.urgentAt || 0) < FARM_URGENT_MS) return;
+  if (farmBusy != null || f.cur.paused || now - (f.urgentAt || 0) < FARM_URGENT_MS) return;
   const { next, current } = TAFarm.plan({ games: ctx.games, campaigns: ctx.list, farm: f, stats: ctx.stats }, now);
   if (!next || !current || next.end >= current.end) return;
   const tab = await chrome.tabs.get(f.tab).catch(() => null);
@@ -121,12 +142,12 @@ async function switchToUrgent(ctx) {
 // Chrome redemarre et rouvre ses onglets sous d'autres numeros : on reprend le notre au lieu d'en
 // ouvrir un de plus a chaque demarrage, et on ferme la page Campagnes restee ouverte.
 async function recoverTabs(f, now) {
-  const { reading } = f.lost;
+  const { reading, had } = f.lost;
   f.lost = null;
-  const tabs = (await chrome.tabs.query({ url: 'https://www.twitch.tv/*' }).catch(() => [])).filter((t) => !t.active);
-  if (reading) for (const t of tabs) if (/^\/drops\/campaigns/.test(pathOf(t))) await chrome.tabs.remove(t.id).catch(() => {});
-  const mine = f.tab == null && tabs.find((t) => (f.last && isOnChannel(t, f.last.channel)) || /[?&]tawatch=1(&|$)/.test(t.url || ''));
-  if (mine) { f.tab = mine.id; f.shown = false; f.backAt = Math.max(now, mine.lastAccessed || 0); }
+  const tabs = (await chrome.tabs.query({ url: 'https://www.twitch.tv/*' }).catch(() => [])).filter((t) => !t.pinned);
+  if (reading) for (const t of tabs) if (!t.active && /^\/drops\/campaigns/.test(pathOf(t))) await chrome.tabs.remove(t.id).catch(() => {});
+  const mine = had && f.tab == null && tabs.find((t) => (f.last && isOnChannel(t, f.last.channel)) || /[?&]tawatch=1(&|$)/.test(t.url || ''));
+  if (mine) { f.tab = mine.id; f.shown = !!mine.active; f.backAt = Math.max(now, mine.lastAccessed || 0); }
 }
 
 // ---- Lecture de la page Campagnes, dans un onglet de fond referme aussitot.
@@ -157,24 +178,33 @@ async function handleCampaigns(msg, sender) {
 }
 
 // ---- Ouverture d'une chaine.
-// keep : { tries, fails } quand on change de chaine pour la meme campagne.
-async function openGame(ctx, row, keep) {
+// other : une AUTRE chaine pour la meme campagne.
+async function openGame(ctx, row, other) {
   const { farm: f, now } = ctx;
   const slug = TAUtil.own(f.slugs, row.key) || '';
   const last = f.last;
-  f.seq = (f.seq || 0) + 1;
-  const cur = { key: row.key, game: row.game, id: row.id, at: now, slug, channel: '', tries: [], fails: 0, ...keep, tok: String(f.seq), phase: 'search' };
+  const cur = { key: row.key, game: row.game, id: row.id, at: now, slug, channel: '', tries: [], fails: 0, ...TAUtil.own(f.tried, row.id), phase: 'search' };
   let tab = f.tab != null ? await chrome.tabs.get(f.tab).catch(() => null) : null;
   // Autre campagne du MEME jeu, chaine toujours en direct : on reste dessus.
-  if (tab && !keep && last && last.key === row.key) {
+  if (tab && !other && last && last.key === row.key) {
     const snap = await askTab(tab);
     if (snap && snap.playing && snap.channel === last.channel && (!snap.game || snap.game === slug)) {
       f.cur = { ...cur, phase: 'farm', channel: last.channel, watch0: watchedSec(ctx, slug) };
       return;
     }
   }
-  // L'onglet du farm est reutilise, sauf si l'utilisateur est dessus ou l'a emmene ailleurs.
-  if (tab && !isOurs(tab, f)) tab = null;
+  // L'utilisateur regarde ce stream : la suite attend, au lieu d'ouvrir une deuxieme chaine devant lui.
+  // "Passer ce jeu" (ctx.force) est sa demande : l'onglet change de chaine sous ses yeux.
+  const here = tab && (tab.id === farmShowing || (ctx.force && isOnChannel(tab, last && last.channel)));
+  if (tab && tab.active && !here) {
+    if (isOnChannel(tab, last && last.channel) || /^\/directory\//.test(pathOf(tab))) f.waiting = true;
+    else letGo(f, now);
+    return;
+  }
+  // L'onglet du farm est reutilise, sauf si l'utilisateur l'a emmene ailleurs.
+  if (tab && !here && !isOurs(tab, f)) tab = null;
+  f.seq = (f.seq || 0) + 1;
+  cur.tok = String(f.seq);
   const url = TAFarm.searchUrl(row.game, slug, cur.tries, cur.tok);
   if (tab) tab = await chrome.tabs.update(tab.id, { url }).catch(() => null);
   if (!tab) {
@@ -200,7 +230,7 @@ function handleFarmPick(msg, sender) {
     if (slug) f.slugs[f.cur.key] = slug;
     if (!channel) {
       // Rien n'avancait sur la chaine precedente, et pas d'autre : le jeu est mis de cote.
-      if (f.cur.fails) putAside(f, f.cur.key, now);
+      if (f.cur.fails) putAside(f, f.cur, now);
       else f.none[f.cur.key] = now;
       f.cur = null;
       await farmStep(ctx);
@@ -268,11 +298,17 @@ function touchedByUser(tab, f) { return tab.active || (tab.lastAccessed || 0) > 
 function isOurs(tab, f) {
   if (tab.id === farmShowing) return true;
   if (tab.active) return false;
-  return /^\/directory\//.test(pathOf(tab)) || isOnChannel(tab, f.cur && f.cur.channel) || isOnChannel(tab, f.last && f.last.channel) || !touchedByUser(tab, f);
+  return onSearch(tab, f.cur) || isOnChannel(tab, f.cur && f.cur.channel) || isOnChannel(tab, f.last && f.last.channel) || !touchedByUser(tab, f);
+}
+// Annuaire du jeu cherche, et pas un autre ou l'utilisateur se promene.
+function onSearch(tab, cur) {
+  const m = /^\/directory\/(game|category)\/([^/]+)/.exec(pathOf(tab));
+  return !!m && !!cur && cur.phase === 'search' && (m[2] === cur.slug || TAFarm.key(m[2]) === cur.key);
 }
 // L'utilisateur s'est servi de l'onglet pour autre chose : on le lui laisse.
-function letGo(f, now) { f.cur = null; f.tab = null; f.hold = now + FARM_HOLD_MS; }
-function putAside(f, key, now) {
+function letGo(f, now) { f.cur = null; f.tab = null; f.last = null; f.hold = now + FARM_HOLD_MS; }
+function putAside(f, { key, id }, now) {
+  delete f.tried[id];
   f.aside[key] = { until: now + FARM_ASIDE_MS, why: 'stuck' };
   delete f.slugs[key];                       // adresse du jeu peut-etre fausse : relue au prochain essai
 }
@@ -284,7 +320,7 @@ async function followCurrent(ctx) {
   if (!tab) { letGo(f, now); return; }                                              // ferme a la main
   if (cur.phase === 'search') {
     const path = pathOf(tab);
-    if (path && !/^\/directory\//.test(path) && !isOurs(tab, f)) { letGo(f, now); return; }
+    if (path && !isOurs(tab, f) && !onSearch(tab, cur)) { letGo(f, now); return; }
     if (now - cur.at > FARM_SEARCH_MAX_MS) { f.none[cur.key] = now; f.cur = null; }
     return;
   }
@@ -295,8 +331,10 @@ async function followCurrent(ctx) {
   // Sans reponse : occupe un instant, ou gele par Chrome, et alors il ne repondra jamais.
   const snap = tab.frozen ? undefined : await askTab(tab);
   if (snap === undefined || (!snap && tab.status === 'loading')) {
+    if (tab.active) return;
+    if (pathOf(tab) && !isOnChannel(tab, cur.channel) && !isOurs(tab, f)) { letGo(f, now); return; }
     cur.deaf = (cur.deaf || 0) + 1;
-    if (cur.deaf < FARM_DEAF_MIN || tab.active) return;
+    if (cur.deaf < FARM_DEAF_MIN) return;
     cur.deaf = 0;
     cur.revived = (cur.revived || 0) + 1;
     if (cur.revived > 1) await changeChannel(ctx, tab, 'gone');
@@ -307,11 +345,13 @@ async function followCurrent(ctx) {
   if (!tab.active && isOnChannel(tab, cur.channel)) f.backAt = Math.max(f.backAt || 0, tab.lastAccessed || 0);   // simple visite
   if (snap && snap.playing && snap.channel && (!snap.game || !cur.slug || snap.game === cur.slug)) {
     cur.bad = 0;
+    cur.paused = false;
     if (snap.channel !== cur.channel) { cur.channel = snap.channel; f.last = { key: cur.key, channel: snap.channel }; }   // raid
     return checkProgress(ctx, camp, tab);
   }
   const same = !!snap && snap.channel === cur.channel;
-  if (same && snap.userPaused) return;                                              // pause voulue
+  cur.paused = same && !!snap.userPaused;
+  if (cur.paused) return;                                              // pause voulue
   const otherGame = same && snap.playing;                                           // en direct, sur un autre jeu
   if (same && !snap.offline && !otherGame && !(await canShow(tab))) return;         // Chrome reduit : on attend
   cur.bad = (cur.bad || 0) + 1;
@@ -338,7 +378,7 @@ async function checkProgress(ctx, camp, tab) {
     cur.emptySince = null;
     // Un % qui monte : la campagne se gagne bien ici, les echecs d'avant ne comptent plus.
     const pct = drops.reduce((n, d) => n + (Number(d.percent) || 0), 0);
-    if (cur.pct != null && pct > cur.pct) { cur.fails = 0; cur.tries = []; }
+    if (cur.pct != null && pct > cur.pct) { cur.fails = 0; cur.tries = []; delete f.tried[camp.id]; }
     cur.pct = pct;
     const stuck = (stats.stuck || []).map((x) => x.key);
     if (watched >= FARM_STUCK_MIN && drops.every((d) => stuck.includes(TAUtil.dropKey(d)))) await changeChannel(ctx, tab, 'stuck');
@@ -359,11 +399,12 @@ async function changeChannel(ctx, tab, why) {
   const tries = (why === 'gone' ? cur.tries || [] : [...(cur.tries || []), cur.channel]).slice(-5);
   const fails = (cur.fails || 0) + (why === 'stuck' ? 1 : 0);
   if (fails >= FARM_MAX_CHANNELS) {
-    putAside(f, cur.key, now);
+    putAside(f, cur, now);
     f.cur = null;
     return;
   }
-  await openGame(ctx, { key: cur.key, game: cur.game, id: cur.id }, { tries, fails });
+  f.tried[cur.id] = { tries, fails };
+  await openGame(ctx, { key: cur.key, game: cur.game, id: cur.id }, true);
 }
 
 // Boutons du popup : passer un jeu, le reprendre, lire les campagnes.
@@ -376,10 +417,10 @@ function handleFarmCommand(msg) {
     f.hold = 0;
     if (msg.type === 'farmSkip') {
       f.aside[k] = { until: now + FARM_ASIDE_MS, why: 'skip' };
-      if (f.cur && f.cur.key === k) f.cur = null;
+      if (f.cur && f.cur.key === k) { f.cur = null; ctx.force = true; }
     } else {
       delete f.aside[k]; delete f.none[k]; delete f.slugs[k];
-      (ctx.list || []).forEach((c) => { if (TAFarm.key(c.game) === k) { delete f.done[c.id]; delete f.full[c.id]; delete f.got[c.id]; delete f.seen[c.id]; } });
+      (ctx.list || []).forEach((c) => { if (TAFarm.key(c.game) === k) { delete f.done[c.id]; delete f.full[c.id]; delete f.got[c.id]; delete f.seen[c.id]; delete f.tried[c.id]; } });
     }
     await farmStep(ctx);
   });
@@ -391,13 +432,6 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   const { farm } = await chrome.storage.local.get('farm');
   if (farm && farm.tab === tabId && tabId !== farmShowing) queueMute(tabId, false);
 });
-// Les numeros d'onglet changent a chaque demarrage de Chrome (appele par background.js).
-function farmStartup() {
-  farmQueue(async ({ farm: f, now }) => {
-    f.lost = { at: now, reading: !!f.reading };
-    f.cur = null; f.tab = null; f.reading = null; f.hold = 0;
-  }).catch(() => {});
-}
 // Ce jeu est deja pris en charge ici : "Chaine a drops auto" n'ouvre pas un deuxieme onglet.
 function farmHandles(settings, x) {
   return farmWanted(settings) && settings.games.some((g) => TAFarm.key(g) === TAFarm.key(x.gameSlug) || TAFarm.key(g) === TAFarm.key(x.game));

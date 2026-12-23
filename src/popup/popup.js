@@ -999,6 +999,7 @@ function nowCard(settings, list, farm, p, now) {
   }
   const wait = (title, line, vars) => ({ eyebrow: 'games.waiting', title: t(title), lines: [t(line, vars)] });
   if (!list) return farm.readFail ? wait('games.w.readFail', readFailKey(farm)) : wait('games.w.reading', 'games.w.readingHint');
+  if (farm.waiting) return wait('games.w.watching', 'games.w.watchingHint');
   if (farm.hold > now) return wait('games.w.closed', 'games.w.closedHint', { retry: at(farm.hold) });
   if (p.next) return wait('games.w.soon', 'games.w.soonHint', { game: p.next.game });
   const off = p.rows.filter((r) => r.status === 'offline').map((r) => r.retryAt);

@@ -7,7 +7,7 @@ const vm = require('vm');
 const SW = path.join(__dirname, '../src/background');
 const INV = 'https://www.twitch.tv/drops/inventory';
 
-function boot({ store = {}, tabs = [], remote = null, windowState = 'normal' } = {}) {
+function boot({ store = {}, session = {}, tabs = [], remote = null, windowState = 'normal' } = {}) {
   const on = {};
   const evt = (name) => ({ addListener: (fn) => { on[name] = fn; } });
   const calls = { created: [], reloaded: [], updated: [], notifs: [], badge: [], alarms: [], sent: [], removed: [], shown: [] };
@@ -20,6 +20,7 @@ function boot({ store = {}, tabs = [], remote = null, windowState = 'normal' } =
     },
     storage: {
       onChanged: evt('changed'),
+      session: { get: async (k) => (k in session ? { [k]: session[k] } : {}), set: async (o) => { Object.assign(session, o); } },
       local: {
         get: async (k) => { const o = {}; [].concat(k).forEach((x) => { if (x in store) o[x] = clone(store[x]); }); return o; },
         set: async (o) => { Object.assign(store, clone(o)); },
@@ -207,7 +208,46 @@ const names = (o) => Object.keys(o);
   // Chrome redemarre : l'onglet rouvert est repris, la page Campagnes restee ouverte est fermee.
   d = await start({ tabs: [{ id: 50, url: 'https://www.twitch.tv/chaine1', status: 'unloaded' }, { id: 51, url: 'https://www.twitch.tv/drops/campaigns', status: 'complete' }],
     store: { farm: { tab: 7, last: { key: 'escapefromtarkov', channel: 'chaine1' }, cur: null, reading: { id: 8, at: T0 }, hold: T0 + H } } });
-  d.on.startup(); await flush(); await d.minute(); assert.strictEqual(d.store.farm.tab, 50); assert.deepStrictEqual(d.calls.created, []); assert.deepStrictEqual(d.calls.removed, [51]);
+  await d.minute(); assert.strictEqual(d.store.farm.tab, 50); assert.deepStrictEqual(d.calls.created, []); assert.deepStrictEqual(d.calls.removed, [51]);
+
+  // Onglet epingle de l'utilisateur sur la meme chaine, ou farm sans onglet avant l'arret : pas touche.
+  for (const [tab, extra] of [[7, { pinned: true }], [null, {}]]) {
+    d = await start({ tabs: [{ id: 50, url: 'https://www.twitch.tv/chaine1', status: 'complete', ...extra }], store: { farm: { tab, last: { key: 'escapefromtarkov', channel: 'chaine1' } } } });
+    await d.minute(2); assert.strictEqual(d.tabs.find((x) => x.id === 50).url, 'https://www.twitch.tv/chaine1');
+  }
+  // L'onglet du farm rouvert au premier plan est repris tel quel : pas de deuxieme chaine.
+  d = await start({ tabs: [{ id: 50, url: 'https://www.twitch.tv/chaine1', status: 'complete', active: true, answers: true, live: { channel: 'chaine1', enabled: true, playing: true, game: TK } }],
+    store: { farm: { tab: 7, slugs: { escapefromtarkov: TK }, last: { key: 'escapefromtarkov', channel: 'chaine1' } } } });
+  await d.minute(2); assert.strictEqual(d.store.farm.tab, 50); assert.strictEqual(d.store.farm.cur.phase, 'farm'); assert.deepStrictEqual(d.calls.created, []);
+
+  // Echecs gardes malgre une bascule vers une campagne plus pressee : le jeu finit bien de cote.
+  d = await start(); await d.pick('', TK); await d.pick('c1', 'fortnite'); await d.watch(16, 'fortnite'); assert.strictEqual(d.store.farm.cur.fails, 1);
+  await d.pick('c2', 'fortnite'); await d.minute(); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.pick('', TK);
+  assert.strictEqual(d.store.farm.cur.fails, 1); await d.pick('c2', 'fortnite'); await d.watch(16, 'fortnite'); assert.strictEqual(d.store.farm.aside.fortnite.why, 'stuck');
+  // Chaine mise en pause par l'utilisateur : la bascule la laisse tranquille.
+  d = await start(); await d.pick('', TK); await d.pick('c1', 'fortnite'); Object.assign(d.farmTab().live, { playing: false, userPaused: true }); await d.minute(40);
+  assert.strictEqual(d.farmTab().url, 'https://www.twitch.tv/c1');
+
+  // Drops d'une ancienne campagne du meme jeu : ils ne comptent pas pour la nouvelle.
+  d = await start(); await d.pick('chaine1', TK);
+  for (const name of ['A', 'B']) await claim({ name, game: 'Escape from Tarkov', campaign: 'Ancienne' });
+  assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); assert.deepStrictEqual(d.store.farm.full, {});
+  // Declaree finie mais encore en cours dans l'inventaire : reprise.
+  for (const name of ['C', 'D']) await claim({ name, game: 'Escape from Tarkov', campaign: 'Camp t' }); assert.ok(d.store.farm.full.t);
+  Object.assign(d.store.stats, { inProgress: drop(20), inProgressTs: T0 + H }); await d.minute(); assert.ok(!d.store.farm.full.t);
+
+  // L'utilisateur s'est promene dans un autre annuaire, ou sur un autre site : son onglet lui est laisse.
+  for (const o of [{ url: 'https://www.twitch.tv/directory/category/just-chatting', live: { channel: '', enabled: true } }, { url: 'https://exemple.fr/formulaire', status: 'loading', answers: false }]) {
+    d = await start(); await d.pick('chaine1', TK); t = d.farmTab(); Object.assign(t, o, { lastAccessed: T0 + 60e3 }); await d.minute(8);
+    assert.strictEqual(t.url, o.url); assert.deepStrictEqual(d.calls.reloaded, []); assert.strictEqual(d.calls.created.length, 1, '15 min sans rien ouvrir');
+  }
+  // Campagne finie pendant que l'utilisateur regarde : la suite attend son depart. "Passer ce jeu", non.
+  d = await start(); await d.pick('chaine1', TK); t = d.farmTab(); t.active = true; d.tabs[0].active = false;
+  for (const name of ['A', 'B']) await claim({ name, game: 'Escape from Tarkov', campaign: 'Camp t' });
+  await d.minute(3); assert.strictEqual(d.calls.created.length, 1); assert.strictEqual(t.url, 'https://www.twitch.tv/chaine1'); assert.strictEqual(d.store.farm.waiting, true);
+  t.active = false; await d.minute(); assert.ok(t.url.includes('/directory/game/Fortnite')); assert.strictEqual(d.store.farm.waiting, false);
+  d = await start(); await d.pick('chaine1', TK); t = d.farmTab(); t.active = true; d.tabs[0].active = false;
+  d.popup({ type: 'farmSkip', key: 'escapefromtarkov' }); await flush(); assert.ok(t.url.includes('/directory/game/Fortnite')); assert.strictEqual(d.calls.created.length, 1);
 
   // Son : coupe pendant l'affichage, rendu quand l'utilisateur va sur l'onglet.
   d = await start(); await d.pick('chaine1', 'escape-from-tarkov'); t = d.farmTab(); t.mutedInfo = { muted: true, reason: 'extension', extensionId: 'ext' };

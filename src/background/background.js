@@ -248,7 +248,7 @@ chrome.notifications.onClicked.addListener((id) => {
 chrome.runtime.onStartup.addListener(async () => {
   ensureAlarm();
   checkUpdate();
-  farmStartup();
+  farmTick();
   await chrome.storage.local.remove('inventoryTab');   // les numeros d'onglet changent a chaque demarrage
   ensureInventoryTab();
 });
