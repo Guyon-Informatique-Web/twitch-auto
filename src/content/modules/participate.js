@@ -12,6 +12,9 @@ TA.modules.participate = (function () {
   // mesurees en fond, sinon un jeu diffuse passait pour absent.
   const EMPTY_WAIT = 60 * 1000;
   const SKIP = 'ta_watch_skip';   // chaines a ne pas reprendre (jeux suivis : rien n'y avancait)
+  const CHANS = 'ta_watch_chans'; // campagne reservee (jeux suivis) : les seules chaines a prendre, en direct
+  const CARDS_WAIT = 6 * 1000;    // cartes affichees mais aucune de ces chaines : le temps que la page se complete
+  const FULL_PAGE = 20;           // en dessous, l'annuaire est affiche en entier (premiere page mesuree : 33 cartes)
   const TOK = 'ta_watch_tok';     // numero de la recherche (jeux suivis), rendu avec la reponse
 
   // Lu au chargement du script (document_start), avant que le routeur de Twitch ne puisse
@@ -21,6 +24,8 @@ TA.modules.participate = (function () {
       sessionStorage.setItem(FLAG, String(Date.now()));
       const skip = new URLSearchParams(location.search).get('taskip') || '';
       sessionStorage.setItem(SKIP, /^[a-z0-9_,]{0,200}$/.test(skip) ? skip : '');
+      const chans = new URLSearchParams(location.search).get('tachan') || '';
+      sessionStorage.setItem(CHANS, /^[a-z0-9_,]{0,500}$/.test(chans) ? chans : '');
       sessionStorage.setItem(TOK, (/[?&]tatok=(\d{1,12})(&|$)/.exec(location.search) || [])[1] || '');
     }
   } catch (e) { /* stockage indisponible */ }
@@ -30,13 +35,15 @@ TA.modules.participate = (function () {
   let unsub = null;
   let timer = null;
   let emptyTimer = null;
+  let cardsAt = 0;
 
   function pending() {
     try { const t = Number(sessionStorage.getItem(FLAG)); return !!t && Date.now() - t < MAX_WAIT; }
     catch (e) { return false; }
   }
-  function clear() { try { sessionStorage.removeItem(FLAG); sessionStorage.removeItem(SKIP); sessionStorage.removeItem(TOK); } catch (e) { /* */ } }
-  function skipped() { try { return (sessionStorage.getItem(SKIP) || '').split(',').filter(Boolean); } catch (e) { return []; } }
+  function clear() { try { sessionStorage.removeItem(FLAG); sessionStorage.removeItem(SKIP); sessionStorage.removeItem(CHANS); sessionStorage.removeItem(TOK); } catch (e) { /* */ } }
+  function names(k) { try { return (sessionStorage.getItem(k) || '').split(',').filter(Boolean); } catch (e) { return []; } }
+  function skipped() { return names(SKIP); }
 
   function tok() { try { return sessionStorage.getItem(TOK) || ''; } catch (e) { return ''; } }
   function onDirectory() { return /^\/directory\/(category|game)\//.test(location.pathname); }
@@ -62,10 +69,21 @@ TA.modules.participate = (function () {
 
   function firstChannel() {
     const skip = skipped();
+    const only = names(CHANS);
+    const seen = new Set();
     for (const link of document.querySelectorAll((TA.selectors.directoryChannelLink || []).join(','))) {
       const slug = ((link.getAttribute('href') || '').split('/')[1] || '').toLowerCase();
-      if (/^[a-z0-9_]{1,25}$/.test(slug) && !skip.includes(slug)) return slug;
+      if (!/^[a-z0-9_]{1,25}$/.test(slug)) continue;
+      seen.add(slug);
+      if (only.length ? only.includes(slug) : !skip.includes(slug)) return slug;
     }
+    if (!only.length || !seen.size) return '';
+    // Aucune des chaines de la campagne parmi les cartes. Annuaire court : elles jouent a autre chose.
+    // Annuaire long : la suite n'est pas affichee, on prend la premiere, le service worker verifie son jeu.
+    if (!cardsAt) { cardsAt = Date.now(); setTimeout(tick, CARDS_WAIT); }
+    if (Date.now() - cardsAt < CARDS_WAIT) return '';
+    if (seen.size >= FULL_PAGE) return only[0];
+    giveUp();
     return '';
   }
 
@@ -84,13 +102,13 @@ TA.modules.participate = (function () {
         byName = false;
         if (!/[?&]filter=drops(&|$)/.test(location.search)) {
           stopWatching();
-          location.replace(TAUtil.participateUrl(game) + (skipped().length ? '&taskip=' + skipped().join(',') : '') + (tok() ? '&tatok=' + tok() : ''));
+          location.replace(TAUtil.participateUrl(game) + (names(CHANS).length ? '&tachan=' + names(CHANS).join(',') : skipped().length ? '&taskip=' + skipped().join(',') : '') + (tok() ? '&tatok=' + tok() : ''));
           return;
         }
       }
       const slug = firstChannel();
       if (!slug) {                                         // cartes pas encore rendues, ou personne
-        if (!emptyTimer && document.querySelector('main h1')) emptyTimer = setTimeout(() => giveUp(), EMPTY_WAIT);
+        if (pending() && !emptyTimer && document.querySelector('main h1')) emptyTimer = setTimeout(() => giveUp(), EMPTY_WAIT);
         return;
       }
       const id = tok();
