@@ -42,7 +42,7 @@ Extension Chrome (Manifest V3) qui automatise Twitch : auto-claim des **points d
 
 ## Mises a jour
 
-L'extension verifie automatiquement s'il existe une version plus recente et l'affiche dans le popup (banniere + bouton "Telecharger la MAJ"). Pour mettre a jour : telecharger la derniere release, remplacer le dossier, puis recharger l'extension sur `chrome://extensions`.
+L'extension verifie automatiquement s'il existe une version plus recente et l'affiche dans le popup (banniere + bouton "Telecharger la MAJ"). Pour mettre a jour : telecharger la derniere release et remplacer le contenu du dossier. L'extension voit ses nouveaux fichiers et se relance seule en deux minutes environ, a partir de la v1.16 ; depuis une version plus ancienne, cliquer une derniere fois sur "Recharger" dans `chrome://extensions`.
 
 Grace a la cle d'ID epinglee dans le manifest, le stockage (compteurs, historique) est conserve d'une mise a jour a l'autre.
 

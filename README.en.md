@@ -42,7 +42,7 @@ Chrome extension (Manifest V3) that automates Twitch: auto-claim of **channel po
 
 ## Updates
 
-The extension automatically checks whether a newer version exists and shows it in the popup (banner + "Download update" button). To update: download the latest release, replace the folder, then reload the extension on `chrome://extensions`.
+The extension automatically checks whether a newer version exists and shows it in the popup (banner + "Download update" button). To update: download the latest release and replace the folder's contents. From v1.16 on, the extension sees its new files and restarts by itself within about two minutes; from an older version, click "Reload" on `chrome://extensions` one last time.
 
 Thanks to the ID key pinned in the manifest, storage (counters, history) is kept from one update to the next.
 
