@@ -209,4 +209,43 @@ function loadWatchdog({ hidden = true, channel = 'chan', videos, offline = false
   d.mod.stop();
 }
 
+// --- Cas 13 (REGRESSION 23/12/2026) : flux FIGE, ni en pause ni fini, readyState 2 -> reload ---
+{
+  const vid = { paused: false, ended: false, readyState: 2, currentTime: 12 };
+  const d = loadWatchdog({ videos: [vid] });
+  d.mod.start();
+  for (let m = 1; m <= 12; m++) { setClock(BASE + m * 60 * 1000); d.tick(); }
+  assert.strictEqual(d.reloadCount(), 1, 'une image arretee depuis 10 min doit recharger la page');
+  d.mod.stop();
+}
+// --- Cas 14 : video qui avance vraiment pendant une heure -> aucun reload ---
+{
+  const vid = { paused: false, ended: false, readyState: 4, currentTime: 0 };
+  const d = loadWatchdog({ videos: [vid] });
+  d.mod.start();
+  for (let m = 1; m <= 60; m++) { vid.currentTime += 60; setClock(BASE + m * 60 * 1000); d.tick(); }
+  assert.strictEqual(d.reloadCount(), 0);
+  d.mod.stop();
+}
+// --- Cas 15 : anti-pause coupe par l'utilisateur -> une video en pause n'est pas rechargee ---
+{
+  const d = loadWatchdog();
+  global.TA.settings = { keepAlive: false };
+  d.mod.start();
+  setClock(BASE + STALL + 1000);
+  d.tick();
+  assert.strictEqual(d.reloadCount(), 0, 'le watchdog respecte le reglage Anti-pause');
+  d.mod.stop();
+}
+// --- Cas 16 : pause faite a la main -> pas de rechargement ---
+{
+  const d = loadWatchdog();
+  global.TA.dom.isUserPaused = () => true;
+  d.mod.start();
+  setClock(BASE + STALL + 1000);
+  d.tick();
+  assert.strictEqual(d.reloadCount(), 0, 'une pause voulue est respectee');
+  d.mod.stop();
+}
+
 console.log('OK watchdog');

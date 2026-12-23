@@ -6,9 +6,16 @@ window.TA = window.TA || {};
   const active = new Set();
   let settings = null;
 
+  function signalSpoof(what, on) {
+    try { document.dispatchEvent(new Event(`ta-spoof-${what}-${on ? 'on' : 'off'}`)); } catch (e) { /* page fermee */ }
+  }
+
   function apply() {
     if (!settings) return;
     const master = settings.enabled !== false;   // meme lecture que le popup : absent = actif
+    // spoof.js tourne dans le monde de la page, sans acces aux reglages : on les lui signale.
+    signalSpoof('visible', master);
+    signalSpoof('pause', master && settings.keepAlive !== false);
     for (const id in registry) {
       const mod = registry[id];
       // ignoreMaster : module qui n'agit que sur une demande explicite (bouton du popup) ; il
@@ -80,16 +87,18 @@ window.TA = window.TA || {};
   // CET onglet), plutot que d'etre rededuit ici a partir des reglages.
   function liveState() {
     const channel = TA.dom.currentChannel();
-    let playing = false;
-    let height = 0;
-    for (const v of document.querySelectorAll('video')) {
-      if (!v.paused && !v.ended && v.readyState >= 2) { playing = true; height = v.videoHeight || 0; break; }
-    }
+    const videos = Array.from(document.querySelectorAll('video'));
+    const current = TAUtil.playingVideo(videos, Date.now());   // la mesure du watchdog et du tracker
+    const playing = !!current;
+    const height = current ? current.videoHeight || 0 : 0;
     const wd = (registry.watchdog && registry.watchdog.status) ? registry.watchdog.status() : null;
     return {
       channel,
       inventory: TAUtil.isInventoryPath(location.pathname),
       playing,
+      frozen: !playing && videos.some((v) => !v.paused && !v.ended),   // image arretee sans etre en pause
+      userPaused: videos.some((v) => TA.dom.isUserPaused(v)),
+      antiPause: !!settings && settings.enabled !== false && settings.keepAlive !== false,
       hidden: document.hidden,
       // Hors page de chaine (inventaire, annuaire...), la detection hors-ligne n'a pas de sens.
       offline: channel ? TA.dom.isChannelOffline() : false,
@@ -107,6 +116,13 @@ window.TA = window.TA || {};
     }
     if (msg && msg.type === 'liveState') {
       try { sendResponse(liveState()); } catch (e) { sendResponse({ error: String(e) }); }
+    }
+    // Un drop vient d'etre pris sur un stream : l'inventaire se recharge, mais jamais pendant la
+    // verification d'un clic (ce drop-la aurait ete obtenu sans etre compte).
+    if (msg && msg.type === 'refreshInventory') {
+      const drops = registry.drops;
+      if (active.has('drops') && drops && drops.refreshSoon) { drops.refreshSoon(); sendResponse({ ok: true }); }
+      else sendResponse({ ok: false });
     }
     return false;
   });

@@ -11,7 +11,8 @@ const path = require('path');
 
 const FALLBACK = 'https://www.twitch.tv/fallback';
 
-function loadAutoswitch({ channel = 'chan', url = FALLBACK, href = 'https://www.twitch.tv/chan', session = null, list = null } = {}) {
+// hidden : onglet en arriere-plan (cas du farm). live : chaine vue en direct par cet onglet.
+function loadAutoswitch({ hidden = true, live = false, channel = 'chan', url = FALLBACK, href = 'https://www.twitch.tv/chan', session = null, list = null } = {}) {
   let assignCount = 0;
   let assignedTo = null;
   let timers = [];            // setTimeout en attente (la bascule differee de 3s) : { id, fn }
@@ -21,6 +22,8 @@ function loadAutoswitch({ channel = 'chan', url = FALLBACK, href = 'https://www.
   let offline = false;
   const store = new Map(session ? Object.entries(session) : []);
 
+  let liveNow = live;
+  global.document = { hidden };
   global.window = global;
   global.setTimeout = (fn) => { const id = nextId++; timers.push({ id, fn }); return id; };
   global.clearTimeout = (id) => { timers = timers.filter((x) => x.id !== id); };
@@ -34,6 +37,7 @@ function loadAutoswitch({ channel = 'chan', url = FALLBACK, href = 'https://www.
     dom: {
       currentChannel: () => curChannel,
       isChannelOffline: () => offline,
+      isChannelLive: () => liveNow,
       subscribe: (cb) => { tickFn = cb; return () => { tickFn = null; }; }
     }
   };
@@ -44,7 +48,7 @@ function loadAutoswitch({ channel = 'chan', url = FALLBACK, href = 'https://www.
   return {
     mod: global.TA.modules.autoswitch,
     tick: () => tickFn(),
-    setOffline: (v) => { offline = v; },
+    setOffline: (v) => { offline = v; if (v) liveNow = false; },
     setChannel: (v) => { curChannel = v; },
     fireTimers: () => { const t = timers.slice(); timers = []; t.forEach((x) => x.fn()); },
     pendingTimers: () => timers.length,
@@ -281,6 +285,51 @@ function loadAutoswitch({ channel = 'chan', url = FALLBACK, href = 'https://www.
   d.mod.start(); d.setOffline(true); d.tick(); d.tick(); d.fireTimers();
   assert.strictEqual(d.assignedTo(), 'https://www.twitch.tv/c5', 'plafond = taille de la liste (5)');
   d.mod.stop();
+}
+
+// --- Premier plan : ouvrir soi-meme une chaine hors ligne ne redirige pas (23/12/2026) ---
+{
+  const d = loadAutoswitch({ hidden: false });
+  d.mod.start();
+  d.setOffline(true);
+  d.tick(); d.tick(); d.tick();
+  assert.strictEqual(d.pendingTimers(), 0, 'pas de bascule depuis une page ouverte a la main');
+  d.mod.stop();
+}
+// --- Premier plan : chaine vue en direct puis coupee -> bascule ---
+{
+  const d = loadAutoswitch({ hidden: false, live: true });
+  d.mod.start();
+  d.tick();
+  d.setOffline(true);
+  d.tick(); d.tick();
+  assert.strictEqual(d.pendingTimers(), 1, 'une chaine regardee qui se coupe bascule toujours');
+  d.mod.stop();
+}
+// --- Premier plan : chaine atteinte PAR une bascule et deja hors ligne -> on passe a la suivante ---
+{
+  const d = loadAutoswitch({ hidden: false, channel: 'aa', list: ['aa', 'bb'], session: { ta_autoswitch_to: 'aa' } });
+  d.mod.start();
+  d.setOffline(true);
+  d.tick(); d.tick();
+  assert.strictEqual(d.pendingTimers(), 1, 'la progression dans la liste continue');
+  d.mod.stop();
+}
+// --- Plafond atteint : la bascule reprend une fois les 10 min passees, sans recharger l'onglet ---
+{
+  const realNow = Date.now;
+  let clock = 5e6;
+  Date.now = () => clock;
+  const d = loadAutoswitch({ session: { ta_autoswitch_log: JSON.stringify([clock, clock, clock]) } });
+  d.mod.start();
+  d.setOffline(true);
+  d.tick(); d.tick();
+  assert.strictEqual(d.pendingTimers(), 0);
+  clock += 11 * 60 * 1000;
+  d.tick();
+  assert.strictEqual(d.pendingTimers(), 1, 'le plafond ne bloque pas pour toujours');
+  d.mod.stop();
+  Date.now = realNow;
 }
 
 console.log('OK autoswitch');

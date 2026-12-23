@@ -8,13 +8,14 @@ const path = require('path');
 const MOD = path.join(__dirname, '../src/content/modules/points.js');
 const BITS = '[data-test-selector="bits-balance-string"]';
 
-function load({ balances = [] } = {}) {
+// stays : le bouton reste affiche apres le clic (coffre non obtenu).
+function load({ balances = [], stays = false } = {}) {
   let clock = 1000000;
   let timers = [];
   const clicks = [];
   const reports = [];
   let tickFn = null;
-  let button = { id: 1 };
+  let button = { id: 1, isConnected: true };
   // balances : file de lectures successives du solde, chacune = liste d'elements trouves.
   let reads = balances.slice();
   let current = reads.length ? reads[0] : [];
@@ -34,7 +35,7 @@ function load({ balances = [] } = {}) {
       subscribe: (cb) => { tickFn = cb; return () => { tickFn = null; }; },
       findFirst: () => button,
       isClickable: (el) => !!el,
-      click: (el) => { clicks.push(el); return true; },
+      click: (el) => { clicks.push(el); if (!stays) el.isConnected = false; return true; },
       currentChannel: () => 'chan'
     }
   };
@@ -45,13 +46,18 @@ function load({ balances = [] } = {}) {
     mod,
     tick: () => tickFn(),
     advance(ms) {
-      clock += ms;
-      const due = timers.filter((x) => x.due <= clock);
-      timers = timers.filter((x) => x.due > clock);
-      if (due.length && reads.length > 1) { reads.shift(); current = reads[0]; }
-      due.forEach((x) => x.fn());
+      const end = clock + ms;
+      for (;;) {
+        const x = timers.filter((q) => q.due <= end).sort((p, q) => p.due - q.due)[0];
+        if (!x) break;
+        timers.splice(timers.indexOf(x), 1);
+        clock = x.due;
+        if (reads.length > 1) { reads.shift(); current = reads[0]; }
+        x.fn();
+      }
+      clock = end;
     },
-    newButton() { button = { id: button.id + 1 }; },
+    newButton() { button = { id: button.id + 1, isConnected: true }; },
     clicks, reports
   };
 }
@@ -121,6 +127,37 @@ const el = (text, inBits) => ({ textContent: text, closest: (sel) => (inBits && 
   d.tick();
   d.advance(1600);
   assert.strictEqual(d.reports[0].amount, 50);
+  d.mod.stop();
+}
+
+// --- Cas 7 (REGRESSION 23/12/2026) : bouton toujours la, solde immobile -> rien de compte ---
+{
+  const d = load({ balances: [[el('1 250')]], stays: true });
+  d.mod.start();
+  d.tick();
+  d.advance(7000);
+  assert.strictEqual(d.reports.length, 0, 'un coffre non obtenu ne doit pas etre compte');
+  d.mod.stop();
+}
+
+// --- Cas 8 : le solde bouge tard (4 s) -> gain reel, pas le repli de 50 ---
+{
+  const same = [el('1 000')];
+  const d = load({ balances: [same, same, same, same, same, same, same, same, [el('1 060')]] });
+  d.mod.start();
+  d.tick();
+  d.advance(7000);
+  assert.deepStrictEqual(d.reports.map((r) => r.amount), [60]);
+  d.mod.stop();
+}
+
+// --- Cas 9 : coffre disparu, solde exact jamais mis a jour -> repli de 50, une seule fois ---
+{
+  const d = load({ balances: [[el('1 000')]] });
+  d.mod.start();
+  d.tick();
+  d.advance(20000);
+  assert.deepStrictEqual(d.reports.map((r) => r.amount), [50]);
   d.mod.stop();
 }
 
