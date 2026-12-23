@@ -212,9 +212,39 @@ const names = (o) => Object.keys(o);
   // Chrome redemarre : l'onglet rouvert est repris, la page Campagnes restee ouverte est fermee.
   d = await start({ tabs: [{ id: 50, url: 'https://www.twitch.tv/chaine1', status: 'unloaded' }, { id: 51, url: 'https://www.twitch.tv/drops/campaigns', status: 'complete' }],
     store: { farm: { tab: 7, last: { key: 'escapefromtarkov', channel: 'chaine1' }, cur: null, reading: { id: 8, at: T0 }, hold: T0 + H } } });
-  await d.minute(); assert.deepStrictEqual(d.calls.reloaded, [50], 'page pas rechargee par Chrome'); assert.deepStrictEqual(d.calls.created, []);
+  d.on.startup(); await flush(); await d.minute(); assert.deepStrictEqual(d.calls.reloaded, [50], 'page pas rechargee par Chrome'); assert.deepStrictEqual(d.calls.created, []);
   Object.assign(d.tabs.find((x) => x.id === 50), { status: 'complete', answers: true, live: { channel: 'chaine1', enabled: true, farm: true } });
   await d.minute(); assert.strictEqual(d.store.farm.tab, 50); assert.deepStrictEqual(d.calls.created, []); assert.deepStrictEqual(d.calls.removed, [51]);
+
+  // Extension relancee seule (memoire de session vide, memes onglets) : on garde le notre, meme si
+  // l'utilisateur vient d'y passer et que sa page ne repond plus. Page muette : rechargee, une fois.
+  for (const o of [{}, { lastAccessed: T0 + 2 * H, answers: false }]) {
+    d = await start({ session: {}, tabs: [{ id: 7, url: 'https://www.twitch.tv/chaine1', status: 'complete', answers: true, live: { channel: 'chaine1', enabled: true, playing: true, game: TK, farm: true }, ...o }],
+      store: { farm: { tab: 7, backAt: T0, slugs: { escapefromtarkov: TK }, last: { key: 'escapefromtarkov', channel: 'chaine1' }, cur: { key: 'escapefromtarkov', game: 'Escape from Tarkov', id: 't', phase: 'farm', channel: 'chaine1', slug: TK, at: T0, tries: [], fails: 0 } } } });
+    await d.minute(4); assert.strictEqual(d.store.farm.tab, 7); assert.strictEqual(d.store.farm.cur.phase, 'farm'); assert.deepStrictEqual(d.calls.created, []);
+    assert.strictEqual(d.tabs.find((x) => x.id === 7).url, 'https://www.twitch.tv/chaine1'); assert.deepStrictEqual(d.calls.reloaded, o.lastAccessed ? [7] : []);
+  }
+
+  // Raid juste avant la relance : meme onglet, autre chaine. Vu par l'utilisateur ou non, il est suivi.
+  for (const o of [{}, { active: true, url: 'https://www.twitch.tv/chaine2?referrer=raid' }]) {
+    d = await start({ session: {}, tabs: [{ id: 7, url: 'https://www.twitch.tv/chaine2', status: 'complete', answers: true, live: { channel: 'chaine2', enabled: true, playing: true, game: TK, farm: true }, ...o }],
+      store: { farm: { tab: 7, backAt: T0, slugs: { escapefromtarkov: TK }, last: { key: 'escapefromtarkov', channel: 'chaine1' }, cur: { key: 'escapefromtarkov', game: 'Escape from Tarkov', id: 't', phase: 'farm', channel: 'chaine1', slug: TK, at: T0, tries: [], fails: 0 } } } });
+    await d.minute(3); assert.strictEqual(d.store.farm.tab, 7); assert.strictEqual(d.store.farm.cur.channel, 'chaine2'); assert.deepStrictEqual(d.calls.created, []);
+  }
+  // Recherche en cours a la relance : refaite dans le meme onglet, sans declarer le jeu hors ligne.
+  d = await start({ session: {}, tabs: [{ id: 7, url: 'https://www.twitch.tv/directory/category/' + TK, status: 'unloaded', discarded: true, lastAccessed: T0 }],
+    store: { farm: { tab: 7, seq: 4, slugs: { escapefromtarkov: TK }, cur: { key: 'escapefromtarkov', game: 'Escape from Tarkov', id: 't', phase: 'search', channel: '', slug: TK, tok: '4', at: T0, tries: [], fails: 0 } } } });
+  await d.minute(); assert.strictEqual(d.store.farm.tab, 7); assert.strictEqual(d.store.farm.cur.tok, '5'); assert.ok(d.tabs.find((x) => x.id === 7).url.includes('tatok=5')); assert.deepStrictEqual(d.calls.created, []); assert.deepStrictEqual(d.store.farm.none, {});
+  // Lecture des campagnes en cours : page refermee et relecture tout de suite, pas dans 30 min.
+  d = await start({ session: {}, tabs: [{ id: 8, url: 'https://www.twitch.tv/drops/campaigns', status: 'complete' }], store: { campaigns: { ts: 0, list: [] }, farm: { reading: { id: 8, at: T0 } } } });
+  await d.minute(); assert.ok(d.calls.removed.includes(8)); assert.ok(d.calls.created.some((u) => u.includes('/drops/campaigns'))); assert.ok(!d.store.farm.readFail);
+  // Onglet ferme ou repris juste avant la relance : la pause de 15 min tient. Chrome redemarre : elle tombe.
+  for (const farm of [{ tab: null, hold: T0 + 10 * 60e3 }, { tab: 7, backAt: T0, last: { key: 'escapefromtarkov', channel: 'chaine1' } }]) {
+    d = await start({ session: {}, tabs: farm.tab ? [{ id: 7, url: 'https://www.twitch.tv/ailleurs', status: 'complete', active: true, answers: true, live: { channel: 'ailleurs', enabled: true, playing: true } }] : [], store: { farm } });
+    await d.minute(8); assert.deepStrictEqual(d.calls.created, []); assert.ok(d.store.farm.hold > T0);
+    await d.minute(12); assert.strictEqual(d.calls.created.length, 1);
+  }
+  d = await start({ session: {}, store: { farm: { tab: null, hold: T0 + 10 * 60e3 } } }); d.on.startup(); await d.minute(3); assert.strictEqual(d.calls.created.length, 1);
 
   // Onglet epingle de l'utilisateur sur la meme chaine, ou farm sans onglet avant l'arret : pas touche.
   for (const [tab, extra] of [[7, { pinned: true }], [null, {}], [7, { answers: true, live: { channel: 'chaine1', enabled: true, playing: true } }], [7, { lastAccessed: T0 + H }]]) {
@@ -351,6 +381,17 @@ const names = (o) => Object.keys(o);
   // L'inventaire est garde ouvert pour les jeux suivis, meme sans "Inventaire auto".
   d = boot({ store: { settings: { enabled: true, autoFarm: true, games: ['Rust'] }, campaigns: { ts: T0, list: [] } } }); d.on.alarm({ name: 'inventory' }); await flush();
   assert.deepStrictEqual(d.calls.created, [INV]);
+}
+// Juste apres une mise a jour : les onglets qu'on recharge ne sont pas des alertes, celui qu'on laisse, si.
+{
+  const tw = (id, o) => ({ id, windowId: 1, status: 'complete', url: 'https://www.twitch.tv/c' + id, ...o });
+  const d = boot({ store: { settings: {} }, tabs: [tw(1, { active: true }), tw(2), tw(3)] });
+  await flush(); await d.on.installed({ reason: 'update' }); await flush(); assert.deepStrictEqual(d.calls.reloaded, [2, 3]); assert.strictEqual(d.calls.badge.at(-1), '1');
+  d.advance(61000); await d.minute(); assert.strictEqual(d.calls.badge.at(-1), '3', 'toujours muets une minute apres : vraies alertes');
+  // Un onglet lent retarde le releve du demarrage : fini apres coup, il ne doit pas etre garde.
+  const e = boot({ store: { settings: {} }, tabs: [tw(1, { active: true }), tw(2), tw(3)] }); const send = e.api.tabs.sendMessage; let free; let slow = true;
+  e.api.tabs.sendMessage = async (id, m) => { if (id === 3 && slow) await new Promise((r) => { free = r; }); return send(id, m); };
+  await flush(); const done = e.on.installed({ reason: 'update' }); await flush(); slow = false; if (free) free(); await done; await flush(); assert.strictEqual(e.calls.badge.at(-1), '1', 'releve perime');
 }
 // Dossier remplace par une autre version : relancee seule, une fois, et pas pendant la copie.
 {
