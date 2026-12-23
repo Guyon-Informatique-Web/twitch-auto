@@ -1,5 +1,5 @@
 // Service worker : reglages par defaut, compteurs, notifications, badge, alertes erreur, MAJ.
-importScripts('../shared/util.js', '../shared/i18n.js');
+importScripts('../shared/util.js', '../shared/i18n.js', '../shared/farm.js', 'farm.js');
 
 const DEFAULT_SETTINGS = {
   enabled: true,
@@ -18,6 +18,8 @@ const DEFAULT_SETTINGS = {
   autoSwitchChannels: [], // chaines de repli, dans l'ordre (slugs, 5 au plus)
   autoReloadTabs: true,   // apres une mise a jour, recharge les onglets Twitch en arriere-plan
   autoWatch: false,       // drop bloque -> ouvre une chaine participante en arriere-plan (opt-in)
+  autoFarm: false,        // jeux suivis : ouvre tout seul une chaine participante (opt-in)
+  games: [],              // jeux suivis (noms, 30 au plus)
   historyTtlMin: 0,       // vidage auto de l'historique apres X min (0 / vide = jamais)
   dropRetryMin: 60,       // drop en erreur (refuse par Twitch) : pas de nouvel essai avant X min
   errorEndpoint: ''       // URL log-error de giw-site-web (a renseigner ; vide = pas d'envoi)
@@ -80,6 +82,8 @@ function ensureAlarm() {
 // s'il a ete endormi par l'Economiseur de memoire de Chrome (un onglet endormi ne reclame plus rien,
 // reproduit le 23/12/2026). Rien si l'extension est coupee. Une seule passe a la fois : deux
 // evenements au demarrage ouvraient sinon deux onglets.
+// Les jeux suivis ont aussi besoin de l'inventaire : c'est lui qui dit si une campagne avance.
+function wantsInventory(s) { return !!s && s.enabled !== false && (!!s.autoInventory || farmWanted(s)); }
 let inventoryPass = null;
 function ensureInventoryTab() {
   if (!inventoryPass) inventoryPass = keepInventoryTab().catch(() => {}).then(() => { inventoryPass = null; });
@@ -87,7 +91,7 @@ function ensureInventoryTab() {
 }
 async function keepInventoryTab() {
   const { settings } = await chrome.storage.local.get('settings');
-  if (!settings || settings.enabled === false || !settings.autoInventory) return;
+  if (!wantsInventory(settings)) return;
   const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/drops/inventory*' });
   if (!tabs.length) {
     // Onglet ouvert par nous il y a moins d'une heure et toujours la, mais parti ailleurs (page de
@@ -241,10 +245,11 @@ chrome.notifications.onClicked.addListener((id) => {
 chrome.runtime.onStartup.addListener(async () => {
   ensureAlarm();
   checkUpdate();
+  farmStartup();
   await chrome.storage.local.remove('inventoryTab');   // les numeros d'onglet changent a chaque demarrage
   ensureInventoryTab();
 });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'checkUpdate') checkUpdate(); if (a.name === 'inventory') ensureInventoryTab(); if (a.name === 'badge') updateBadge(); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'checkUpdate') checkUpdate(); if (a.name === 'inventory') ensureInventoryTab(); if (a.name === 'badge') { updateBadge(); farmTick(); } });
 // A chaque reveil du service worker : Chrome oublie le badge quand il redemarre, et la doc de
 // chrome.alarms demande de verifier que l'alarme existe toujours.
 ensureAlarm();
@@ -258,8 +263,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
     const cur = changes.settings.newValue || {};
     const prev = changes.settings.oldValue || {};
     if (cur.autoInventory && !prev.autoInventory) chrome.storage.local.remove('inventoryTab');   // rallumee a la main : on repart de zero
-    const wants = (s) => !!s.autoInventory && s.enabled !== false;
-    if (wants(cur) && !wants(prev)) ensureInventoryTab();
+    if (wantsInventory(cur) && !wantsInventory(prev)) ensureInventoryTab();
+    const farm = (s) => JSON.stringify([s.enabled !== false, s.autoFarm, s.games]);
+    if (farm(cur) !== farm(prev)) farmTick();
     if (cur.enabled === false && prev.enabled !== false) allowSleep();   // coupee : Chrome reprend la main
   }
 });
@@ -292,16 +298,20 @@ async function drawBadge() {
 
 // Memes etats que la vue "En direct" du popup (TAUtil.tabState) : l'icone et la pastille du popup
 // comptent les memes alertes. Un onglet qui ne repond pas a temps n'est pas juge.
+// Etat d'un onglet (liveState) : null s'il n'est plus suivi, undefined s'il ne repond pas a temps.
+function askTab(tab) {
+  return Promise.race([
+    chrome.tabs.sendMessage(tab.id, { type: 'liveState' }).then((r) => (r && !r.error ? r : null), () => null),
+    new Promise((r) => setTimeout(() => r(undefined), ASK_TAB_MS))
+  ]);
+}
 async function readTabs() {
   const out = { alerts: 0, farming: 0, games: [] };
   const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' }).catch(() => []);
   await Promise.all(tabs.map(async (tab) => {
     if (tab.id == null) return;
     // Gele par Chrome : rien n'y tourne, meme etat qu'un onglet endormi.
-    const snap = tab.frozen ? null : await Promise.race([
-      chrome.tabs.sendMessage(tab.id, { type: 'liveState' }).then((r) => (r && !r.error ? r : null), () => null),
-      new Promise((r) => setTimeout(() => r(undefined), ASK_TAB_MS))
-    ]);
+    const snap = tab.frozen ? null : await askTab(tab);
     if (snap === undefined) return;
     let path = '';
     try { path = new URL(tab.url).pathname; } catch (e) { /* page en chargement */ }
@@ -351,16 +361,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg.type === 'mute') {
     // Mute/unmute au niveau de l'onglet (n'interrompt pas la lecture, contrairement a v.muted).
-    if (sender.tab && sender.tab.id != null) queueMute(sender.tab.id, !!msg.hidden);
+    // Jeux suivis : l'onglet affiche quelques secondes garde le son coupe.
+    if (sender.tab && sender.tab.id != null && !(sender.tab.id === farmShowing && !msg.hidden)) queueMute(sender.tab.id, !!msg.hidden);
     return false;
   }
   if (msg.type === 'watch') { if (msg.seconds) keepAwake(sender.tab); handleWatch(msg, sender); return false; }
-  if (msg.type === 'inprogress') { keepAwake(sender.tab); if (msg.pageAge > 20000) inventorySettled(sender.tab).catch(() => {}); handleInProgress(msg); return false; }
+  if (msg.type === 'inprogress') { keepAwake(sender.tab); if (msg.pageAge > 20000) inventorySettled(sender.tab).catch(() => {}); noteInventoryRead(msg); handleInProgress(msg); return false; }
+  if (msg.type === 'campaigns') { handleCampaigns(msg, sender).catch(() => {}); return false; }
+  if (msg.type === 'farmPick') { handleFarmPick(msg, sender).catch(() => {}); return false; }
   if (msg.type === 'inventoryReload') { reloadInventoryTabs(); return false; }
   if (msg.type === 'dropRefused') { notifyDropRefused(msg); return false; }
   if (msg.type === 'pruneHistory') { pruneHistoryNow(); return false; }
   // Reset et import des compteurs : demandes par le popup SEUL, et ecrites dans la meme file
   // que les claims (sinon un battement d'onglet concurrent pouvait ressusciter les compteurs).
+  // Onglet Jeux du popup.
+  if (msg.type === 'readCampaigns' || msg.type === 'farmSkip' || msg.type === 'farmResume') {
+    if (sender.url && sender.url.startsWith(chrome.runtime.getURL(''))) handleFarmCommand(msg).catch(() => {});
+    return false;
+  }
   // Bouton "Regarder une chaine participante" du popup.
   if (msg.type === 'watchCampaign') {
     if (!sender.url || !sender.url.startsWith(chrome.runtime.getURL(''))) return false;
@@ -531,6 +549,16 @@ function handleWatch(msg, sender) {
   });
 }
 
+// Date du dernier releve utilisable de l'inventaire, meme sans aucun drop en cours (une page fraiche,
+// finie de charger, compte connecte) : les jeux suivis s'en servent pour savoir qu'il n'y a plus rien.
+let inventoryNoted = 0;
+function noteInventoryRead(msg) {
+  const now = Date.now();
+  if (msg.signedOut || !(msg.pageAge > 20000 && msg.pageAge < 10 * 60 * 1000) || now - inventoryNoted < 60000) return;
+  inventoryNoted = now;
+  chrome.storage.local.set({ inventoryRead: now }).catch(() => {});
+}
+
 function handleInProgress(msg) {
   return enqueue(async () => {
     const { stats } = await chrome.storage.local.get('stats');
@@ -562,7 +590,7 @@ function handleInProgress(msg) {
         }
         // Option : ouvrir une chaine participante, au plus une fois par jeu et par heure.
         s.autoWatchTs = { ...(s.autoWatchTs || {}) };
-        if (settings.autoWatch === true && x.gameSlug && now - (s.autoWatchTs[x.gameSlug] || 0) > AUTO_WATCH_GAP) {
+        if (settings.autoWatch === true && !farmHandles(settings, x) && x.gameSlug && now - (s.autoWatchTs[x.gameSlug] || 0) > AUTO_WATCH_GAP) {
           s.autoWatchTs[x.gameSlug] = now;
           openParticipating(x.gameSlug, false, {
             title: TAi18n.t(lang, 'notif.watch.title'),

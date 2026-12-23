@@ -23,14 +23,14 @@ function env({ hidden = false, pathname = '/chan', search = '', session = {} } =
     addEventListener: add,
     removeEventListener: (type, fn) => { handlers[type] = (handlers[type] || []).filter((x) => x !== fn); },
     dispatchEvent: (ev) => { (handlers[ev.type] || []).slice().forEach((fn) => fn(ev)); return true; },
-    querySelectorAll: (sel) => (sel === 'video' ? e.videos : []),
+    querySelectorAll: (sel) => (sel === 'video' ? e.videos : sel.includes('preview-card') ? e.cards || [] : []),
     querySelector: (sel) => (sel.includes('stream-title') ? { textContent: e.title } : { textContent: e.playerText })
   });
   function HTMLMediaElement() {}
   HTMLMediaElement.prototype.pause = function () { this.paused = true; };
   class FakeDate extends Date { static now() { return clock; } }
   const g = {
-    console, document, Document, HTMLMediaElement, URL, Date: FakeDate, Event: class { constructor(type) { this.type = type; } },
+    console, document, Document, HTMLMediaElement, URL, URLSearchParams, Date: FakeDate, Event: class { constructor(type) { this.type = type; } },
     navigator: { get userActivation() { return { hasBeenActive: e.activation }; } },
     location: { pathname, search, reload: () => { e.reloads += 1; }, replace: (u) => { e.replaced = u; } },
     sessionStorage: { getItem: (k) => (k in session ? session[k] : null), setItem: (k, v) => { session[k] = String(v); }, removeItem: (k) => { delete session[k]; } },
@@ -151,13 +151,48 @@ const flush = () => new Promise((r) => setImmediate(r));
 {
   const link = (href) => ({ getAttribute: () => href });
   let e = env({ pathname: '/directory/category/rust', search: '?tawatch=1' });
-  const P = e.g.TA.selectors.directoryChannelLink[0];
-  e.found[P] = link('/SomeChan'); e.load('modules/participate.js').participate.start();
+  e.cards = [link('/SomeChan')]; e.load('modules/participate.js').participate.start();
   assert.strictEqual(e.replaced, 'https://www.twitch.tv/somechan');
-  e = env({ pathname: '/directory/category/rust' }); e.found[P] = link('/somechan');
+  e = env({ pathname: '/directory/category/rust' }); e.cards = [link('/somechan')];
   e.load('modules/participate.js').participate.start(); assert.strictEqual(e.replaced, null, 'jamais sans la demande du popup');
-  e = env({ pathname: '/directory/category/rust', search: '?tawatch=1' }); e.found[P] = link('/a b/../x');
+  e = env({ pathname: '/directory/category/rust', search: '?tawatch=1' }); e.cards = [link('/a b/../x')];
   e.load('modules/participate.js').participate.start(); assert.strictEqual(e.replaced, null, 'lien inattendu ignore');
+  // Jeux suivis : resultat rendu au service worker, chaines deja essayees sautees.
+  const go = (o) => { e = env(o); e.cards = o.cards || []; e.load('modules/participate.js').participate.start(); return e; };
+  const picks = () => e.sent.map((m) => [m.type, m.channel, m.slug]);
+  go({ pathname: '/directory/category/rust', search: '?filter=drops&tawatch=1&taskip=un,deux', cards: [link('/un'), link('/deux'), link('/trois')] });
+  assert.strictEqual(e.replaced, 'https://www.twitch.tv/trois'); assert.deepStrictEqual(picks(), [['farmPick', 'trois', 'rust']]);
+  assert.deepStrictEqual(e.session, {}, 'une seule bascule par demande');
+  // Titre du jeu affiche et aucune carte pendant 20 s : personne en direct.
+  go({ pathname: '/directory/category/rust', search: '?filter=drops&tawatch=1' });
+  e.advance(19000); assert.deepStrictEqual(picks(), []); e.advance(2000); assert.deepStrictEqual(picks(), [['farmPick', '', 'rust']]);
+  e.advance(200000); assert.strictEqual(picks().length, 1, 'un seul resultat');
+  // Adresse par nom : le filtre perdu par la redirection de Twitch est remis avant de choisir.
+  go({ pathname: '/directory/game/Rust', search: '?filter=drops&tawatch=1&taskip=un', cards: [link('/sansdrops')] });
+  assert.strictEqual(e.replaced, null, 'redirection en cours');
+  Object.assign(e.g.location, { pathname: '/directory/category/rust', search: '' }); e.tick();
+  assert.strictEqual(e.replaced, 'https://www.twitch.tv/directory/category/rust?filter=drops&tawatch=1&taskip=un'); assert.deepStrictEqual(picks(), []);
+}
+// --- campaigns (page) : la liste est lue dans la prop React, sans clic ---
+{
+  const camp = (o) => ({ id: 'a', name: 'Rustmas', status: 'ACTIVE', startAt: '2026-12-09T19:00:00Z', endAt: '2027-01-07T18:59:59Z', game: { displayName: 'Rust' },
+    timeBasedDrops: [{ requiredMinutesWatched: 60, requiredSubs: 0, requiredTurboSubs: 0 }, { requiredMinutesWatched: 0, requiredSubs: 1 }], ...o });
+  const card = (campaigns) => ({ __reactFiber$x: { memoizedProps: {}, return: { memoizedProps: null, return: { memoizedProps: { campaigns } } } } });
+  const e = env({ pathname: '/drops/campaigns' });
+  e.g.CustomEvent = class { constructor(type, o) { this.type = type; this.detail = o.detail; } };
+  let cards = [{ __reactFiber$x: { memoizedProps: { campaigns: ['autre chose'] } } }, {}];
+  e.document.querySelectorAll = () => cards;
+  let polls = null; e.g.setInterval = (fn) => { polls = fn; return 1; };
+  e.g.TA.dom.isSignedOut = () => false;
+  e.load('campaigns.js'); const m = e.load('modules/campaigns.js').campaigns;
+  m.start(); assert.deepStrictEqual(e.sent, [], 'rien de reconnu : rien n est envoye');
+  const open = [camp(), camp({ id: 'b', status: 'EXPIRED' })];
+  cards = [card(open), card(open)]; polls();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(e.sent)), [{ type: 'campaigns', list: [{ id: 'a', name: 'Rustmas', game: 'Rust', start: Date.UTC(2026, 11, 9, 19), end: Date.UTC(2027, 0, 7, 18, 59, 59), drops: [[60, 0], [0, 1]] }] }]);
+  // Sans compte connecte.
+  const f = env({ pathname: '/drops/campaigns' }); f.g.TA.dom.isSignedOut = () => true;
+  f.load('modules/campaigns.js').campaigns.start(); f.advance(21000);
+  assert.strictEqual(JSON.stringify(f.sent), '[{"type":"campaigns","login":true}]');
 }
 // --- antiAfk ---
 {

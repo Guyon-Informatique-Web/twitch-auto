@@ -739,7 +739,7 @@ async function load() {
   if (resetArmed) setText(resetBtn, t('ui.resetConfirm'));   // le libelle arme survit au re-rendu
   Object.keys(liveTexts).forEach((id) => setText(document.getElementById(id), liveTexts[id]()));
   if (importMsg) renderImportMsg();                            // message d'import dans la bonne langue
-  if (prevLang !== currentLang) loadLive(true);
+  if (prevLang !== currentLang) { loadLive(true); loadGames(); }
 
   // Banniere affichee seulement si la version dispo est STRICTEMENT plus recente que l'installee.
   const installed = chrome.runtime.getManifest().version;
@@ -956,12 +956,192 @@ document.getElementById('diag-test-btn').addEventListener('click', async () => {
   }
 });
 // ---------------------------------------------------------------------------
+// Onglet Jeux : jeux suivis. Le choix est fait par TAFarm.plan, le meme que le service worker : la
+// liste affichee est exactement celle qu'il suit.
+// ---------------------------------------------------------------------------
+const GAME_SUGGESTIONS = 3;
+let gamesSig = '';
+let followed = [];
+let openGames = [];      // noms officiels des jeux qui ont une campagne ouverte
+let gameMsg = null;      // { key, vars } sous le champ d'ajout
+
+function farmSend(type, key) {
+  try {
+    const p = chrome.runtime.sendMessage({ type, key });
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch (e) { /* contexte invalide */ }
+}
+async function loadGames() {
+  const { settings = {}, campaigns, farm = {}, stats = {} } = await chrome.storage.local.get(['settings', 'campaigns', 'farm', 'stats']);
+  renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, Date.now());
+}
+function rowText(r, farming, firstOpen, now) {
+  const when = r.end ? TAUtil.formatRelativeFuture(r.end, now, currentLang) : '';
+  const left = r.left != null ? fmtDuration(r.left * 60) : '';
+  const at = (ts) => TAUtil.formatRelativeFuture(ts, now, currentLang);
+  if (r.status === 'current') return [t('games.st.current'), 'go'];
+  if (r.status === 'open') return [t(farming && r === firstOpen ? 'games.st.next' : 'games.st.open', { when, left }), ''];
+  if (r.status === 'offline') return [t('games.st.offline', { retry: at(r.retryAt) }), ''];
+  if (r.status === 'short') return [t('games.st.short', { when, left }), 'warn'];
+  if (r.status === 'aside') return [t(r.why === 'skip' ? 'games.st.skipped' : 'games.st.stuck', { until: at(r.until) }), r.why === 'skip' ? '' : 'warn'];
+  return [t('games.st.' + r.status), ''];
+}
+// Carte du haut : ce qui se passe maintenant, ou ce qu'on attend.
+function nowCard(settings, list, farm, p, now) {
+  if (settings.enabled === false || settings.autoFarm !== true || !followed.length) return null;
+  const cur = farm.cur;
+  const at = (ts) => TAUtil.formatRelativeFuture(ts, now, currentLang);
+  if (p.current && cur) {
+    const r = p.current;
+    const vars = { ch: cur.channel, when: at(r.end), left: fmtDuration(r.left * 60) };
+    return { eyebrow: 'games.now', title: r.game, lines: [r.campaign, t(cur.phase === 'farm' ? 'games.nowOn' : 'games.nowSearch', vars)], skip: r.key };
+  }
+  const wait = (title, line, vars) => ({ eyebrow: 'games.waiting', title: t(title), lines: [t(line, vars)] });
+  if (!list) return farm.readFail ? wait('games.w.readFail', readFailKey(farm)) : wait('games.w.reading', 'games.w.readingHint');
+  if (farm.hold > now) return wait('games.w.closed', 'games.w.closedHint', { retry: at(farm.hold) });
+  if (p.next) return wait('games.w.soon', 'games.w.soonHint', { game: p.next.game });
+  const off = p.rows.filter((r) => r.status === 'offline').map((r) => r.retryAt);
+  if (off.length) return wait('games.w.offline', 'games.w.offlineHint', { retry: at(Math.min(...off)) });
+  return p.rows.every((r) => r.status === 'empty') ? wait('games.w.empty', 'games.w.emptyHint') : wait('games.w.nothing', 'games.w.nothingHint');
+}
+function readFailKey(farm) { return farm.readFail && farm.readFail.why === 'login' ? 'games.failLogin' : 'games.failRead'; }
+
+function renderGames(settings, campaigns, farm, stats, now) {
+  followed = TAFarm.sanitizeGames(settings.games);
+  const list = campaigns ? campaigns.list : null;
+  const off = settings.enabled === false;
+  const auto = document.getElementById('auto-farm');
+  auto.checked = settings.autoFarm === true;
+  auto.disabled = off;
+
+  const p = TAFarm.plan({ games: followed, campaigns: list, farm, stats }, now);
+  const card = nowCard(settings, list, farm, p, now);
+  const farming = !!card && !!p.current;
+  const rows = p.rows.map((r) => [r.game, r.key, r.status, ...(list ? rowText(r, farming, p.next, now) : [t('games.st.unknown'), ''])]);
+  const mine = new Set(followed.map(TAFarm.key));
+  const soon = (list || []).filter((c) => c.end > now && c.start <= now).sort((a, b) => a.end - b.end);
+  openGames = [...new Map(soon.map((c) => [TAFarm.key(c.game), c.game])).values()];
+  const others = openGames.filter((g) => !mine.has(TAFarm.key(g)));
+  const fresh = !!campaigns && now - campaigns.ts < 2 * TAFarm.LIST_TTL_MS;
+  const read = farm.reading ? 'reading' : fresh ? '' : farm.readFail && farm.readFail.at > ((campaigns && campaigns.ts) || 0) ? readFailKey(farm) : campaigns ? 'games.old' : 'games.none';
+
+  // Rien de change a l'ecran : on ne touche a rien (focus, lecteur d'ecran, saisie en cours).
+  const ago = campaigns ? TAUtil.formatRelativeTime(campaigns.ts, now, currentLang) : '';
+  const sig = JSON.stringify([currentLang, off, card, rows, others.slice(0, GAME_SUGGESTIONS), others.length, read, read ? ago : '', gameMsg]);
+  if (sig === gamesSig) return;
+  gamesSig = sig;
+  const root = document.getElementById('tab-games');
+  const focusKey = focusedKeyIn(root);
+
+  const box = document.getElementById('farm-now');
+  box.hidden = !card;
+  box.replaceChildren();
+  if (card) {
+    const eyebrow = document.createElement('span'); eyebrow.className = 'hero-eyebrow'; eyebrow.textContent = t(card.eyebrow);
+    const title = document.createElement('b'); title.textContent = card.title;
+    box.append(eyebrow, title, ...card.lines.filter(Boolean).map((l) => { const e = document.createElement('p'); e.textContent = l; return e; }));
+    if (card.skip) {
+      const btn = makeButton(t('games.skip'), 'camp-act', () => farmSend('farmSkip', card.skip));
+      btn.dataset.fk = 'skip';
+      box.appendChild(btn);
+    }
+  }
+
+  const wrap = document.getElementById('games');
+  if (!rows.length) {
+    const e = document.createElement('p'); e.className = 'fine'; e.textContent = t('games.noGames');
+    wrap.replaceChildren(e);
+  } else {
+    const ul = document.createElement('ul'); ul.className = 'games';
+    rows.forEach(([game, key, status, txt, cls]) => {
+      const li = document.createElement('li'); li.className = 'game';
+      const b = document.createElement('b'); b.textContent = game;
+      const s = document.createElement('small'); s.className = cls; s.textContent = txt;
+      const side = document.createElement('span'); side.className = 'side';
+      if (status === 'aside' && !off) {
+        const back = makeButton(t('games.resume'), 'add', () => farmSend('farmResume', key));
+        back.dataset.fk = 'back:' + key;
+        back.setAttribute('aria-label', t('games.resumeAria', { game }));
+        side.appendChild(back);
+      }
+      const rm = makeButton('×', 'ib', () => {
+        document.getElementById('game-input').focus();   // la ligne disparait, pas le focus
+        saveGames((g) => g.filter((x) => TAFarm.key(x) !== key));
+      });
+      rm.setAttribute('aria-label', t('games.remove', { game }));
+      rm.dataset.fk = 'rm:' + key;
+      side.appendChild(rm);
+      li.append(b, s, side);
+      ul.appendChild(li);
+    });
+    wrap.replaceChildren(ul);
+  }
+  setText(document.getElementById('game-msg'), gameMsg ? t(gameMsg.key, gameMsg.vars) : '');
+
+  document.getElementById('game-list').replaceChildren(...others.map((g) => { const o = document.createElement('option'); o.value = g; return o; }));
+  const sug = document.getElementById('game-sug');
+  sug.replaceChildren();
+  if (others.length) {
+    const e = document.createElement('p'); e.className = 'fine'; e.textContent = t('games.others', { n: others.length });
+    const chips = document.createElement('div'); chips.className = 'sug';
+    others.slice(0, GAME_SUGGESTIONS).forEach((g) => {
+      const btn = makeButton('+ ' + g, 'add', () => { document.getElementById('game-input').focus(); addGame(g); });
+      btn.setAttribute('aria-label', t('games.addAria', { game: g }));
+      btn.dataset.fk = 'add:' + g;
+      chips.appendChild(btn);
+    });
+    sug.append(e, chips);
+  }
+
+  // Lecture de la page Campagnes : a la demande tant que le farm est coupe.
+  const rd = document.getElementById('game-read');
+  rd.replaceChildren();
+  if (read && !off) {
+    const e = document.createElement('p'); e.className = 'fine'; e.textContent = t(read === 'reading' ? 'games.reading' : read, { ago });
+    rd.appendChild(e);
+    if (read !== 'reading') {
+      const btn = makeButton(t(read === 'games.failLogin' ? 'games.openCampaigns' : 'games.read'), 'add', () => {
+        if (read === 'games.failLogin') chrome.tabs.create({ url: 'https://www.twitch.tv/drops/campaigns' });
+        else farmSend('readCampaigns');
+      });
+      btn.dataset.fk = 'read';
+      const line = document.createElement('div'); line.className = 'sug'; line.appendChild(btn);
+      rd.appendChild(line);
+    }
+  }
+  restoreFocus(root, focusKey);
+}
+// Modification de la liste en file, comme les autres reglages.
+function saveGames(change) {
+  gameMsg = null;
+  settingsChain = settingsChain.then(async () => {
+    const { settings = {} } = await chrome.storage.local.get('settings');
+    await chrome.storage.local.set({ settings: { ...settings, games: TAFarm.sanitizeGames(change(TAFarm.sanitizeGames(settings.games))) } });
+  }).catch(() => {});
+}
+function addGame(name) {
+  const k = TAFarm.key(name);
+  if (!k) return false;
+  if (followed.some((g) => TAFarm.key(g) === k)) { gameMsg = { key: 'games.dup', vars: { game: name.slice(0, 60) } }; loadGames(); return true; }
+  if (followed.length >= TAFarm.MAX_GAMES) { gameMsg = { key: 'games.full', vars: { n: TAFarm.MAX_GAMES } }; loadGames(); return false; }
+  saveGames((g) => [...g, openGames.find((x) => TAFarm.key(x) === k) || name]);   // nom officiel si connu
+  farmSend('farmResume', k);   // un jeu passe puis rajoute repart de zero
+  return true;
+}
+document.getElementById('game-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = document.getElementById('game-input');
+  if (addGame(input.value.trim())) input.value = '';
+});
+document.getElementById('auto-farm').addEventListener('change', (e) => update('autoFarm', e.target.checked));
+
+// ---------------------------------------------------------------------------
 // Diagnostic a copier : version, reglages, etat des onglets, derniere erreur. Rien n'est envoye, et
 // les noms de chaines sont remplaces (chaine 1, chaine 2...), y compris dans le texte de l'erreur.
 // ---------------------------------------------------------------------------
 async function buildReport() {
-  const { settings = {}, stats = {}, lastError, dropsRefused = {} } =
-    await chrome.storage.local.get(['settings', 'stats', 'lastError', 'dropsRefused']);
+  const { settings = {}, stats = {}, lastError, dropsRefused = {}, campaigns, farm = {} } =
+    await chrome.storage.local.get(['settings', 'stats', 'lastError', 'dropsRefused', 'campaigns', 'farm']);
   const list = await collectTabs();
   const now = Date.now();
   const ago = (ts) => TAUtil.formatRelativeTime(ts, now, currentLang);
@@ -984,7 +1164,7 @@ async function buildReport() {
   // Un drop refuse est note sous deux cles (campagne et jeu) a la meme date : compte une fois.
   const failed = new Set(Object.values(dropsRefused || {}).filter((x) => x && now - x.at < retry * 60000).map((x) => x.at)).size;
   const stuck = TAUtil.stuckCampaigns(stats, now).length;
-  const known = [...ids.keys(), ...Object.keys(stats.byChannel || {}), ...fallbackList(settings)];
+  const known = [...ids.keys(), ...Object.keys(stats.byChannel || {}), ...fallbackList(settings), farm.cur && farm.cur.channel];
   const ua = navigator.userAgent;
   const chromeV = (/Chrome\/(\d+)/.exec(ua) || [])[1] || '?';
   const os = /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'macOS' : /CrOS/.test(ua) ? 'ChromeOS' : 'Linux';
@@ -997,6 +1177,11 @@ async function buildReport() {
     t('rep.more', { n: retry, m: fallbackList(settings).length }),
     t('rep.tabs', { list: tabs.join(' ; ') || t('rep.none') }),
     t('rep.drops', { n: (stats.inProgress || []).length, stuck, err: failed, ago: ago(stats.inProgressTs) }),
+    t('rep.farm', {
+      state: t(settings.autoFarm !== true ? 'rep.farmOff' : farm.cur ? 'rep.farmOn' : 'rep.farmWait'), n: TAFarm.sanitizeGames(settings.games).length,
+      list: campaigns ? t('rep.farmRead', { n: (campaigns.list || []).length, ago: ago(campaigns.ts) }) : t('rep.none'),
+      fail: farm.readFail ? t('rep.farmFail', { why: farm.readFail.why }) : ''
+    }),
     err ? t('rep.err', { module: lastError.module, ago: ago(lastError.ts), message: maskNames(lastError.message, known) }) : t('rep.noErr')
   ].join('\n');
 }
@@ -1077,6 +1262,7 @@ async function applyImport(data) {
   let n = 0;
   if (data.settings && typeof data.settings === 'object') {
     const clean = TAUtil.sanitizeSettings(data.settings, reserved());
+    if (Array.isArray(data.settings.games)) clean.games = TAFarm.sanitizeGames(data.settings.games);
     n = Object.keys(clean).length;
     if (n) await patchSettings(clean);
   }
@@ -1156,9 +1342,9 @@ resetBtn.addEventListener('click', async () => {
 
 document.getElementById('version').textContent = 'v' + chrome.runtime.getManifest().version;
 
-// Onglets : Stats / En direct / Historique / Reglages. Clavier : fleches, Debut, Fin
+// Onglets : Stats / En direct / Jeux / Historique / Reglages. Clavier : fleches, Debut, Fin
 // (motif ARIA "tabs" : un seul onglet dans l'ordre de tabulation, celui qui est actif).
-const TAB_NAMES = ['stats', 'live', 'history', 'settings'];
+const TAB_NAMES = ['stats', 'live', 'games', 'history', 'settings'];
 function showTab(name) {
   document.querySelectorAll('.tab').forEach((tab) => {
     const on = tab.dataset.tab === name;
@@ -1191,6 +1377,7 @@ showTab('stats');
 // Rafraichit le popup en direct quand compteurs/reglages/historique/MAJ changent.
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.stats || changes.settings || changes.history || changes.lastError || changes.update)) load();
+  if (area === 'local' && (changes.settings || changes.campaigns || changes.farm || changes.stats)) loadGames();
 });
 
 // Premier rendu : libelles dans la langue auto avant meme le retour du storage (anti-flash),
@@ -1200,6 +1387,8 @@ applyStaticI18n();
 setLangButtons(currentLang);
 load();
 loadLive();
+loadGames();
 // Le minuteur meurt avec le popup : pas besoin de le liberer (et l'evenement 'unload',
 // deprecie par Chrome, n'est plus utilise).
 setInterval(loadLive, LIVE_REFRESH_MS);
+setInterval(loadGames, 30000);   // "dans 14 min" avance sans attendre un changement

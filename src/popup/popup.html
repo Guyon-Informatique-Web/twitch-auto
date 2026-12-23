@@ -26,6 +26,7 @@
   <nav class="tabs" role="tablist">
     <button class="tab active" id="tabbtn-stats" data-tab="stats" role="tab" aria-selected="true" aria-controls="tab-stats" data-i18n="ui.tab.stats">Stats</button>
     <button class="tab" id="tabbtn-live" data-tab="live" role="tab" aria-selected="false" aria-controls="tab-live" tabindex="-1" data-i18n="ui.tab.live">En direct</button>
+    <button class="tab" id="tabbtn-games" data-tab="games" role="tab" aria-selected="false" aria-controls="tab-games" tabindex="-1" data-i18n="ui.tab.games">Jeux</button>
     <button class="tab" id="tabbtn-history" data-tab="history" role="tab" aria-selected="false" aria-controls="tab-history" tabindex="-1" data-i18n="ui.tab.history">Historique</button>
     <button class="tab" id="tabbtn-settings" data-tab="settings" role="tab" aria-selected="false" aria-controls="tab-settings" tabindex="-1" data-i18n="ui.tab.settings">Réglages</button>
   </nav>
@@ -85,6 +86,28 @@
        pas d'aria-live ici, un lecteur d'ecran la relirait en boucle). -->
   <div class="panel" id="tab-live" role="tabpanel" aria-labelledby="tabbtn-live" hidden>
     <div id="live" class="live"></div>
+  </div>
+
+  <!-- Onglet JEUX : jeux suivis, farmes tout seuls (regles dans shared/farm.js). -->
+  <div class="panel" id="tab-games" role="tabpanel" aria-labelledby="tabbtn-games" hidden>
+    <label class="feature farm-switch">
+      <b data-i18n="games.auto">Farmer mes jeux tout seul</b>
+      <span class="mini"><input type="checkbox" id="auto-farm"><i></i></span>
+      <small data-i18n="games.autoDesc"></small>
+    </label>
+    <div id="farm-now" class="now" role="status" hidden></div>
+    <section>
+      <h2 data-i18n="games.mine">Mes jeux</h2>
+      <div id="games"></div>
+      <form id="game-form" class="addrow">
+        <input type="text" id="game-input" list="game-list" maxlength="80" autocomplete="off" data-i18n-aria="games.add" data-i18n-ph="games.add" aria-describedby="game-msg">
+        <button class="add" type="submit" data-i18n="games.addBtn">Ajouter</button>
+        <datalist id="game-list"></datalist>
+      </form>
+      <p id="game-msg" class="fine err" role="status"></p>
+      <div id="game-sug"></div>
+      <div id="game-read"></div>
+    </section>
   </div>
 
   <!-- Onglet HISTORIQUE -->
@@ -218,6 +241,7 @@
 
   <script src="../shared/util.js"></script>
   <script src="../shared/i18n.js"></script>
+  <script src="../shared/farm.js"></script>
   <!-- Selecteurs Twitch (liste des chemins qui ne sont pas des chaines, pour l'auto-switch). -->
   <script src="../content/selectors.js"></script>
   <script src="popup.js"></script>

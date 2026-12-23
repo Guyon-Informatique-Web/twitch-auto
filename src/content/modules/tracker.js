@@ -100,7 +100,7 @@ TA.modules.tracker = (function () {
       const list = collect();
       // Age de la page : sans module drops, l'inventaire n'est plus recharge et ses barres sont
       // figees ; le service worker ne juge alors aucun drop "bloque".
-      send({ type: 'inprogress', list: list.slice(0, 12), pageAge: Math.round(performance.now()) });
+      send({ type: 'inprogress', list: list.slice(0, 12), pageAge: Math.round(performance.now()), signedOut: TA.dom.isSignedOut() });
     } catch (e) { TA.log.error('tracker', e); }
   }
 

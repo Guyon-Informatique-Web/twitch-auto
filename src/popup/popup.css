@@ -210,6 +210,30 @@ section h2::after { content: ""; flex: 1; height: 1px; background: var(--line); 
 .mini input:checked + i { background: var(--purple); }
 .mini input:checked + i::before { transform: translateX(14px); }
 .mini input:focus-visible + i { outline: 2px solid var(--cyan); outline-offset: 2px; }
+/* Onglet Jeux */
+.farm-switch { border-bottom: 0; padding: 0; }
+.now { background: linear-gradient(165deg, #26202f, #1c1c21 62%); border: 1px solid #35304a; border-radius: 12px; padding: 12px 14px 13px; }
+.now b { display: block; font-size: 14.5px; margin: 3px 0 1px; overflow-wrap: anywhere; }
+.now p { margin: 0; font-size: 11.5px; line-height: 1.5; color: #c8c8d0; overflow-wrap: anywhere; }
+.now .camp-act { margin-top: 9px; min-height: 28px; }
+.games { list-style: none; margin: 0; padding: 0; }
+.game { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.game b { font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
+.game small { grid-column: 1; font-size: 11px; line-height: 1.4; color: #a3a3ae; }
+.game small.go { color: var(--cyan); }
+.game small.warn { color: var(--gold); }
+.game .side { grid-column: 2; grid-row: 1 / span 2; display: flex; align-items: center; gap: 2px; }
+.ib { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; color: #a3a3ae; cursor: pointer; padding: 0; font-size: 17px; line-height: 1; }
+.ib:hover { background: #34343c; color: var(--text); }
+.addrow { display: flex; gap: 6px; margin-top: 10px; }
+.addrow input { flex: 1; min-width: 0; padding: 7px 9px; border-radius: 6px; border: 1px solid #6a6a75; background: var(--surface); color: var(--text); font-size: 12px; }
+.sug { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.add { min-height: 28px; max-width: 100%; font-size: 11px; padding: 3px 9px; border-radius: 6px; border: 1px solid #4b3a7a; background: #1f1a2e; color: #c9b4ff; cursor: pointer; overflow-wrap: anywhere; }
+.add:hover { border-color: var(--purple); }
+.fine { font-size: 11px; line-height: 1.45; color: #a3a3ae; margin: 8px 0 0; }
+.fine:empty { display: none; }
+.fine.err { color: var(--gold); }
+.ib:focus-visible, .add:focus-visible, .addrow input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
 .stack > * + * { margin-top: 10px; }
 .stack > h2 + * { margin-top: 0; }
 

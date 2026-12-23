@@ -8,33 +8,75 @@ TA.modules.participate = (function () {
   // En onglet de fond jamais affiche, Chrome ralentit la page : mesure du 06/10/2026, 10 a 25 s
   // avant que les cartes apparaissent. Au-dela de 2 min, on renonce et l'annuaire reste affiche.
   const MAX_WAIT = 120 * 1000;
+  const EMPTY_WAIT = 20 * 1000;   // titre du jeu affiche et toujours aucune carte : personne en direct
+  const SKIP = 'ta_watch_skip';   // chaines a ne pas reprendre (jeux suivis : rien n'y avancait)
 
   // Lu au chargement du script (document_start), avant que le routeur de Twitch ne puisse
   // reecrire l'URL. Le drapeau vit en sessionStorage : propre a CET onglet, perdu a sa fermeture.
   try {
-    if (/[?&]tawatch=1(&|$)/.test(location.search)) sessionStorage.setItem(FLAG, String(Date.now()));
+    if (/[?&]tawatch=1(&|$)/.test(location.search)) {
+      sessionStorage.setItem(FLAG, String(Date.now()));
+      const skip = new URLSearchParams(location.search).get('taskip') || '';
+      sessionStorage.setItem(SKIP, /^[a-z0-9_,]{0,200}$/.test(skip) ? skip : '');
+    }
   } catch (e) { /* stockage indisponible */ }
 
+  let byName = /^\/directory\/game\//.test(location.pathname);
   let unsub = null;
   let timer = null;
+  let emptyTimer = null;
 
   function pending() {
     try { const t = Number(sessionStorage.getItem(FLAG)); return !!t && Date.now() - t < MAX_WAIT; }
     catch (e) { return false; }
   }
-  function clear() { try { sessionStorage.removeItem(FLAG); } catch (e) { /* */ } }
+  function clear() { try { sessionStorage.removeItem(FLAG); sessionStorage.removeItem(SKIP); } catch (e) { /* */ } }
+  function skipped() { try { return (sessionStorage.getItem(SKIP) || '').split(',').filter(Boolean); } catch (e) { return []; } }
+
+  // Resultat pour les jeux suivis : la chaine choisie, ou '' si personne ne diffuse. Le service
+  // worker l'ignore quand la demande vient du bouton du popup.
+  function report(channel) {
+    try {
+      const p = chrome.runtime.sendMessage({ type: 'farmPick', channel, slug: TAUtil.gameSlugFromHref(location.pathname) });
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (e) { /* contexte d'extension invalide */ }
+  }
+  function giveUp() { clear(); stopWatching(); report(''); }
+
+  function firstChannel() {
+    const skip = skipped();
+    for (const link of document.querySelectorAll((TA.selectors.directoryChannelLink || []).join(','))) {
+      const slug = ((link.getAttribute('href') || '').split('/')[1] || '').toLowerCase();
+      if (/^[a-z0-9_]{1,25}$/.test(slug) && !skip.includes(slug)) return slug;
+    }
+    return '';
+  }
 
   function tick() {
     try {
       if (!pending()) { stopWatching(); return; }
       if (!/^\/directory\/(category|game)\//.test(location.pathname)) return;
-      const link = TA.dom.findFirst(TA.selectors.directoryChannelLink || []);
-      if (!link) return;                                   // cartes pas encore rendues
-      const slug = ((link.getAttribute('href') || '').split('/')[1] || '').toLowerCase();
-      if (!/^[a-z0-9_]{1,25}$/.test(slug)) return;
+      // Adresse par nom de jeu (/directory/game/...) : Twitch redirige vers la bonne page mais perd le
+      // filtre des drops. On l'y remet, une seule fois.
+      const game = TAUtil.gameSlugFromHref(location.pathname);
+      if (byName) {
+        if (!/^\/directory\/category\//.test(location.pathname) || !game) return;   // redirection en cours
+        byName = false;
+        if (!/[?&]filter=drops(&|$)/.test(location.search)) {
+          stopWatching();
+          location.replace(TAUtil.participateUrl(game) + (skipped().length ? '&taskip=' + skipped().join(',') : ''));
+          return;
+        }
+      }
+      const slug = firstChannel();
+      if (!slug) {                                         // cartes pas encore rendues, ou personne
+        if (!emptyTimer && document.querySelector('main h1')) emptyTimer = setTimeout(giveUp, EMPTY_WAIT);
+        return;
+      }
       clear();                                             // une seule bascule par demande
       stopWatching();
       TA.log.info('participate', `chaine participante ouverte : ${slug}`);
+      report(slug);
       // replace et non assign : l'annuaire ne reste pas dans l'historique, donc le bouton
       // Precedent ne rouvre pas l'annuaire (qui reposerait le drapeau et repartirait ici).
       location.replace('https://www.twitch.tv/' + slug);
@@ -44,6 +86,7 @@ TA.modules.participate = (function () {
   function stopWatching() {
     if (unsub) { unsub(); unsub = null; }
     if (timer) { clearTimeout(timer); timer = null; }
+    if (emptyTimer) { clearTimeout(emptyTimer); emptyTimer = null; }
   }
 
   return {
@@ -55,7 +98,7 @@ TA.modules.participate = (function () {
     start() {
       if (!pending()) return;
       unsub = TA.dom.subscribe(tick);
-      timer = setTimeout(() => { clear(); stopWatching(); }, MAX_WAIT);
+      timer = setTimeout(giveUp, MAX_WAIT);
     },
     stop() { stopWatching(); }
   };

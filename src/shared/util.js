@@ -548,7 +548,7 @@
   // (errorEndpoint n'est jamais importable), pas de type inattendu qui casserait le rendu.
   const BOOL_SETTINGS = ['enabled', 'points', 'drops', 'reload', 'lowQuality', 'antiAfk',
     'muteBackground', 'keepAlive', 'autoInventory', 'notifications', 'autoSwitch', 'tracker',
-    'autoReloadTabs', 'autoWatch'];
+    'autoReloadTabs', 'autoWatch', 'autoFarm'];
   const TTL_MAX_MIN = 525600;   // un an : au-dela, la valeur n'a pas de sens
   function sanitizeSettings(input, reserved) {
     const out = {};
