@@ -42,7 +42,7 @@ function setClock(v) { clock = v; }
 
 // Charge drops.js a neuf avec un faux DOM/TA. Renvoie les leviers de pilotage.
 function loadDrops({ pathname = '/drops/inventory', hasButton = true, cardName = null, bruteMeta = false, textEls = [],
-  bodyText = '', onClick = null, session = null, keepClock = false, settings = undefined, legacySession = {} } = {}) {
+  bodyText = '', onClick = null, session = null, keepClock = false, settings = undefined, legacySession = {}, stays = false, chat = null } = {}) {
   const savedClock = clock;
   installEnv();
   if (keepClock) clock = savedClock;   // "rechargement" de la page : l'heure continue
@@ -111,7 +111,9 @@ function loadDrops({ pathname = '/drops/inventory', hasButton = true, cardName =
   global.TA.dom = {
     subscribe: (cb) => { tickCb = cb; cb(); return () => {}; },
     isClickable: () => true,
-    click: (el) => { clickedEls.push(el); if (onClick) onClick(body); return true; },
+    findFirst: () => (chat ? { innerText: chat() } : null),
+    // Comme sur Twitch, un drop obtenu perd son bouton ; un refus (onClick) ou stays le laisse.
+    click: (el) => { clickedEls.push(el); if (onClick) onClick(body); else if (!stays) el.isConnected = false; return true; },
     currentChannel: () => 'chan',
     // Etiquetage jeu / campagne (v1.12) : bruteMeta simule une page ou la lecture echoue.
     findCampaign: () => { if (bruteMeta) throw new Error('DOM inattendu'); return { game: 'Rust', campaign: 'Round 21' }; },
@@ -508,6 +510,72 @@ const flush = () => new Promise((r) => setImmediate(r));
   advance(4100);
   assert.strictEqual(d.reportedCount(), 0, 'un refus affiche apres 2 s ne doit pas etre compte comme reclame');
   assert.strictEqual(d.refusedSent.length, 1);
+  d.mod.stop();
+}
+
+// --- Cas 18 (REGRESSION 23/12/2026) : bouton toujours la, aucun refus reconnu -> non compte ---
+{
+  const session = {};
+  let d = loadDrops({ cardName: 'Casque', stays: true, session });
+  await d.mod.start(); await flush();
+  advance(4100);
+  assert.strictEqual(d.reportedCount(), 0, 'pas de verdict tant que le bouton est affiche');
+  advance(9000); await flush();
+  assert.strictEqual(d.reportedCount(), 0, 'un clic sans effet ne doit pas etre compte');
+  assert.strictEqual(d.refusedSent.length, 0, 'pas de notification compte de jeu');
+  d.mod.stop();
+  d = loadDrops({ cardName: 'Casque', session, keepClock: true });
+  await d.mod.start(); await flush();
+  assert.strictEqual(d.clickedEls.length, 0, 'il attend le delai avant un nouvel essai');
+  d.mod.stop();
+}
+
+// --- Cas 19 : refus ecrit par un spectateur dans le chat -> le drop obtenu est compte ---
+{
+  let line = '';
+  const d = loadDrops({ pathname: '/somestreamer', cardName: 'Casque', chat: () => line });
+  await d.mod.start(); await flush();
+  line = 'bob: something went wrong lol'; d.body.innerText = 'Stream ' + line;
+  advance(4100);
+  assert.strictEqual(d.reportedCount(), 1, 'le chat ne vaut pas refus');
+  d.mod.stop();
+}
+
+// --- Cas 20 : drop illisible et refuse -> une seule notification, et pas de blocage des autres ---
+{
+  const session = {};
+  const refuse = (body) => { body.innerText = 'Liez vos comptes de jeu à votre compte Twitch'; };
+  let d = loadDrops({ onClick: refuse, session, bruteMeta: true });
+  await d.mod.start(); await flush(); advance(4100); await flush();
+  assert.strictEqual(d.refusedSent.length, 1);
+  d.mod.stop();
+  d = loadDrops({ onClick: refuse, session, bruteMeta: true, keepClock: true });
+  await d.mod.start(); await flush(); advance(4100); await flush();
+  assert.strictEqual(d.clickedEls.length, 1, 'un drop illisible reste essaye');
+  assert.strictEqual(d.refusedSent.length, 0, 'sans renvoyer la notification');
+  d.mod.stop();
+}
+
+// --- Cas 21 : la liste des campagnes n'est jamais rechargee ---
+{
+  const d = loadDrops({ pathname: '/drops/campaigns', hasButton: false });
+  await d.mod.start(); await flush();
+  setClock(100000 + 10 * 60 * 1000);
+  d.refresh();
+  assert.strictEqual(d.reloadCount(), 0);
+  d.mod.stop();
+}
+
+// --- Cas 22 : rechargement demande pendant la verification d'un clic -> apres le verdict ---
+{
+  const d = loadDrops({ cardName: 'Casque' });
+  await d.mod.start(); await flush();
+  d.mod.refreshSoon();
+  advance(1000);
+  assert.strictEqual(d.reloadCount(), 0, 'pas de rechargement avant le verdict');
+  advance(5000);
+  assert.strictEqual(d.reportedCount(), 1);
+  assert.strictEqual(d.reloadCount(), 1);
   d.mod.stop();
 }
 

@@ -41,6 +41,14 @@ TA.selectors = {
   // Le bandeau timer (~20s) au-dessus du chat utilise un <button> "Obtenir" (un <a> "Obtenir" = navigation, ignore).
   dropClaimExact: ['en profiter', 'obtenir', 'réclamer', 'reclamer', 'claim', 'claim now'],
 
+  // Liste des messages du chat. Son texte est retire de la recherche d'un refus de drop : un
+  // spectateur qui ecrit "something went wrong" ou "link your account" n'est pas une reponse de Twitch.
+  chatMessages: [
+    '[data-test-selector="chat-scrollable-area__message-container"]',
+    '.chat-scrollable-area__message-container',
+    '[data-a-target="chat-scroller"]'
+  ],
+
   // Conteneur d'overlay d'erreur du player
   playerOverlay: [
     '[data-a-target="player-overlay-content-gate"]',
