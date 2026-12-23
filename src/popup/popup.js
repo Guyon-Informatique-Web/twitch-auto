@@ -600,7 +600,8 @@ function makeLiveCard(entry) {
   // Ligne 1 : etat + nom.
   const top = document.createElement('div'); top.className = 'lcard-top';
   const label = document.createElement('span'); label.className = 'lcard-state';
-  label.textContent = t('live.state.' + state);
+  const frozen = state === 'paused' && !!snap.frozen;   // image arretee, pas encore 10 min
+  label.textContent = t('live.state.' + (frozen ? 'stalled' : state));
   const name = document.createElement('span'); name.className = 'lcard-name';
   name.textContent = (snap && snap.channel) || tab.title || 'Twitch';
   name.title = tab.url || name.textContent;
@@ -615,7 +616,7 @@ function makeLiveCard(entry) {
       : t('live.playing');
   } else if (state === 'paused') {
     // Une image arretee, une pause voulue et un anti-pause coupe n'ont pas la meme suite.
-    txt.textContent = t(snap.frozen ? 'live.frozenTxt' : snap.userPaused ? 'live.userPausedTxt'
+    txt.textContent = t(snap.frozen ? (snap.autoReload === false ? 'live.frozenOffTxt' : 'live.frozenTxt') : snap.userPaused ? 'live.userPausedTxt'
       : snap.antiPause === false ? 'live.pausedOffTxt' : 'live.pausedTxt');
   } else if (state === 'offline') {
     txt.textContent = t('live.offlineTxt');
@@ -653,7 +654,7 @@ function makeLiveCard(entry) {
   // Recharger a du sens pour un lecteur FIGE et pour un onglet injoignable (c'est meme le
   // seul remede la). Sur une chaine hors-ligne ca ne ramene rien : le reloader exclut deja
   // cet etat pour la meme raison (cf. reloadExcludePatterns).
-  if (state === 'stalled' || state === 'unreachable' || state === 'inventoryAsleep' || state === 'asleep') {
+  if (state === 'stalled' || state === 'unreachable' || state === 'inventoryAsleep' || state === 'asleep' || frozen) {
     acts.appendChild(act('live.reload', () => {
       if (tab.id != null) chrome.tabs.reload(tab.id).catch(() => {}).then(() => loadLive(true));
     }));
@@ -736,7 +737,7 @@ async function loadLive(force) {
   const byCh = lastStats.byChannel || {};
   const sig = currentLang + JSON.stringify(list.map(({ tab, snap, state }) => [
     tab.id, state, tab.title, tab.mutedInfo && tab.mutedInfo.muted,
-    snap && [snap.channel, snap.quality, snap.enabled, snap.stalledMin, snap.reloads, snap.frozen, snap.userPaused, snap.antiPause],
+    snap && [snap.channel, snap.quality, snap.enabled, snap.stalledMin, snap.reloads, snap.frozen, snap.autoReload, snap.userPaused, snap.antiPause],
     snap && snap.channel && byCh[snap.channel] ? Math.floor((byCh[snap.channel].seconds || 0) / 60) : 0
   ]));
   if (force === true || sig !== liveSig) { liveSig = sig; renderLive(list); }
@@ -991,7 +992,10 @@ document.getElementById('export').addEventListener('click', async () => {
   const url = 'data:application/json;charset=utf-8,' + encodeURIComponent(payload);
   // Date dans le nom : deux sauvegardes ne s'ecrasent pas (twitch-auto-sauvegarde-2026-10-06.json).
   const day = new Date().toISOString().slice(0, 10);
-  try { await chrome.downloads.download({ url, filename: `twitch-auto-sauvegarde-${day}.json` }); }
+  try {
+    await chrome.downloads.download({ url, filename: `twitch-auto-sauvegarde-${day}.json` });
+    if (importMsg && importMsg.key === 'ui.exportFail') { importMsg = null; renderImportMsg(); }
+  }
   catch (e) { pendingStats = null; showImport('ui.exportFail', null, 'err'); }
 });
 

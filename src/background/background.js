@@ -79,11 +79,28 @@ async function keepInventoryTab() {
   const { settings } = await chrome.storage.local.get('settings');
   if (!settings || settings.enabled === false || !settings.autoInventory) return;
   const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/drops/inventory*' });
-  if (!tabs.length) { await chrome.tabs.create({ url: 'https://www.twitch.tv/drops/inventory', active: false }); return; }
+  if (!tabs.length) {
+    // Onglet ouvert par nous il y a moins d'une heure et toujours la, mais parti ailleurs (page de
+    // connexion, par exemple) : en rouvrir un toutes les 5 min en laisserait des dizaines.
+    const { inventoryTab } = await chrome.storage.local.get('inventoryTab');
+    if (inventoryTab && Date.now() - inventoryTab.at < 60 * 60 * 1000) {
+      const mine = await chrome.tabs.get(inventoryTab.id).catch(() => null);
+      if (mine) return;
+    }
+    const tab = await chrome.tabs.create({ url: 'https://www.twitch.tv/drops/inventory', active: false });
+    if (tab && tab.id != null) await chrome.storage.local.set({ inventoryTab: { id: tab.id, at: Date.now() } });
+    return;
+  }
   if (tabs.every((t) => t.discarded || t.status === 'unloaded')) await chrome.tabs.reload(tabs[0].id);
 }
 
 // Un onglet qui travaille pour nous (stream en lecture, inventaire) ne doit pas etre endormi.
+async function allowSleep() {
+  try {
+    const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' });
+    for (const t of tabs) if (t.autoDiscardable === false) chrome.tabs.update(t.id, { autoDiscardable: true }).catch(() => {});
+  } catch (e) { /* ignore */ }
+}
 function keepAwake(tab) {
   if (!tab || tab.id == null || tab.autoDiscardable === false) return;
   chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
@@ -143,7 +160,12 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 async function unmuteLeftTabs() {
   try {
     const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' });
-    for (const tab of tabs) if (tab.id != null && tab.active) await setTabMuted(tab.id, false);
+    for (const tab of tabs) {
+      if (tab.id == null || !tab.active) continue;
+      const w = await chrome.windows.get(tab.windowId).catch(() => null);
+      if (w && w.state === 'minimized') continue;   // fenetre reduite : personne ne regarde, on laisse muet
+      await setTabMuted(tab.id, false);
+    }
   } catch (e) { /* ignore */ }
 }
 
@@ -197,7 +219,12 @@ chrome.notifications.onClicked.addListener((id) => {
   chrome.notifications.clear(id);
 });
 
-chrome.runtime.onStartup.addListener(() => { ensureAlarm(); checkUpdate(); ensureInventoryTab(); });
+chrome.runtime.onStartup.addListener(async () => {
+  ensureAlarm();
+  checkUpdate();
+  await chrome.storage.local.remove('inventoryTab');   // les numeros d'onglet changent a chaque demarrage
+  ensureInventoryTab();
+});
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'checkUpdate') checkUpdate(); if (a.name === 'inventory') ensureInventoryTab(); });
 // A chaque reveil du service worker : Chrome oublie le badge quand il redemarre, et la doc de
 // chrome.alarms demande de verifier que l'alarme existe toujours.
@@ -212,6 +239,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     const prev = changes.settings.oldValue || {};
     const wants = (s) => !!s.autoInventory && s.enabled !== false;
     if (wants(cur) && !wants(prev)) ensureInventoryTab();
+    if (cur.enabled === false && prev.enabled !== false) allowSleep();   // coupee : Chrome reprend la main
   }
 });
 

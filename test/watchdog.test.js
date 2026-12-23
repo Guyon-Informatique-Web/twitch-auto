@@ -149,10 +149,14 @@ function loadWatchdog({ hidden = true, channel = 'chan', videos, offline = false
   const d = loadWatchdog({ videos: [vid], fails: 3 });
   d.mod.start();
   setClock(BASE + 60 * 1000);
-  d.tick();                                   // lecture OK -> compteur remis a zero
+  d.tick();
+  assert.strictEqual(d.fails(), 3, 'un seul releve ne prouve pas la reprise');
+  vid.currentTime = 60;
+  setClock(BASE + 120 * 1000);
+  d.tick();                                   // 2e releve, image avancee -> compteur remis a zero
   assert.strictEqual(d.fails(), 0, 'une reprise de lecture doit remettre le compteur a zero');
   vid.paused = true;                          // nouveau blocage
-  setClock(BASE + 60 * 1000 + STALL + 1000);
+  setClock(BASE + 120 * 1000 + STALL + 1000);
   d.tick();
   assert.strictEqual(d.reloadCount(), 1, 'apres une reprise, un nouveau blocage de 10 min doit pouvoir recharger');
   d.mod.stop();
@@ -246,6 +250,20 @@ function loadWatchdog({ hidden = true, channel = 'chan', videos, offline = false
   d.tick();
   assert.strictEqual(d.reloadCount(), 0, 'une pause voulue est respectee');
   d.mod.stop();
+}
+
+// --- Cas 17 : flux fige apres CHAQUE rechargement -> 3 rechargements au plus, pas une boucle ---
+{
+  let n = 0; let total = 0;
+  for (let page = 0; page < 8; page++) {
+    const d = loadWatchdog({ videos: [], fails: n });
+    d.mod.start();
+    d.vids.push({ paused: false, ended: false, readyState: 2, currentTime: 5 });   // le lecteur arrive apres le module
+    for (let m = 1; m <= 14 && !d.reloadCount(); m++) { setClock(BASE + m * 60 * 1000); d.tick(); }
+    total += d.reloadCount(); n = d.fails();
+    d.mod.stop();
+  }
+  assert.strictEqual(total, 3, 'le plafond vaut aussi pour un flux fige');
 }
 
 console.log('OK watchdog');

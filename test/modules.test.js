@@ -100,6 +100,19 @@ const flush = () => new Promise((r) => setImmediate(r));
   e.load('modules/reloader.js').reloader.start(); for (let i = 0; i < 20; i++) e.tick();
   assert.strictEqual(e.reloads, 0); assert.strictEqual(e.warns.length, 1);
 }
+{ // pause voulue avec un texte d'erreur a l'ecran : pas de rechargement
+  const e = env(); e.playerText = 'Error #2000'; e.userPaused = true; e.videos = [video({ paused: true })];
+  e.load('modules/reloader.js').reloader.start(); e.advance(60000); assert.strictEqual(e.reloads, 0);
+}
+// --- tracker : temps compte seulement quand l'image avance ---
+{
+  const e = env(); const v = video({ readyState: 2, currentTime: 3 }); e.videos = [v];
+  e.g.TA.dom.currentGameSlug = () => 'rust';
+  let beat = null; e.g.setInterval = (fn, ms) => { if (ms === 60000) beat = fn; return 1; };
+  e.load('modules/tracker.js').tracker.start();
+  e.advance(60000); beat(); e.advance(60000); v.currentTime = 63; beat();
+  assert.deepStrictEqual(e.sent.filter((m) => m.type === 'watch').map((m) => m.seconds), [0, 0, 60]);
+}
 // --- keepalive ---
 { // en fond : relancee ; pause voulue : respectee ; premier plan : jamais touchee
   let e = env({ hidden: true }); let v = video({ paused: true }); e.videos = [v];

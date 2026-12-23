@@ -38,11 +38,15 @@ TA.modules.points = (function () {
     setTimeout(() => {
       try {
         const after = readBalance();
-        const exact = !!(c.before && after && c.before.exact && after.exact);
+        // Chaine changee entre-temps (raid) : l'ecart entre deux soldes de chaines n'est pas un gain.
+        const exact = TA.dom.currentChannel() === c.channel && !!(c.before && after && c.before.exact && after.exact);
         const gain = exact ? after.value - c.before.value : 0;
         const gone = c.btn.isConnected === false || !TA.dom.isClickable(c.btn);
         const late = Date.now() - c.at >= CHECK_MAX;
-        if (gain > 0 && gain <= 100000) TA.report('points', { amount: gain, channel: c.channel });
+        const steady = !!after && after.value === c.last;   // le solde defile : on attend qu'il s'arrete
+        c.last = after ? after.value : null;
+        if (gain > 0 && gain <= 100000 && !steady && !late) check(c);
+        else if (gain > 0 && gain <= 100000) TA.report('points', { amount: gain, channel: c.channel });
         else if (gone && (!exact || late)) TA.report('points', { amount: 50, channel: c.channel });
         else if (late) TA.log.warn('points', 'coffre clique mais toujours affiche : non compte');
         else check(c);

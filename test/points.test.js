@@ -15,6 +15,7 @@ function load({ balances = [], stays = false } = {}) {
   const clicks = [];
   const reports = [];
   let tickFn = null;
+  let channel = 'chan';
   let button = { id: 1, isConnected: true };
   // balances : file de lectures successives du solde, chacune = liste d'elements trouves.
   let reads = balances.slice();
@@ -36,7 +37,7 @@ function load({ balances = [], stays = false } = {}) {
       findFirst: () => button,
       isClickable: (el) => !!el,
       click: (el) => { clicks.push(el); if (!stays) el.isConnected = false; return true; },
-      currentChannel: () => 'chan'
+      currentChannel: () => channel
     }
   };
   delete require.cache[require.resolve(MOD)];
@@ -58,7 +59,8 @@ function load({ balances = [], stays = false } = {}) {
       clock = end;
     },
     newButton() { button = { id: button.id + 1, isConnected: true }; },
-    clicks, reports
+    clicks, reports,
+    setChannel: (c) => { channel = c; }
   };
 }
 // Element de solde : texte + appartenance eventuelle au bloc Bits.
@@ -158,6 +160,22 @@ const el = (text, inBits) => ({ textContent: text, closest: (sel) => (inBits && 
   d.tick();
   d.advance(20000);
   assert.deepStrictEqual(d.reports.map((r) => r.amount), [50]);
+  d.mod.stop();
+}
+
+// --- Cas 10 : le solde defile (1 000, 1 018, 1 050) -> on attend qu'il s'arrete ---
+{
+  const d = load({ balances: [[el('1 000')], [el('1 018')], [el('1 050')]] });
+  d.mod.start(); d.tick(); d.advance(7000);
+  assert.deepStrictEqual(d.reports.map((r) => r.amount), [50]);
+  d.mod.stop();
+}
+
+// --- Cas 11 : raid pendant la verification -> l'ecart entre deux chaines n'est pas un gain ---
+{
+  const d = load({ balances: [[el('1 200')], [el('1 200')], [el('8 500')]] });
+  d.mod.start(); d.tick(); d.advance(600); d.setChannel('raid'); d.advance(7000);
+  assert.deepStrictEqual(d.reports.map((r) => [r.amount, r.channel]), [[50, 'chan']]);
   d.mod.stop();
 }
 

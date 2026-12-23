@@ -97,6 +97,7 @@ window.TA = window.TA || {};
       inventory: TAUtil.isInventoryPath(location.pathname),
       playing,
       frozen: !playing && videos.some((v) => !v.paused && !v.ended),   // image arretee sans etre en pause
+      autoReload: !!wd,   // null = watchdog a l'arret (Reload auto ou extension coupes)
       userPaused: videos.some((v) => TA.dom.isUserPaused(v)),
       antiPause: !!settings && settings.enabled !== false && settings.keepAlive !== false,
       hidden: document.hidden,

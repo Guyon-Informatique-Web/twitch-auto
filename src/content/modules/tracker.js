@@ -17,7 +17,7 @@ TA.modules.tracker = (function () {
   // Au moins une video joue vraiment. On parcourt TOUTES les videos, comme le watchdog et la
   // vue En direct : un lecteur decoratif en pause place avant le stream ne doit pas faire
   // perdre le temps de visionnage.
-  function isPlaying() { return !!TAUtil.playingVideo(document.querySelectorAll('video'), Date.now()); }
+  function isPlaying() { return !!TAUtil.playingVideo(document.querySelectorAll('video'), Date.now(), true); }
 
   function beat() {
     const channel = TA.dom.currentChannel();

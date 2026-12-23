@@ -27,7 +27,7 @@ function loadAutoswitch({ hidden = true, live = false, channel = 'chan', url = F
   global.window = global;
   global.setTimeout = (fn) => { const id = nextId++; timers.push({ id, fn }); return id; };
   global.clearTimeout = (id) => { timers = timers.filter((x) => x.id !== id); };
-  global.sessionStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) };
+  global.sessionStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
   global.TAUtil = require('../src/shared/util.js');
   global.location = { href, assign: (u) => { assignCount += 1; assignedTo = u; } };
   global.TA = {
@@ -296,15 +296,45 @@ function loadAutoswitch({ hidden = true, live = false, channel = 'chan', url = F
   assert.strictEqual(d.pendingTimers(), 0, 'pas de bascule depuis une page ouverte a la main');
   d.mod.stop();
 }
-// --- Premier plan : chaine vue en direct puis coupee -> bascule ---
+// --- Premier plan : chaine vue en direct puis coupee -> bascule, meme si la page s'est rechargee ---
 {
-  const d = loadAutoswitch({ hidden: false, live: true });
+  const realNow = Date.now;
+  let clock = 5e6;
+  Date.now = () => clock;
+  let d = loadAutoswitch({ hidden: false, live: true });
   d.mod.start();
   d.tick();
+  clock += 9000;
+  d.tick();
+  const saved = Object.fromEntries(d.session());
   d.setOffline(true);
   d.tick(); d.tick();
   assert.strictEqual(d.pendingTimers(), 1, 'une chaine regardee qui se coupe bascule toujours');
+  d.fireTimers();
+  assert.strictEqual(d.session().get('ta_autoswitch_to'), 'fallback', 'la destination est notee');
   d.mod.stop();
+  d = loadAutoswitch({ hidden: false, session: saved });
+  d.mod.start(); d.setOffline(true); d.tick(); d.tick();
+  assert.strictEqual(d.pendingTimers(), 1, 'apres un rechargement de la page aussi');
+  d.mod.stop();
+  clock += 16 * 60 * 1000;
+  d = loadAutoswitch({ hidden: false, session: saved });
+  d.mod.start(); d.setOffline(true); d.tick(); d.tick();
+  assert.strictEqual(d.pendingTimers(), 0, 'mais pas un quart d heure plus tard');
+  d.mod.stop();
+  // Clic vers une chaine hors ligne : l'ancienne video encore la ne la fait pas passer pour vue en direct.
+  d = loadAutoswitch({ hidden: false, live: true });
+  d.mod.start(); d.tick(); clock += 60000; d.tick();
+  d.setChannel('autre'); d.tick();
+  d.setOffline(true); d.tick(); d.tick();
+  assert.strictEqual(d.pendingTimers(), 0);
+  d.mod.stop();
+  // Revenir a la main sur la chaine d'une ancienne bascule n'est plus une progression.
+  d = loadAutoswitch({ hidden: false, channel: 'zz', list: ['aa', 'bb'], session: { ta_autoswitch_to: 'aa' } });
+  d.mod.start(); d.tick(); d.setChannel('aa'); d.setOffline(true); d.tick(); d.tick();
+  assert.strictEqual(d.pendingTimers(), 0);
+  d.mod.stop();
+  Date.now = realNow;
 }
 // --- Premier plan : chaine atteinte PAR une bascule et deja hors ligne -> on passe a la suivante ---
 {

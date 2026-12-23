@@ -42,7 +42,7 @@ function setClock(v) { clock = v; }
 
 // Charge drops.js a neuf avec un faux DOM/TA. Renvoie les leviers de pilotage.
 function loadDrops({ pathname = '/drops/inventory', hasButton = true, cardName = null, bruteMeta = false, textEls = [],
-  bodyText = '', onClick = null, session = null, keepClock = false, settings = undefined, legacySession = {}, stays = false, chat = null } = {}) {
+  bodyText = '', onClick = null, session = null, keepClock = false, settings = undefined, legacySession = {}, stays = false, chat = null, remake = null } = {}) {
   const savedClock = clock;
   installEnv();
   if (keepClock) clock = savedClock;   // "rechargement" de la page : l'heure continue
@@ -87,7 +87,7 @@ function loadDrops({ pathname = '/drops/inventory', hasButton = true, cardName =
     body,
     // textEls : elements renvoyes pour la recherche par libelle (boutons / liens de l'inventaire).
     querySelectorAll: (sel) => {
-      if (sel === '.claim') return hasButton ? [btn] : [];
+      if (sel === '.claim') return remake ? [remake()] : hasButton && btn.isConnected !== false ? [btn] : [];
       if (sel === 'button, [role="button"], a') return textEls;
       return [];
     }
@@ -110,7 +110,7 @@ function loadDrops({ pathname = '/drops/inventory', hasButton = true, cardName =
   let tickCb = null;
   global.TA.dom = {
     subscribe: (cb) => { tickCb = cb; cb(); return () => {}; },
-    isClickable: () => true,
+    isClickable: (el) => el.isConnected !== false,
     findFirst: () => (chat ? { innerText: chat() } : null),
     // Comme sur Twitch, un drop obtenu perd son bouton ; un refus (onClick) ou stays le laisse.
     click: (el) => { clickedEls.push(el); if (onClick) onClick(body); else if (!stays) el.isConnected = false; return true; },
@@ -576,6 +576,33 @@ const flush = () => new Promise((r) => setImmediate(r));
   advance(5000);
   assert.strictEqual(d.reportedCount(), 1);
   assert.strictEqual(d.reloadCount(), 1);
+  d.mod.stop();
+}
+
+// --- Cas 23 : Twitch recree le bouton apres un refus illisible (nouveau noeud, meme drop) ---
+{
+  let node = null;
+  const make = () => ({ textContent: 'Claim', getAttribute: () => '', parentElement: null, isConnected: true,
+    querySelectorAll: (q) => (/CoreText/.test(String(q)) ? [{ textContent: 'Casque' }] : []) });
+  node = make();
+  const d = loadDrops({ remake: () => node, onClick: () => { node.isConnected = false; node = make(); } });
+  await d.mod.start(); await flush();
+  advance(60000); d.tick();
+  assert.strictEqual(d.reportedCount(), 0, 'un bouton recree vaut un bouton reste la');
+  assert.strictEqual(d.clickedEls.length, 1, 'et il attend le delai');
+  d.mod.stop();
+}
+
+// --- Cas 24 : essai illisible, puis vrai refus "compte a lier" une heure plus tard -> notifie ---
+{
+  const session = {};
+  let d = loadDrops({ cardName: 'Casque', stays: true, session });
+  await d.mod.start(); await flush(); advance(13000); await flush();
+  d.mod.stop();
+  advance(61 * 60 * 1000);
+  d = loadDrops({ cardName: 'Casque', session, keepClock: true, onClick: (b) => { b.innerText = 'Link your game account to claim'; } });
+  await d.mod.start(); await flush(); advance(4100); await flush();
+  assert.strictEqual(d.refusedSent.length, 1, 'le premier vrai refus est notifie');
   d.mod.stop();
 }
 

@@ -250,6 +250,9 @@ TA.dom = (function () {
   function watchUserPauses() {
     document.addEventListener('pointerdown', (e) => { if (e.isTrusted) lastInput = { at: Date.now(), x: e.clientX, y: e.clientY }; }, true);
     document.addEventListener('keydown', (e) => {
+      // Ecrire dans le chat (espace, k, Entree) n'est pas mettre en pause ; les touches media, si.
+      const el = (e.composedPath && e.composedPath()[0]) || e.target;
+      if (el && !/^Media/.test(e.key) && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
       if (e.isTrusted && /^( |k|Enter|MediaPlayPause|MediaPause|MediaStop)$/i.test(e.key)) lastInput = { at: Date.now(), x: null };
     }, true);
     document.addEventListener('pause', (e) => {

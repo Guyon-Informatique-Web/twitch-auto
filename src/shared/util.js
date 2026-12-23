@@ -233,16 +233,18 @@
   // est commune a tous les modules de l'onglet : chaque appel est un releve.
   const FROZEN_MS = 20 * 1000;
   const flow = new WeakMap();   // video -> { t: dernier currentTime, at: date de son dernier mouvement }
-  function videoPlaying(v, now) {
+  // Le PREMIER releve d'une video ne prouve rien : elle est supposee en lecture. sure = true exige
+  // un mouvement constate (temps de visionnage : on ne compte pas une minute jamais vue).
+  function videoPlaying(v, now, sure) {
     if (v.paused || v.ended || !(v.readyState >= 2)) { flow.delete(v); return false; }
     const f = flow.get(v);
-    if (!f || f.t !== v.currentTime) { flow.set(v, { t: v.currentTime, at: now }); return true; }
-    return now - f.at < FROZEN_MS;
+    if (!f || f.t !== v.currentTime) { flow.set(v, { t: v.currentTime, at: now, moved: !!f }); return !!f || !sure; }
+    return now - f.at < FROZEN_MS && (f.moved || !sure);
   }
   // Premiere video qui joue vraiment, null sinon. TOUTES sont relevees (pas d'arret au 1er succes).
-  function playingVideo(videos, now) {
+  function playingVideo(videos, now, sure) {
     let found = null;
-    for (const v of videos) { if (videoPlaying(v, now) && !found) found = v; }
+    for (const v of videos) { if (videoPlaying(v, now, sure) && !found) found = v; }
     return found;
   }
 

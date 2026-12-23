@@ -24,6 +24,9 @@ TA.modules.watchdog = (function () {
   // Au moins une video joue vraiment. On itere TOUTES les videos (comme keepalive) : un player
   // decoratif en pause (preview, clip du chat) ne doit pas faire croire que le stream est fige.
   // Un flux fige (non en pause, mais dont l'image n'avance plus) ne compte pas comme une lecture.
+  // Le compteur de rechargements ne repart de zero qu'apres DEUX releves de lecture de suite : le
+  // premier suit toujours un rechargement, meme si l'image est figee, et le plafond ne jouait plus.
+  let okRun = 0;
   function anyPlaying(vids, now) { return !!TAUtil.playingVideo(vids, now); }
   // Pause a respecter : faite a la main par l'utilisateur, ou n'importe laquelle quand il a coupe
   // l'anti-pause. Recharger la page relancerait la video contre son choix.
@@ -43,9 +46,11 @@ TA.modules.watchdog = (function () {
       if (pauseWanted(vids)) { lastOkTs = now; return; }
       if (anyPlaying(vids, now)) {                                   // reprise -> reset du compteur de cette chaine
         lastOkTs = now;
-        const s = state(); if (s.n || s.ch !== ch) setState(ch, 0);
+        okRun += 1;
+        const s = state(); if (okRun >= 2 && (s.n || s.ch !== ch)) setState(ch, 0);
         return;
       }
+      okRun = 0;
       if (now - lastOkTs < STALL) return;                       // pas encore 10 min de blocage continu
       const s = state();
       const n = (s.ch === ch) ? s.n : 0;                        // changement de chaine -> on repart de zero

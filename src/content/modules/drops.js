@@ -33,7 +33,7 @@ TA.modules.drops = (function () {
   let recent = [];
   let verifyTimer = null;
   let pending = null;                           // clic en attente de verification
-  let refused = {};                             // { cle du drop: { at } }
+  let refused = {};                             // { cle du drop: { at, told } } (told : notification envoyee)
   let loading = null;                           // lecture de la memoire en cours au demarrage
   let startGen = 0;                             // un stop() pendant la lecture annule le start()
 
@@ -43,14 +43,17 @@ TA.modules.drops = (function () {
     if (!map || typeof map !== 'object') return out;
     Object.keys(map).forEach((k) => {
       const at = map[k] && map[k].at;
-      if (typeof at === 'number' && at <= now && now - at < REFUSED_KEEP) out[k] = { at };
+      if (typeof at === 'number' && at <= now && now - at < REFUSED_KEEP) out[k] = { at, told: !!map[k].told };
     });
     return out;
   }
   // Fusionne avec ce que les autres onglets ont ecrit : la date la plus recente l'emporte.
   function mergeRefused(map) {
     const other = cleanRefused(map, Date.now());
-    Object.keys(other).forEach((k) => { if (!refused[k] || refused[k].at < other[k].at) refused[k] = other[k]; });
+    Object.keys(other).forEach((k) => {
+      const mine = refused[k] || { at: 0, told: false };
+      refused[k] = { at: Math.max(mine.at, other[k].at), told: mine.told || other[k].told };
+    });
   }
   function storage() {
     try { return (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) || null; } catch (e) { return null; }
@@ -128,6 +131,14 @@ TA.modules.drops = (function () {
   // paliers peuvent porter le meme nom.
   function stillThere(p) {
     return p.btn.isConnected !== false && TA.dom.isClickable(p.btn) && label(p.btn) === p.label;
+  }
+
+  // Boutons cliquables du meme drop. Si Twitch recree le bouton apres un refus, le noeud change
+  // mais leur nombre ne baisse pas ; un drop obtenu, lui, en fait un de moins (paliers homonymes compris).
+  function sameButtons(keys) {
+    const key = keys.join('\n');
+    return Array.from(new Set(findButtons())).filter((b) => TA.dom.isClickable(b) &&
+      refusalKeys(getDropName(b), dropMeta(b)).join('\n') === key).length;
   }
 
   // Segment exact : une chaine nommee "dropsquad" n'est pas la page inventaire.
@@ -235,7 +246,7 @@ TA.modules.drops = (function () {
         const n = getDropName(b);
         const m = dropMeta(b);
         // Pas de claimedNodes ici : le meme bouton doit pouvoir etre clique une fois le delai passe.
-      if (anyRefused && isRefused(refusalKeys(n, m), now)) continue;
+        if (anyRefused && isRefused(refusalKeys(n, m), now)) continue;
         btn = b; name = n; meta = m;
         break;
       }
@@ -243,12 +254,14 @@ TA.modules.drops = (function () {
 
       const before = refusalCounts();
       const text = label(btn);
+      const keys = refusalKeys(name, meta);
+      const twins = sameButtons(keys);
       if (!TA.dom.click(btn)) return;
 
       claimedNodes.add(btn);
       lastClick = now;
       recent.push(now);
-      pending = { btn, label: text, name, meta, before, at: now, onInventory: onInventory(), channel: TA.dom.currentChannel() };
+      pending = { btn, label: text, keys, twins, name, meta, before, at: now, onInventory: onInventory(), channel: TA.dom.currentChannel() };
       verifyTimer = setTimeout(verify, VERIFY_STEP);
 
       // Re-essaye apres le cooldown pour enchainer les drops suivants.
@@ -268,7 +281,7 @@ TA.modules.drops = (function () {
     try {
       const age = Date.now() - p.at;
       let reason = TAUtil.claimRefusal(p.before, refusalCounts());
-      const stuck = !reason && stillThere(p);
+      const stuck = !reason && (stillThere(p) || (p.twins > 0 && sameButtons(p.keys) >= p.twins));
       if (!reason && age < (stuck ? VERIFY_LONG : VERIFY_MAX)) {
         verifyTimer = setTimeout(verify, VERIFY_STEP);
         return;
@@ -279,16 +292,16 @@ TA.modules.drops = (function () {
       if (stuck) reason = 'unknown';
       if (reason) {
         // Erreur : rien n'est compte (ni compteur, ni historique), et le drop attend le delai.
-        const keys = refusalKeys(p.name, p.meta);
-        const first = !keys.some((k) => refused[k]);
+        const told = p.keys.some((k) => refused[k] && refused[k].told);
+        const tell = reason === 'link' && !told;
         const at = Date.now();
-        keys.forEach((k) => { refused[k] = { at }; });
+        p.keys.forEach((k) => { refused[k] = { at, told: told || tell }; });
         saveRefused();
         const min = TAUtil.dropRetryMin(TA.settings);
         TA.log.warn('drops', `drop refuse par Twitch (${reason === 'link' ? 'compte de jeu a lier' : reason === 'unknown' ? 'bouton toujours affiche' : 'erreur'}) : ${p.name || '?'}, non compte, nouvel essai dans ${min} min`);
         // Une notification par drop (tous onglets confondus, tant que la memoire le garde) : le
         // refus se repete a chaque essai.
-        if (first && reason === 'link' && TA.dropRefused) {
+        if (tell && TA.dropRefused) {
           TA.dropRefused({ name: p.name, game: p.meta.game, campaign: p.meta.campaign, retryMin: min });
         }
         return;

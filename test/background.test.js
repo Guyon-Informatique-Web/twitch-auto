@@ -29,12 +29,12 @@ function boot({ store = {}, tabs = [], remote = null } = {}) {
     alarms: { onAlarm: evt('alarm'), get: (n, cb) => cb(undefined), create: (n) => { calls.alarms.push(n); } },
     notifications: { onClicked: evt('click'), create: (...a) => { calls.notifs.push(a[a.length - 1]); }, clear() {} },
     action: { setBadgeText: (o) => { calls.badge.push(o.text); }, setBadgeBackgroundColor() {} },
-    windows: { update: async () => {} },
+    windows: { update: async () => {}, get: async (id) => ({ state: id === 9 ? 'minimized' : 'normal' }) },
     tabs: {
       query: async ({ url }) => tabs.filter((t) => t.url.startsWith(url.replace(/\*$/, ''))),
       create: async (o) => { calls.created.push(o.url); const t = { id: 900 + tabs.length, status: 'loading', ...o }; tabs.push(t); return t; },
       reload: async (id) => { calls.reloaded.push(id); },
-      get: async (id) => tabs.find((t) => t.id === id),
+      get: async (id) => { const t = tabs.find((x) => x.id === id); if (!t) throw new Error('no tab'); return t; },
       update: async (id, o) => { calls.updated.push([id, o]); return tabs.find((t) => t.id === id); },
       sendMessage: async (id, m) => { calls.sent.push([id, m.type]); const t = tabs.find((x) => x.id === id); if (!t.answers) throw new Error('no receiver'); return { ok: true }; }
     }
@@ -140,7 +140,8 @@ const names = (o) => Object.keys(o);
   const muted = (extensionId, reason) => ({ muted: true, reason, extensionId });
   const d = boot({ tabs: [
     { id: 1, url: 'https://www.twitch.tv/a', active: true, status: 'complete', mutedInfo: muted('ext', 'extension') },
-    { id: 2, url: 'https://www.twitch.tv/b', active: true, status: 'complete', mutedInfo: muted(undefined, 'user') }
+    { id: 2, url: 'https://www.twitch.tv/b', active: true, status: 'complete', mutedInfo: muted(undefined, 'user') },
+    { id: 3, url: 'https://www.twitch.tv/c', active: true, windowId: 9, status: 'complete', mutedInfo: muted('ext', 'extension') }
   ] });
   await d.on.installed({ reason: 'update' }); await flush();
   assert.deepStrictEqual(d.calls.updated.map((x) => [x[0], x[1].muted]), [[1, false]]);
@@ -151,6 +152,24 @@ const names = (o) => Object.keys(o);
   d.send({ type: 'inventoryReload' }, { id: 5 }); await flush();
   assert.deepStrictEqual(d.calls.sent, [[1, 'refreshInventory'], [2, 'refreshInventory']]);
   assert.deepStrictEqual(d.calls.reloaded, [2]);
+}
+// Inventaire parti ailleurs (page de connexion) : pas un onglet de plus toutes les 5 min.
+{
+  const d = boot({ store: { settings: { autoInventory: true } } });
+  for (let k = 0; k < 11; k++) {
+    d.on.alarm({ name: 'inventory' }); await flush();
+    d.tabs.forEach((t) => { t.url = 'https://www.twitch.tv/login'; });
+    d.advance(5 * 60000);
+  }
+  assert.strictEqual(d.calls.created.length, 1);
+  d.tabs.length = 0; d.on.alarm({ name: 'inventory' }); await flush();
+  assert.strictEqual(d.calls.created.length, 2, 'ferme : rouvert aussitot');
+}
+// Extension coupee : Chrome peut de nouveau endormir les onglets.
+{
+  const d = boot({ tabs: [{ id: 1, url: 'https://www.twitch.tv/a', autoDiscardable: false }] });
+  d.on.changed({ settings: { newValue: { enabled: false }, oldValue: { enabled: true } } }, 'local'); await flush();
+  assert.deepStrictEqual(d.calls.updated.map((x) => [x[0], x[1].autoDiscardable]), [[1, true]]);
 }
 console.log('OK background');
 })().catch((e) => { console.error(e); process.exit(1); });
