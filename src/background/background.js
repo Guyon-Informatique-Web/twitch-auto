@@ -57,6 +57,7 @@ let badgeAgain = false;
 let tabsRead = null;                        // dernier releve des onglets { at, out }
 const TABS_READ_MS = 20 * 1000;             // les compteurs changent sans cesse : onglets relus au plus toutes les 20 s
 const TABS_READ_MIN_MS = 5 * 1000;
+let readGen = 0;                            // un releve commence avant une mise a jour est jete
 let reloading = { ids: new Set(), until: 0 };   // onglets recharges par nous apres une mise a jour
 
 // File de serialisation : toutes les ecritures storage passent ici -> pas de read-modify-write
@@ -180,6 +181,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   // Rechargement en cours : ces onglets ne repondent pas encore, ce ne sont pas des alertes.
   reloading = { ids, until: Date.now() + 60 * 1000 };
   tabsRead = null;
+  readGen += 1;
   updateBadge();
   unmuteLeftTabs(ids);
 });
@@ -256,7 +258,7 @@ chrome.notifications.onClicked.addListener((id) => {
 chrome.runtime.onStartup.addListener(async () => {
   ensureAlarm();
   checkUpdate();
-  farmTick();
+  farmStartup();
   await chrome.storage.local.remove('inventoryTab');   // les numeros d'onglet changent a chaque demarrage
   ensureInventoryTab();
 });
@@ -314,7 +316,12 @@ async function drawBadge() {
   const on = !settings || settings.enabled !== false;   // meme lecture que le popup et les onglets
   const lang = TAi18n.resolveLang(settings);
   const now = Date.now();
-  if (on && !(tabsRead && now - tabsRead.at < TABS_READ_MS)) tabsRead = { at: now, out: await readTabs() };
+  if (on && !(tabsRead && now - tabsRead.at < TABS_READ_MS)) {
+    const gen = readGen;
+    const out = await readTabs();
+    if (gen !== readGen) { badgeAgain = true; return; }
+    tabsRead = { at: now, out };
+  }
   const tabs = on ? tabsRead.out : { alerts: 0, farming: 0, games: [] };
   const b = TAUtil.badgeState({ on, stats, lang, ...tabs, alerts: tabs.alerts + TAUtil.stuckCampaigns(stats, now).length }, now);
   chrome.action.setBadgeText({ text: b.text });

@@ -75,13 +75,30 @@ async function checkRestart({ farm: f, now }) {
   const { farmSession } = await chrome.storage.session.get('farmSession');
   if (farmSession) return;
   await chrome.storage.session.set({ farmSession: true });
-  // Extension relancee sans redemarrage de Chrome (mise a jour) : memes numeros, onglets toujours la.
-  // On continue ou on en etait ; les oublier ouvrait un deuxieme stream si l'utilisateur passait voir le premier.
-  const tab = f.tab != null ? await chrome.tabs.get(f.tab).catch(() => null) : null;
-  if (tab && (onSearch(tab, f.cur) || isOnChannel(tab, f.cur && f.cur.channel) || isOnChannel(tab, f.last && f.last.channel))) return;
+  // Extension relancee sans redemarrage de Chrome (mise a jour) : un numero note existe encore, les
+  // onglets sont toujours la. On continue ou on en etait ; les oublier ouvrait un deuxieme stream si
+  // l'utilisateur passait voir le premier.
+  const get = (id) => (id != null ? chrome.tabs.get(id).catch(() => null) : null);
+  const tab = await get(f.tab);
+  const page = await get(f.reading && f.reading.id);
+  if (tab || page) {
+    // Page Campagnes d'avant la relance : elle ne repondra plus, on en rouvre une.
+    if (page && !page.active && /^\/drops\/campaigns/.test(pathOf(page))) await chrome.tabs.remove(page.id).catch(() => {});
+    f.reading = null;
+    const searching = !!tab && onSearch(tab, f.cur);
+    const raided = !!tab && /[?&]referrer=raid(&|$)/.test(tab.url || '');            // la chaine a change avec le raid
+    if (searching) {
+      // Recherche refaite dans le meme onglet : sa page ne peut plus nous donner la chaine choisie.
+      f.cur = null;
+      if (!tab.active) f.backAt = Math.max(f.backAt || 0, tab.lastAccessed || 0);
+    } else if (f.tab != null && !(tab && (raided || isOurs(tab, f) || isOnChannel(tab, f.cur && f.cur.channel) || isOnChannel(tab, f.last && f.last.channel)))) letGo(f, now);
+    return;
+  }
   if (f.tab != null || f.reading) f.lost = { at: now, had: f.tab != null, reading: !!f.reading };
-  f.cur = null; f.tab = null; f.reading = null; f.hold = 0;
+  f.cur = null; f.tab = null; f.reading = null;
 }
+// Vrai demarrage de Chrome (onStartup) : la pause apres un onglet ferme ou repris n'a plus lieu d'etre.
+function farmStartup() { return farmQueue((ctx) => { ctx.farm.hold = 0; return farmStep(ctx); }).catch(() => {}); }
 function farmWanted(s) { return !!s && s.enabled !== false && s.autoFarm === true && TAFarm.sanitizeGames(s.games).length > 0; }
 // Liste, priorites ou ordre changes dans le popup : sa demande passe sans attendre.
 function farmReordered() { return farmQueue((ctx) => { ctx.farm.urgentAt = 0; ctx.farm.sideAt = 0; ctx.farm.firstAt = {}; return farmStep(ctx); }).catch(() => {}); }
@@ -445,8 +462,8 @@ async function followCurrent(ctx) {
 
   // Sans reponse : occupe un instant, ou gele par Chrome, et alors il ne repondra jamais.
   const snap = tab.frozen ? undefined : await askTab(tab);
-  // Sur la bonne chaine mais plus suivi : ses scripts datent d'avant une mise a jour, il faut le recharger.
-  if (snap === undefined || (!snap && (tab.status === 'loading' || isOnChannel(tab, cur.channel)))) {
+  // Page chargee mais muette : ses scripts datent d'avant une mise a jour, il faut la recharger.
+  if (!snap) {
     if (tab.active) return;
     if (pathOf(tab) && !isOnChannel(tab, cur.channel) && !isOurs(tab, f)) { letGo(f, now); return; }
     cur.deaf = (cur.deaf || 0) + 1;
