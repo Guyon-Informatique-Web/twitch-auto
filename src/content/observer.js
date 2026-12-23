@@ -126,6 +126,13 @@ TA.dom = (function () {
     return link ? TAUtil.gameSlugFromHref(link.getAttribute('href') || '') : '';
   }
 
+  // Nom du jeu tel qu'affiche, dans la langue de l'utilisateur : son adresse peut differer
+  // ("Evenements speciaux" est special-events, "Chess" est chess-1). Mesure du 23/12/2026.
+  function currentGameLabel() {
+    const link = findFirst((TA.selectors && TA.selectors.gameLink) || []);
+    return link ? (link.textContent || '').trim().slice(0, 60) : '';
+  }
+
   // Remonte depuis un element (barre de progression, bouton de reclamation) jusqu'au bloc de
   // campagne : le premier ancetre qui contient un lien vers l'annuaire du jeu, SANS sortir de la
   // carte de la campagne. Un ancetre qui contient plusieurs liens de campagne (/drops/campaigns)
@@ -276,7 +283,7 @@ TA.dom = (function () {
   return {
     isUserPaused, isChannelLive,
     isClickable, findFirst, findByText, click, subscribe,
-    isSignedOut, currentChannel, currentGame, currentGameSlug, findCampaign, isProgressText, isChannelOffline,
+    isSignedOut, currentChannel, currentGame, currentGameSlug, currentGameLabel, findCampaign, isProgressText, isChannelOffline,
     start: ensureObserving, stop: disconnect
   };
 })();

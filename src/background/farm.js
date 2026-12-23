@@ -12,6 +12,8 @@
 //  readFail { at, why } derniere lecture ratee ; lost { at, had, reading } Chrome vient de redemarrer
 //  tried    { campagne: { tries, fails, left, at } } garde quand on quitte un jeu puis qu'on y revient
 //  waiting  l'utilisateur regarde l'onglet du farm : la suite attend qu'il le quitte
+//  already  jeu suivi deja regarde dans un autre onglet : rien ne s'ouvre pour lui
+//  gone     { at, why: 'closed' | 'moved', tab, channel } dernier onglet du farm laisse a l'utilisateur
 //  askedAt  debut de l'attente de la premiere lecture de l'inventaire
 //  urgentAt derniere bascule vers une campagne qui passe devant ; firstAt { campagne: date } idem pour
 //           un jeu prioritaire ou une campagne reservee du meme jeu ; sideAt  derniere de ces bascules
@@ -95,7 +97,7 @@ async function checkRestart({ farm: f, now }) {
     return;
   }
   if (f.tab != null || f.reading) f.lost = { at: now, had: f.tab != null, reading: !!f.reading };
-  f.cur = null; f.tab = null; f.reading = null;
+  f.cur = null; f.tab = null; f.reading = null; f.gone = null;
 }
 // Vrai demarrage de Chrome (onStartup) : la pause apres un onglet ferme ou repris n'a plus lieu d'etre.
 function farmStartup() { return farmQueue((ctx) => { ctx.farm.hold = 0; return farmStep(ctx); }).catch(() => {}); }
@@ -107,6 +109,7 @@ function farmTick() { return farmQueue(farmStep).catch(() => {}); }
 async function farmStep(ctx) {
   const { farm: f, now } = ctx;
   f.waiting = false;
+  f.already = '';
   if (f.reading && now - f.reading.at > FARM_READ_MAX_MS) await endReading(f, { at: now, why: 'unreadable' });
   if (!ctx.on) { f.cur = null; f.hold = 0; f.lost = null; return; }
   if (f.lost) {
@@ -123,7 +126,7 @@ async function farmStep(ctx) {
   // Declaree finie, mais l'inventaire montre encore un de ses drops bien apres : elle ne l'est pas.
   for (const c of ctx.list) {
     const at = f.done[c.id];
-    if (at && (ctx.stats.inProgressTs || 0) > at + 10 * 60 * 1000 && (ctx.stats.inProgress || []).some((d) => TAFarm.key(d.game) === TAFarm.key(c.game) && TAFarm.key(d.campaign) === TAFarm.key(c.name))) {
+    if (at && (ctx.stats.inProgressTs || 0) > at + 10 * 60 * 1000 && (ctx.stats.inProgress || []).some((d) => (TAFarm.key(d.game) === TAFarm.key(c.game) || (!d.game && !d.gameSlug)) && TAFarm.key(d.campaign) === TAFarm.key(c.name))) {
       delete f.done[c.id];
     }
   }
@@ -143,10 +146,42 @@ async function farmStep(ctx) {
   }
   if (!f.cur && now >= (f.hold || 0)) {
     const next = await firstLive(ctx, () => ctx.plan().next);
-    if (next && await needsChannels(ctx, next)) return;     // l'onglet du farm sert juste apres
-    if (next) await openGame(ctx, next);
+    if (next && !(await alreadyWatched(ctx, next))) {
+      if (await needsChannels(ctx, next)) return;           // l'onglet du farm sert juste apres
+      await openGame(ctx, next);
+    }
   }
   if (!f.cur && f.tab != null && farmBusy !== f.tab) await closeFarmTab(f);
+}
+// Un autre onglet Twitch joue deja une chaine ou ce jeu se gagne (vu le 23/12/2026 : l'onglet du farm
+// laisse a l'utilisateur continuait, et un deuxieme s'ouvrait 15 min plus tard) : Twitch ne compte qu'un
+// stream a la fois, rien ne s'ouvre. C'est notre ancien onglet, reste sur la chaine que nous avions
+// choisie : on le reprend. Sinon il est a l'utilisateur, on n'y touche pas.
+async function alreadyWatched(ctx, next) {
+  const { farm: f, now, stats } = ctx;
+  const stuck = (stats.stuck || []).map((x) => x.key);
+  const camps = ctx.list.filter((c) => TAFarm.key(c.game) === next.key && c.start <= now && c.end > now && !TAUtil.own(f.done, c.id) &&
+    (TAFarm.toEarn(c, ctx.earned) || [0]).length && !TAUtil.own(f.aside, TAFarm.reserved(c) ? c.id : next.key));
+  const drops = (c) => TAFarm.dropsOf(c, ctx.list, stats);
+  // Ouverte a toutes les chaines : celle-ci n'a peut-etre pas les drops. L'inventaire le dit.
+  const moving = (c) => drops(c).length > 0 && !drops(c).every((d) => stuck.includes(TAUtil.dropKey(d)));
+  const tabs = (await chrome.tabs.query({ url: 'https://www.twitch.tv/*' }).catch(() => [])).filter((t) => t.id !== f.tab && !t.discarded && !t.frozen);
+  for (const tab of tabs) {
+    const snap = await askTab(tab);
+    if (!snap || !snap.playing || !snap.channel || !snap.game) continue;
+    if (snap.game !== TAUtil.own(f.slugs, next.key) && ![snap.game, snap.gameName].some((g) => TAFarm.key(g) === next.key)) continue;
+    const camp = camps.find((c) => TAFarm.reserved(c) && c.chans.includes(snap.channel)) || camps.find((c) => !TAFarm.reserved(c) && moving(c));
+    if (!camp) continue;
+    f.already = next.key;
+    if (f.tab == null && !tab.active && f.gone && f.gone.tab === tab.id && f.gone.channel === snap.channel) {
+      f.slugs[next.key] = snap.game;
+      const { tries = [], fails = 0, left = 0 } = TAUtil.own(f.tried, camp.id) || {};
+      f.cur = { key: next.key, game: next.game, id: camp.id, own: TAFarm.reserved(camp), at: now, slug: snap.game, channel: snap.channel, tries, fails, left, stuck: false, phase: 'farm', watch0: watchedSec(ctx, snap.game), bad: 0, shows: 0, emptySince: null };
+      Object.assign(f, { tab: tab.id, last: { key: next.key, channel: snap.channel }, shown: true, backAt: Math.max(now, tab.lastAccessed || 0), gone: null, already: '' });
+    }
+    return true;
+  }
+  return false;
 }
 // Campagne dont les chaines ne sont pas encore connues (jeu ajoute depuis la derniere lecture) : la
 // page Campagnes est relue avant d'ouvrir un stream qui ne compterait peut-etre pas.
@@ -216,7 +251,7 @@ async function switchToUrgent(ctx) {
   const isFirst = (r) => r.first && !ctx.plan().current.first;
   // Le premier qui n'attend pas deja son prochain essai.
   const next = await firstLive(ctx, () => ctx.plan().urgent.find((r) => (r.side && r.key === f.cur.key ? true : isFirst(r) ? now - (f.firstAt[r.id] || 0) >= FARM_FIRST_MS : now - (f.urgentAt || 0) >= FARM_URGENT_MS)));
-  if (!next || await needsChannels(ctx, next)) return;
+  if (!next || (next.key !== f.cur.key && await alreadyWatched(ctx, next)) || await needsChannels(ctx, next)) return;
   const tab = await chrome.tabs.get(f.tab).catch(() => null);
   if (!tab || !isOurs(tab, f)) return;                                              // l'utilisateur regarde
   if (isFirst(next)) f.firstAt[next.id] = now;
@@ -322,6 +357,7 @@ async function openGame(ctx, row, other) {
     if (!tab || tab.id == null) { f.tab = null; f.hold = now + FARM_HOLD_MS; return; }
     f.shown = false;
     f.backAt = now;
+    if (f.gone) Object.assign(f.gone, { tab: null, channel: '' });                  // l'ancien reste a l'utilisateur
   }
   f.tab = tab.id;
   f.cur = cur;
@@ -432,7 +468,10 @@ function onSearch(tab, cur) {
   return !!m && !!cur && cur.phase === 'search' && (m[2] === cur.slug || TAFarm.key(m[2]) === cur.key);
 }
 // L'utilisateur s'est servi de l'onglet pour autre chose : on le lui laisse.
-function letGo(f, now) { f.cur = null; f.tab = null; f.last = null; f.hold = now + FARM_HOLD_MS; }
+function letGo(f, now, why = 'moved') {
+  f.gone = { at: now, why, tab: f.tab, channel: (f.cur && f.cur.channel) || (f.last && f.last.channel) || '' };
+  f.cur = null; f.tab = null; f.last = null; f.hold = now + FARM_HOLD_MS;
+}
 // Ou se note une campagne sans chaine : pour elle seule si elle est reservee, sinon pour le jeu.
 function offKey(cur) { return cur.own ? cur.id : cur.key; }
 function putAside(f, cur, now) {
@@ -446,7 +485,7 @@ async function followCurrent(ctx) {
   const { farm: f, now } = ctx;
   const cur = f.cur;
   const tab = await chrome.tabs.get(f.tab).catch(() => null);
-  if (!tab) { letGo(f, now); return; }                                              // ferme a la main
+  if (!tab) { letGo(f, now, 'closed'); return; }                                         // ferme a la main
   // Chrome ne donne l'adresse que des pages Twitch : sans adresse, l'utilisateur l'a emmene ailleurs.
   if (!tab.url && !tab.pendingUrl && touchedByUser(tab, f)) { letGo(f, now); return; }
   if (cur.phase === 'search') {
@@ -518,9 +557,17 @@ async function checkProgress(ctx, camp, tab) {
     // Un % qui monte : la campagne se gagne bien ici, les echecs d'avant ne comptent plus.
     const pct = drops.reduce((n, d) => n + (Number(d.percent) || 0), 0);
     if (cur.pct != null && pct > cur.pct) { cur.fails = 0; cur.tries = []; delete f.tried[camp.id]; }
+    const sec = watchedSec(ctx, cur.slug);
+    if (pct !== cur.pct || !cur.still || sec < cur.still.sec) cur.still = { at: now, sec };
     cur.pct = pct;
     const stuck = (stats.stuck || []).map((x) => x.key);
-    if (watched >= FARM_STUCK_MIN && drops.every((d) => stuck.includes(TAUtil.dropKey(d)))) await changeChannel(ctx, tab, 'stuck');
+    // Carte sans jeu (campagne reservee) : l'alerte "drop bloque" ne la juge jamais, on compte ici.
+    const frozen = (d) => {
+      const slow = typeof d.remainingMin === 'number' && d.percent < 100 ? 2 * d.remainingMin / (100 - d.percent) : 0;
+      const min = Math.max(30, slow);
+      return now - cur.still.at >= min * 60000 && (sec - cur.still.sec) / 60 >= min * 25 / 30;
+    };
+    if (watched >= FARM_STUCK_MIN && drops.every((d) => (d.gameSlug ? stuck.includes(TAUtil.dropKey(d)) : frozen(d)))) await changeChannel(ctx, tab, 'stuck');
     return;
   }
   cur.emptySince = cur.emptySince || now;
