@@ -52,6 +52,9 @@ const UPDATE_API = 'https://api.github.com/repos/Guyon-Informatique-Web/twitch-a
 // Passe de dessin de l'icone (voir updateBadge) : declaree ici, le premier appel est plus haut qu'elle.
 let badgePass = null;
 let badgeAgain = false;
+let tabsRead = null;                        // dernier releve des onglets { at, out }
+const TABS_READ_MS = 20 * 1000;             // les compteurs changent sans cesse : onglets relus au plus toutes les 20 s
+const TABS_READ_MIN_MS = 5 * 1000;
 
 // File de serialisation : toutes les ecritures storage passent ici -> pas de read-modify-write
 // concurrent (plusieurs onglets ecrivent stats/history via l'unique service worker).
@@ -105,7 +108,7 @@ async function keepInventoryTab() {
     if (tab && tab.id != null) await chrome.storage.local.set({ inventoryTab: { id: tab.id, at: Date.now() } });
     return;
   }
-  if (tabs.every((t) => t.discarded || t.status === 'unloaded')) await chrome.tabs.reload(tabs[0].id);
+  if (tabs.every((t) => t.discarded || t.frozen || t.status === 'unloaded')) await chrome.tabs.reload(tabs[0].id);
 }
 
 // Un onglet qui travaille pour nous (stream en lecture, inventaire) ne doit pas etre endormi.
@@ -249,7 +252,7 @@ chrome.runtime.onStartup.addListener(async () => {
   await chrome.storage.local.remove('inventoryTab');   // les numeros d'onglet changent a chaque demarrage
   ensureInventoryTab();
 });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'checkUpdate') checkUpdate(); if (a.name === 'inventory') ensureInventoryTab(); if (a.name === 'badge') { updateBadge(); farmTick(); } });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'checkUpdate') checkUpdate(); if (a.name === 'inventory') ensureInventoryTab(); if (a.name === 'badge') { updateBadge(true); farmTick(); } });
 // A chaque reveil du service worker : Chrome oublie le badge quand il redemarre, et la doc de
 // chrome.alarms demande de verifier que l'alarme existe toujours.
 ensureAlarm();
@@ -258,7 +261,7 @@ updateBadge();
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.stats && !changes.settings) updateBadge();
   if (area === 'local' && changes.settings) {
-    updateBadge();
+    updateBadge(true);
     // Si on vient d'activer "Inventaire auto" ou de rallumer l'extension, on ouvre l'onglet tout de suite.
     const cur = changes.settings.newValue || {};
     const prev = changes.settings.oldValue || {};
@@ -272,7 +275,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 // Icone : prochain drop, alertes, "on" ou "off" (regles dans TAUtil.badgeState). Une seule passe a
 // la fois ; une demande arrivee pendant la passe en relance une, pour finir sur l'etat le plus recent.
-function updateBadge() {
+// fresh : relire les onglets, sauf si on vient de le faire (reveil par l'alarme : deux demandes).
+function updateBadge(fresh) {
+  if (fresh && tabsRead && Date.now() - tabsRead.at >= TABS_READ_MIN_MS) tabsRead = null;
   if (badgePass) { badgeAgain = true; return badgePass; }
   badgePass = (async () => {
     do { badgeAgain = false; await drawBadge().catch(() => {}); } while (badgeAgain);
@@ -285,7 +290,8 @@ async function drawBadge() {
   const on = !settings || settings.enabled !== false;   // meme lecture que le popup et les onglets
   const lang = TAi18n.resolveLang(settings);
   const now = Date.now();
-  const tabs = on ? await readTabs() : { alerts: 0, farming: 0, games: [] };
+  if (on && !(tabsRead && now - tabsRead.at < TABS_READ_MS)) tabsRead = { at: now, out: await readTabs() };
+  const tabs = on ? tabsRead.out : { alerts: 0, farming: 0, games: [] };
   const b = TAUtil.badgeState({ on, stats, lang, ...tabs, alerts: tabs.alerts + TAUtil.stuckCampaigns(stats, now).length }, now);
   chrome.action.setBadgeText({ text: b.text });
   chrome.action.setBadgeBackgroundColor({ color: BADGE_COLORS[b.kind] });
@@ -563,7 +569,7 @@ function handleInProgress(msg) {
   return enqueue(async () => {
     const { stats } = await chrome.storage.local.get('stats');
     const s = { ...DEFAULT_STATS, ...(stats || {}) };
-    const list = Array.isArray(msg.list) ? msg.list.slice(0, 12) : [];
+    const list = Array.isArray(msg.list) ? msg.list.slice(0, 200) : [];
     const now = Date.now();
     // Au reload de l'inventaire, la page renvoie brievement 0 drop : on ignore ce vidage
     // transitoire tant qu'on a eu une liste non vide il y a moins de 6 min.

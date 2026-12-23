@@ -367,3 +367,12 @@ assert.deepStrictEqual(sanitizeSettings({ dropRetryMin: 99999 }), {});
 }
 
 console.log('OK util + i18n');
+// Diagnostic a copier : masque PUIS coupe, liens et e-mails compris.
+{
+  const U = require('../src/shared/util.js');
+  const w = { link: '[lien]', mail: '[e-mail]', channel: '[chaine]' };
+  const m = (s, n = ['chaine1', 'max']) => U.maskNames(s, n, w);
+  assert.strictEqual(m('CHAINE1 et maximum, https://x.fr/a me@mail.com www.twitch.tv/zerator'), '[chaine] et maximum, [lien] [e-mail] [lien]');
+  const long = m('y'.repeat(294) + ' chaine1 est'); assert.ok(!/chai?n?e?1|chain/.test(long.replace('[chaine]', '')), long);
+  assert.ok(m('mot '.repeat(200)).length <= 301); assert.strictEqual(m(null), '');
+}

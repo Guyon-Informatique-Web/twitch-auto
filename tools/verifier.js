@@ -426,6 +426,8 @@ async function etapePopup(nav, sortie) {
   const pop = await nav.ouvrir(url, { activer: true, metrics: { width: 360, height: 600 } });
   await attendre(() => nav.tryEval(pop.sid, `document.readyState === 'complete'`), 10000, 200);
   const now = await nav.eval(pop.sid, 'Date.now()');
+  // Le farm allume ouvrirait un vrai inventaire : l'onglet du popup est annonce comme deja ouvert.
+  await nav.eval(pop.sid, `chrome.tabs.getCurrent().then((x) => chrome.storage.local.set({ inventoryTab: { id: x.id, at: Date.now() } })).then(() => true)`);
   const etats = {
     vide: { donnees: { stats: {}, history: [], campaigns: null, farm: {}, games: [] } },
     plein: { donnees: fixtures(now) },
@@ -435,7 +437,7 @@ async function etapePopup(nav, sortie) {
     for (const [etat, def] of Object.entries(etats)) {
       await nav.eval(pop.sid, expressionSeed({
         donnees: { ...def.donnees, games: undefined },
-        reglages: { lang, autoFarm: false, games: def.donnees.games, autoSwitch: false, autoSwitchUrl: '', historyTtlMin: 0, enabled: true },
+        reglages: { lang, autoFarm: etat !== 'vide', games: def.donnees.games, autoSwitch: false, autoSwitchUrl: '', historyTtlMin: 0, enabled: true },
         retirer: ['lastError', 'update']
       }));
       nav.erreursConsole(pop.sid);
@@ -444,11 +446,14 @@ async function etapePopup(nav, sortie) {
       await attendre(() => nav.tryEval(pop.sid, `document.readyState === 'complete' && !!document.querySelector('.tab[data-tab="stats"]')`), 10000, 200);
       await sleep(500);
       for (const onglet of ONGLETS) {
+        // Le service worker efface un farm dont l'onglet n'existe pas : reecrit juste avant la mesure.
+        if (onglet === 'games' && def.donnees.farm.cur) await nav.eval(pop.sid, `chrome.storage.local.set({ farm: ${JSON.stringify(def.donnees.farm)} }).then(() => true)`);
         const nom = `popup ${lang}/${etat}/${onglet}`;
         try {
           await nav.eval(pop.sid, `document.querySelector('.tab[data-tab="${onglet}"]').click(), true`);
           await sleep(500);
           const sonde = await nav.eval(pop.sid, SONDE);
+          if (onglet === 'games' && def.donnees.farm.cur) controle(`${nom} : carte "En ce moment" affichee`, await nav.eval(pop.sid, `!document.getElementById('farm-now').hidden && document.getElementById('farm-now').textContent.includes('Tarkov')`));
           // Le defilement horizontal du document n'est pas un controle ici : a 360 px emules, la
           // barre verticale (contenu > 600 px) rogne la largeur utile. Le vrai popup, lui, est
           // elargi par Chrome ; c'est l'etape --popup-reel qui le mesure.

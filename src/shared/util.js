@@ -264,6 +264,17 @@
     return { kind: 'on', text: 'on' };
   }
 
+  // Texte a coller en public : adresses, e-mails et noms de chaines connus remplaces, PUIS coupe (l'inverse
+  // laissait passer un nom tranche en deux). Un nom entier seulement ("max" ne touche pas "maximum").
+  function maskNames(text, names, w) {
+    let s = String(text == null ? '' : text).slice(0, 5000)
+      .replace(/https?:\/\/\S+/gi, w.link).replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, w.mail).replace(/\b(?:[\w-]+\.)*twitch\.tv\/\S+/gi, w.link);
+    [...new Set(names)].filter((n) => typeof n === 'string' && n).sort((a, b) => b.length - a.length).forEach((n) => {
+      s = s.replace(new RegExp('(?<![\\w])' + n.replace(/[^\w]/g, '\\$&') + '(?![\\w])', 'gi'), () => w.channel);
+    });
+    return s.length > 300 ? s.slice(0, 300).replace(/\S*$/, '') + '…' : s;
+  }
+
   // Page inventaire des drops ? Segment EXACT : une chaine nommee "dropsquad" commence aussi
   // par "/drops" et ne doit ni etre rechargee toutes les 3 min ni cliquee par sous-chaine.
   function isInventoryPath(pathname) {
@@ -633,7 +644,7 @@
   const api = {
     formatRelativeTime, formatRelativeFuture, formatCompact, compareVersions, shouldReload, makeThrottle,
     cleanDropName, claimRefusalCounts, claimRefusal, dropRetryMin, DROP_RETRY_DEFAULT_MIN, DROP_RETRY_MAX_MIN, pruneHistory, sortDropsByEta, tabState, isTabAlert,
-    STALE_MS, stuckCampaigns, shortDuration, badgeState,
+    STALE_MS, maskNames, stuckCampaigns, shortDuration, badgeState,
     groupDropsByGame, gameNameFromHref, gameSlugFromHref, participateUrl,
     dayKey, groupHistoryByDay, parseEndDate, campaignRemainingMin, nextFallback,
     dropKey, trackProgress, STUCK_MS,

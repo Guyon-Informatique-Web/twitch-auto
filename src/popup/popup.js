@@ -535,9 +535,10 @@ function renderChannels(byChannel) {
 
 // Interroge un onglet. Forme callback volontaire : sans recepteur (script pas encore injecte),
 // la version promesse rejette et pollue la console ; ici on lit lastError et on renvoie null.
+// undefined : pas de reponse a temps, l'onglet n'est pas juge (meme regle que l'icone).
 function askTab(tabId) {
   return new Promise((resolve) => {
-    setTimeout(() => resolve(null), ASK_TAB_MS);
+    setTimeout(() => resolve(undefined), ASK_TAB_MS);
     try {
       chrome.tabs.sendMessage(tabId, { type: 'liveState' }, (r) => {
         void chrome.runtime.lastError; // pas de recepteur = cas normal (page en chargement)
@@ -554,7 +555,7 @@ async function collectTabs() {
   try { tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' }); } catch (e) { return []; }
   const snaps = await Promise.all(tabs.map((tab) => (tab.id != null && !tab.frozen ? askTab(tab.id) : Promise.resolve(null))));
   return tabs
-    .map((tab, i) => ({ tab, snap: snaps[i], state: TAUtil.tabState(snaps[i], tab.frozen ? 'unloaded' : tab.status, tabPath(tab)) }))
+    .map((tab, i) => ({ tab, snap: snaps[i], state: TAUtil.tabState(snaps[i], tab.frozen ? 'unloaded' : snaps[i] === undefined ? 'loading' : tab.status, tabPath(tab)) }))
     .sort((a, b) => (STATE_ORDER[a.state] - STATE_ORDER[b.state]) || 0);
 }
 
@@ -1041,11 +1042,15 @@ function renderGames(settings, campaigns, farm, stats, now) {
     const title = document.createElement('b'); title.textContent = card.title;
     box.append(eyebrow, title, ...card.lines.filter(Boolean).map((l) => { const e = document.createElement('p'); e.textContent = l; return e; }));
     if (card.skip) {
-      const btn = makeButton(t('games.skip'), 'camp-act', () => farmSend('farmSkip', card.skip));
+      // Ces boutons disparaissent apres le clic : le focus passe d'abord sur un element qui reste.
+      const btn = makeButton(t('games.skip'), 'camp-act', () => { auto.focus(); farmSend('farmSkip', card.skip); });
       btn.dataset.fk = 'skip';
       box.appendChild(btn);
     }
   }
+
+  // Lecteur d'ecran : le changement de jeu ou d'etat seulement, pas les minutes qui defilent.
+  setText(document.getElementById('farm-say'), card ? t(card.eyebrow) + ' : ' + card.title : '');
 
   const wrap = document.getElementById('games');
   if (!rows.length) {
@@ -1058,16 +1063,16 @@ function renderGames(settings, campaigns, farm, stats, now) {
       const b = document.createElement('b'); b.textContent = game;
       const s = document.createElement('small'); s.className = cls; s.textContent = txt;
       const side = document.createElement('span'); side.className = 'side';
-      if (status === 'aside' && !off) {
-        const back = makeButton(t('games.resume'), 'add', () => farmSend('farmResume', key));
-        back.dataset.fk = 'back:' + key;
-        back.setAttribute('aria-label', t('games.resumeAria', { game }));
-        side.appendChild(back);
-      }
       const rm = makeButton('×', 'ib', () => {
         document.getElementById('game-input').focus();   // la ligne disparait, pas le focus
         saveGames((g) => g.filter((x) => TAFarm.key(x) !== key));
       });
+      if ((status === 'aside' || status === 'done') && !off) {
+        const back = makeButton(t('games.resume'), 'add', () => { rm.focus(); farmSend('farmResume', key); });
+        back.dataset.fk = 'back:' + key;
+        back.setAttribute('aria-label', t('games.resumeAria', { game }));
+        side.appendChild(back);
+      }
       rm.setAttribute('aria-label', t('games.remove', { game }));
       rm.dataset.fk = 'rm:' + key;
       side.appendChild(rm);
@@ -1082,7 +1087,7 @@ function renderGames(settings, campaigns, farm, stats, now) {
   const sug = document.getElementById('game-sug');
   sug.replaceChildren();
   if (others.length) {
-    const e = document.createElement('p'); e.className = 'fine'; e.textContent = t('games.others', { n: others.length });
+    const e = document.createElement('p'); e.className = 'fine'; e.textContent = t('games.others');
     const chips = document.createElement('div'); chips.className = 'sug';
     others.slice(0, GAME_SUGGESTIONS).forEach((g) => {
       const btn = makeButton('+ ' + g, 'add', () => { document.getElementById('game-input').focus(); addGame(g); });
@@ -1091,6 +1096,10 @@ function renderGames(settings, campaigns, farm, stats, now) {
       chips.appendChild(btn);
     });
     sug.append(e, chips);
+    if (others.length > GAME_SUGGESTIONS) {
+      const more = document.createElement('p'); more.className = 'fine'; more.textContent = t('games.othersMore', { n: others.length - GAME_SUGGESTIONS });
+      sug.appendChild(more);
+    }
   }
 
   // Lecture de la page Campagnes : a la demande tant que le farm est coupe.
@@ -1102,7 +1111,7 @@ function renderGames(settings, campaigns, farm, stats, now) {
     if (read !== 'reading') {
       const btn = makeButton(t(read === 'games.failLogin' ? 'games.openCampaigns' : 'games.read'), 'add', () => {
         if (read === 'games.failLogin') chrome.tabs.create({ url: 'https://www.twitch.tv/drops/campaigns' });
-        else farmSend('readCampaigns');
+        else { document.getElementById('game-input').focus(); farmSend('readCampaigns'); }
       });
       btn.dataset.fk = 'read';
       const line = document.createElement('div'); line.className = 'sug'; line.appendChild(btn);
@@ -1164,7 +1173,8 @@ async function buildReport() {
   // Un drop refuse est note sous deux cles (campagne et jeu) a la meme date : compte une fois.
   const failed = new Set(Object.values(dropsRefused || {}).filter((x) => x && now - x.at < retry * 60000).map((x) => x.at)).size;
   const stuck = TAUtil.stuckCampaigns(stats, now).length;
-  const known = [...ids.keys(), ...Object.keys(stats.byChannel || {}), ...fallbackList(settings), farm.cur && farm.cur.channel];
+  const known = [...ids.keys(), ...Object.keys(stats.byChannel || {}), ...fallbackList(settings),
+    farm.cur && farm.cur.channel, ...((farm.cur && farm.cur.tries) || []), farm.last && farm.last.channel];
   const ua = navigator.userAgent;
   const chromeV = (/Chrome\/(\d+)/.exec(ua) || [])[1] || '?';
   const os = /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'macOS' : /CrOS/.test(ua) ? 'ChromeOS' : 'Linux';
@@ -1176,22 +1186,14 @@ async function buildReport() {
     t('rep.offSettings', { list: off.join(', ') || t('rep.none') }),
     t('rep.more', { n: retry, m: fallbackList(settings).length }),
     t('rep.tabs', { list: tabs.join(' ; ') || t('rep.none') }),
-    t('rep.drops', { n: (stats.inProgress || []).length, stuck, err: failed, ago: ago(stats.inProgressTs) }),
+    t('rep.drops', { n: (stats.inProgress || []).length, stuck, err: failed, read: stats.inProgressTs ? t('rep.readAgo', { ago: ago(stats.inProgressTs) }) : t('rep.notRead') }),
     t('rep.farm', {
       state: t(settings.autoFarm !== true ? 'rep.farmOff' : farm.cur ? 'rep.farmOn' : 'rep.farmWait'), n: TAFarm.sanitizeGames(settings.games).length,
       list: campaigns ? t('rep.farmRead', { n: (campaigns.list || []).length, ago: ago(campaigns.ts) }) : t('rep.none'),
       fail: farm.readFail ? t('rep.farmFail', { why: farm.readFail.why }) : ''
     }),
-    err ? t('rep.err', { module: lastError.module, ago: ago(lastError.ts), message: maskNames(lastError.message, known) }) : t('rep.noErr')
+    err ? t('rep.err', { module: lastError.module, ago: ago(lastError.ts), message: TAUtil.maskNames(lastError.message, known, { link: t('rep.link'), mail: t('rep.mail'), channel: t('rep.anyChannel') }) }) : t('rep.noErr')
   ].join('\n');
-}
-function maskNames(text, names) {
-  let s = String(text || '').slice(0, 300).replace(/https?:\/\/\S+/gi, t('rep.link'));
-  // Les plus longs d'abord ; un nom entier seulement ("max" ne touche pas "maximum").
-  [...new Set(names)].filter(Boolean).sort((a, b) => b.length - a.length).forEach((n) => {
-    s = s.replace(new RegExp('(?<![\\w])' + n.replace(/[^\w]/g, '\\$&') + '(?![\\w])', 'gi'), t('rep.anyChannel'));
-  });
-  return s;
 }
 const repText = document.getElementById('rep-text');
 const repSee = document.getElementById('rep-see');
@@ -1262,7 +1264,11 @@ async function applyImport(data) {
   let n = 0;
   if (data.settings && typeof data.settings === 'object') {
     const clean = TAUtil.sanitizeSettings(data.settings, reserved());
-    if (Array.isArray(data.settings.games)) clean.games = TAFarm.sanitizeGames(data.settings.games);
+    // Une liste abimee n'efface pas celle d'ici ; une liste vide est un choix.
+    if (Array.isArray(data.settings.games)) {
+      const g = TAFarm.sanitizeGames(data.settings.games);
+      if (g.length || !data.settings.games.length) clean.games = g;
+    }
     n = Object.keys(clean).length;
     if (n) await patchSettings(clean);
   }

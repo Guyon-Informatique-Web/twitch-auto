@@ -1,0 +1,30 @@
+# Version 1.14 : ce qui a été retenu
+
+Choix de Valentin le 23 décembre 2026 sur maquette interactive (privée) : https://claude.ai/artifact/PLJojAJjzyhSGGbzXYECR4 (« je prends ce que tu recommandes » : variantes 1A, 1C, 1E, 2A, 5A, 6A). Écartées : la liste des jeux dans Stats, l'ordre à la main, l'ouverture en fond avec notification.
+
+## Critères
+
+- **Jeux suivis** : étant donné trois jeux avec une campagne ouverte, quand « Farmer mes jeux tout seul » est activé, alors la campagne qui finit le plus tôt est farmée, une seule chaîne est ouverte, elle s'affiche environ 5 secondes puis l'onglet d'avant revient.
+- **Campagne trop courte** : étant donné une campagne qui finit dans 3 h et demande 5 h, alors le jeu est affiché « Sautée » et le suivant est pris.
+- **Personne en direct** : alors rien n'est affiché à l'écran, le jeu suivant est essayé, et un nouvel essai a lieu 15 min après.
+- **Campagne plus pressée** : quand une campagne qui finit plus tôt redevient possible, elle passe devant, au plus une fois par heure ; si personne ne la diffuse, le jeu quitté reprend.
+- **Onglet repris par l'utilisateur** : jamais détourné ni fermé, même pendant la recherche ; rien d'autre ne s'ouvre avant 15 min.
+- **Icône** : étant donné un drop à 17 min sur un jeu regardé, alors l'icône affiche « 17m » en vert ; une alerte passe devant, en orange ; un relevé de plus de 15 min donne « on ».
+- **Diagnostic** : le texte copié ne contient aucun nom de chaîne ni adresse, et rien n'est envoyé.
+- **Popup** : 600 px de haut sur les cinq onglets, en-tête et onglets toujours visibles, réglages en sections ouvertes avec leur explication.
+
+## Comment ça marche
+
+- `src/shared/farm.js` : règles pures (choix du jeu, états affichés). Le popup et le service worker appellent la même fonction `plan`.
+- `src/background/farm.js` : onglets et suivi, une passe par minute. État dans `chrome.storage.local`, clé `farm` ; liste des campagnes dans `campaigns`.
+- Redémarrage de Chrome : 30 s après, l'onglet rouvert par Chrome est repris (dernière chaîne, ou adresse avec `tawatch=1`) au lieu d'en ouvrir un de plus.
+- Chaque recherche porte un numéro (`tatok`), rendu avec la réponse : une page qui répond en retard n'est pas crue pour le jeu suivant.
+- `src/content/campaigns.js` : lecture de la page Campagnes, dans la prop React `campaigns`. Mesure du 23/12/2026 sur un compte connecté : 176 campagnes sur 132 jeux, avec date de fin exacte et minutes à regarder. Le DOM seul ne donne que le jeu et deux dates.
+- `src/content/modules/participate.js` : choix de la chaîne dans l'annuaire filtré sur les drops. La page Campagnes ne donne pas l'adresse du jeu : l'extension passe par `/directory/game/<nom>`, que Twitch redirige en perdant le filtre, puis le remet.
+
+## Limites connues
+
+- Une campagne réservée à certaines chaînes n'est pas signalée par la page : l'extension essaie une deuxième chaîne, puis met le jeu de côté 12 h.
+- « Terminé » est une déduction : les drops de la campagne ont été vus en cours, puis l'inventaire est resté vide 10 min. C'est revérifié après 12 h, ou tout de suite avec « Reprendre ».
+- Une campagne déjà terminée avant l'activation n'est reconnue qu'après deux essais de 15 min sans drop en cours.
+- Un compte de jeu non lié n'est pas détecté d'avance : c'est l'alerte « drop refusé » qui le dit.

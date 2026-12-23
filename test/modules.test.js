@@ -160,18 +160,21 @@ const flush = () => new Promise((r) => setImmediate(r));
   // Jeux suivis : resultat rendu au service worker, chaines deja essayees sautees.
   const go = (o) => { e = env(o); e.cards = o.cards || []; e.load('modules/participate.js').participate.start(); return e; };
   const picks = () => e.sent.map((m) => [m.type, m.channel, m.slug]);
-  go({ pathname: '/directory/category/rust', search: '?filter=drops&tawatch=1&taskip=un,deux', cards: [link('/un'), link('/deux'), link('/trois')] });
-  assert.strictEqual(e.replaced, 'https://www.twitch.tv/trois'); assert.deepStrictEqual(picks(), [['farmPick', 'trois', 'rust']]);
+  go({ pathname: '/directory/category/rust', search: '?filter=drops&tawatch=1&taskip=un,deux&tatok=7', cards: [link('/un'), link('/deux'), link('/trois')] });
+  assert.strictEqual(e.replaced, 'https://www.twitch.tv/trois'); assert.deepStrictEqual(picks(), [['farmPick', 'trois', 'rust']]); assert.strictEqual(e.sent[0].tok, '7');
   assert.deepStrictEqual(e.session, {}, 'une seule bascule par demande');
-  // Titre du jeu affiche et aucune carte pendant 20 s : personne en direct.
+  // Titre du jeu affiche et aucune carte pendant 60 s : personne en direct.
   go({ pathname: '/directory/category/rust', search: '?filter=drops&tawatch=1' });
-  e.advance(19000); assert.deepStrictEqual(picks(), []); e.advance(2000); assert.deepStrictEqual(picks(), [['farmPick', '', 'rust']]);
+  e.advance(59000); assert.deepStrictEqual(picks(), []); e.advance(2000); assert.deepStrictEqual(picks(), [['farmPick', '', 'rust']]);
   e.advance(200000); assert.strictEqual(picks().length, 1, 'un seul resultat');
+  // L'utilisateur a emmene l'onglet ailleurs : rien n'est annonce, et la demande est oubliee.
+  go({ pathname: '/directory/category/rust', search: '?filter=drops&tawatch=1' }); e.g.location.pathname = '/ami'; e.advance(125000);
+  assert.deepStrictEqual(picks(), []); assert.deepStrictEqual(e.session, {});
   // Adresse par nom : le filtre perdu par la redirection de Twitch est remis avant de choisir.
-  go({ pathname: '/directory/game/Rust', search: '?filter=drops&tawatch=1&taskip=un', cards: [link('/sansdrops')] });
+  go({ pathname: '/directory/game/Rust', search: '?filter=drops&tawatch=1&taskip=un&tatok=8', cards: [link('/sansdrops')] });
   assert.strictEqual(e.replaced, null, 'redirection en cours');
   Object.assign(e.g.location, { pathname: '/directory/category/rust', search: '' }); e.tick();
-  assert.strictEqual(e.replaced, 'https://www.twitch.tv/directory/category/rust?filter=drops&tawatch=1&taskip=un'); assert.deepStrictEqual(picks(), []);
+  assert.strictEqual(e.replaced, 'https://www.twitch.tv/directory/category/rust?filter=drops&tawatch=1&taskip=un&tatok=8'); assert.deepStrictEqual(picks(), []);
 }
 // --- campaigns (page) : la liste est lue dans la prop React, sans clic ---
 {

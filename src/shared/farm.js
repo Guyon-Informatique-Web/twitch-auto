@@ -101,11 +101,12 @@
 
   // Annuaire du jeu, filtre sur les drops. Slug inconnu (la page Campagnes ne le donne pas) : l'adresse
   // par nom, que Twitch redirige vers la bonne page en perdant le filtre (mesure du 23/12/2026) ; le
-  // module participate le remet. skip : chaines deja essayees sans resultat.
-  function searchUrl(game, slug, skip) {
+  // module participate le remet. skip : chaines a ne pas reprendre ; tok : numero de la recherche,
+  // rendu avec la reponse (une page qui repond en retard ne doit pas etre crue pour le jeu suivant).
+  function searchUrl(game, slug, skip, tok) {
     const url = U.participateUrl(slug) ||
       `https://www.twitch.tv/directory/game/${encodeURIComponent(game)}?filter=drops&tawatch=1`;
-    return skip && skip.length ? `${url}&taskip=${skip.join(',')}` : url;
+    return url + (skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
   }
 
   const api = { key, sanitizeGames, sanitizeCampaigns, dropsOf, leftMin, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS };
