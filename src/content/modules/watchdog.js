@@ -23,9 +23,14 @@ TA.modules.watchdog = (function () {
 
   // Au moins une video joue vraiment. On itere TOUTES les videos (comme keepalive) : un player
   // decoratif en pause (preview, clip du chat) ne doit pas faire croire que le stream est fige.
-  function anyPlaying(vids) {
-    for (const v of vids) { if (!v.paused && !v.ended && v.readyState >= 2) return true; }
-    return false;
+  // Un flux fige (non en pause, mais dont l'image n'avance plus) ne compte pas comme une lecture.
+  function anyPlaying(vids, now) { return !!TAUtil.playingVideo(vids, now); }
+  // Pause a respecter : faite a la main par l'utilisateur, ou n'importe laquelle quand il a coupe
+  // l'anti-pause. Recharger la page relancerait la video contre son choix.
+  function pauseWanted(vids) {
+    const all = Array.from(vids);
+    if (all.some((v) => TA.dom.isUserPaused && TA.dom.isUserPaused(v))) return true;
+    return !!TA.settings && TA.settings.keepAlive === false && all.every((v) => v.paused);
   }
   function tick() {
     try {
@@ -35,7 +40,8 @@ TA.modules.watchdog = (function () {
       // Hors zone de farm : 1er plan, pas une chaine, aucun player, ou hors-ligne -> on n'agit pas.
       // Detection hors-ligne mutualisee (TA.dom) : garde live HLS + signaux structurels + texte.
       if (!document.hidden || !ch || !vids.length || TA.dom.isChannelOffline()) { lastOkTs = now; return; }
-      if (anyPlaying(vids)) {                                   // reprise -> reset du compteur de cette chaine
+      if (pauseWanted(vids)) { lastOkTs = now; return; }
+      if (anyPlaying(vids, now)) {                                   // reprise -> reset du compteur de cette chaine
         lastOkTs = now;
         const s = state(); if (s.n || s.ch !== ch) setState(ch, 0);
         return;

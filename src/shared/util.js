@@ -197,7 +197,10 @@
   // Ordre volontaire ensuite : les ANOMALIES priment sur l'etat de lecture.
   // Note : 'stalled' vient du watchdog, seul detenteur du seuil de blocage ; s'il est
   // desactive on retombe sur 'paused' plutot que d'inventer un second seuil ici.
-  function tabState(snap, tabStatus) {
+  // Onglet endormi par Chrome (Economiseur de memoire) : 'asleep', ou 'inventoryAsleep' pour
+  // l'inventaire, qui est une alerte (plus aucun drop n'y est reclame).
+  function tabState(snap, tabStatus, pathname) {
+    if (!snap && tabStatus === 'unloaded') return isClaimPage(pathname) ? 'inventoryAsleep' : 'asleep';
     if (!snap) return tabStatus === 'complete' ? 'unreachable' : 'loading';
     if (snap.inventory) return 'inventory';
     if (!snap.channel) return 'other';
@@ -210,7 +213,7 @@
   // Etats qui meritent la pastille d'alerte de l'en-tete (farm interrompu sans qu'on le sache).
   // 'unreachable' en fait partie : l'onglet a l'air normal mais ne rapporte plus rien.
   function isTabAlert(state) {
-    return state === 'offline' || state === 'stalled' || state === 'unreachable';
+    return state === 'offline' || state === 'stalled' || state === 'unreachable' || state === 'inventoryAsleep';
   }
 
   // Page inventaire des drops ? Segment EXACT : une chaine nommee "dropsquad" commence aussi
@@ -218,6 +221,54 @@
   function isInventoryPath(pathname) {
     return /^\/drops(\/|$)/i.test(String(pathname || ''));
   }
+  // Page ou l'on reclame : l'inventaire, mais pas la liste des campagnes (/drops/campaigns), qui
+  // n'a rien a reclamer et se rechargeait toutes les 3 min pendant qu'on la lisait.
+  function isClaimPage(pathname) {
+    return isInventoryPath(pathname) && !/^\/drops\/campaigns(\/|$)/i.test(String(pathname || ''));
+  }
+
+  // Lecture REELLE d'une video. "Ni en pause ni finie, readyState >= 2" ne suffit pas : un flux
+  // prive de donnees garde cet etat, image figee (reproduit le 23/12/2026 : 0 s d'avance en 65 s,
+  // vu "en lecture"). On retient donc quand currentTime a bouge pour la derniere fois. La mesure
+  // est commune a tous les modules de l'onglet : chaque appel est un releve.
+  const FROZEN_MS = 20 * 1000;
+  const flow = new WeakMap();   // video -> { t: dernier currentTime, at: date de son dernier mouvement }
+  function videoPlaying(v, now) {
+    if (v.paused || v.ended || !(v.readyState >= 2)) { flow.delete(v); return false; }
+    const f = flow.get(v);
+    if (!f || f.t !== v.currentTime) { flow.set(v, { t: v.currentTime, at: now }); return true; }
+    return now - f.at < FROZEN_MS;
+  }
+  // Premiere video qui joue vraiment, null sinon. TOUTES sont relevees (pas d'arret au 1er succes).
+  function playingVideo(videos, now) {
+    let found = null;
+    for (const v of videos) { if (videoPlaying(v, now) && !found) found = v; }
+    return found;
+  }
+
+  // Durees ecrites en clair : "30 minutes", "1 h 30 min", "2 days 5 hours" -> minutes. null si
+  // le texte n'est pas ENTIEREMENT une duree : "7 Days to Die" ou "10 Hearts" sont des noms.
+  const DUR_PART = '(\\d+(?:[.,]\\d+)?)\\s*(jours?|days?|heures?|hours?|hrs?|h|minutes?|mins?|min|secondes?|seconds?|secs?|sec|j|d|m|s)\\b\\.?';
+  const DUR_FULL = new RegExp('^' + DUR_PART + '(?:\\s*(?:,|et|and)?\\s*' + DUR_PART + ')*(?:\\s+(?:restante?s?|remaining|left))?$', 'i');
+  function durationMin(text) {
+    const s = String(text || '').trim();
+    if (!DUR_FULL.test(s)) return null;
+    let min = 0;
+    for (const m of s.matchAll(new RegExp(DUR_PART, 'gi'))) {
+      const n = parseFloat(m[1].replace(',', '.'));
+      const u = m[2].toLowerCase()[0];
+      min += u === 'j' || u === 'd' ? n * 1440 : u === 'h' ? n * 60 : u === 'm' ? n : n / 60;
+    }
+    return Math.round(min);
+  }
+  // Texte de progression ("56 % de 30 minutes", "2 h"), jamais un nom de recompense ou de campagne.
+  function isProgressText(text) { return /%/.test(String(text || '')) || durationMin(text) != null; }
+  // Duree totale d'un texte de progression : "56 % de 1 h 30 min" -> 90.
+  function progressTotalMin(text) { return durationMin(String(text || '').split(/\bde\b|\bof\b/i).pop()); }
+
+  // Valeur propre d'un objet indexe par un nom venu de la page : une chaine nommee "constructor"
+  // ne doit pas lire Object.prototype.
+  function own(obj, key) { return obj && Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined; }
 
   // Slug de chaine a partir d'une saisie libre ("maChaine", "twitch.tv/maChaine",
   // "https://www.twitch.tv/maChaine/videos") -> "machaine". Renvoie '' quand la saisie ne
@@ -535,7 +586,7 @@
     groupDropsByGame, gameNameFromHref, gameSlugFromHref, participateUrl,
     dayKey, groupHistoryByDay, parseEndDate, campaignRemainingMin, nextFallback,
     dropKey, trackProgress, STUCK_MS,
-    isInventoryPath, channelSlug, parseCount, sanitizeSettings, sanitizeStats, sanitizeHistory
+    isInventoryPath, isClaimPage, videoPlaying, playingVideo, durationMin, isProgressText, progressTotalMin, own, channelSlug, parseCount, sanitizeSettings, sanitizeStats, sanitizeHistory
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAUtil = api;
