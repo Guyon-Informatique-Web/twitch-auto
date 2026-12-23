@@ -131,6 +131,26 @@ const flush = () => new Promise((r) => setImmediate(r));
   e.setHidden(false); assert.strictEqual(v.muted, true, 'sans geste, Chrome mettrait la video en pause');
   e.activation = true; e.fire('click'); assert.strictEqual(v.muted, false, 'son rendu au premier clic');
 }
+{ // Chrome met en pause une video muette a chaque rechargement du flux : chaque pause est relancee tout de suite
+  const e = env({ hidden: true }); const v = video({ n: 0, isConnected: true, play() { this.n += 1; this.paused = false; return Promise.resolve(); } }); e.videos = [v];
+  const mod = e.load('modules/keepalive.js').keepalive; mod.start();
+  const pause = () => { v.paused = true; e.document.dispatchEvent({ type: 'pause', target: v }); };
+  pause(); e.advance(150); pause(); assert.deepStrictEqual([v.paused, v.n], [false, 2], 'deux pauses a 150 ms');
+  for (let i = 0; i < 20; i++) pause();
+  assert.deepStrictEqual([v.paused, v.n], [true, 8], 'anti-boucle');
+  e.advance(12000); assert.deepStrictEqual([v.paused, v.n], [false, 9], 'relance differee');
+  // Retour devant avant la reprise : relancee ; pause voulue ou faite devant : jamais.
+  for (const [user, want] of [[false, false], [true, true]]) {
+    e.advance(20000); e.hidden = true; v.play = () => Promise.resolve(); pause();
+    v.play = function () { this.paused = false; return Promise.resolve(); };
+    e.userPaused = user; e.setHidden(false); assert.strictEqual(v.paused, want);
+    e.userPaused = false; e.document.dispatchEvent({ type: 'playing', target: v }); v.paused = false;
+  }
+  e.advance(20000); e.hidden = true; for (let i = 0; i < 12; i++) pause();
+  e.setHidden(false); assert.strictEqual(v.paused, false, 'retour devant en pleine rafale');
+  pause(); e.setHidden(false); assert.strictEqual(v.paused, true, 'pause au premier plan');
+  mod.stop(); e.hidden = true; pause(); assert.strictEqual(v.paused, true, 'anti-pause coupe');
+}
 // --- spoof (monde de la page) ---
 {
   const e = env({ hidden: true }); e.load('spoof.js');

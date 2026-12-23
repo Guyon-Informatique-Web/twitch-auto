@@ -1,5 +1,7 @@
 # Changelog
 
+- v1.16.3 : **le stream ne s'arrete plus quand on quitte l'onglet** (vu par Valentin). Chrome met lui-meme en pause une video muette des que son onglet passe derriere, puis a chaque rechargement du flux (pub, changement de qualite). L'extension ignorait une pause tombee moins de 1,5 s apres sa relance et attendait un minuteur que Chrome freine en arriere-plan. Elle relance maintenant a chaque pause, tout de suite. Mesure sur un vrai stream, deux rechargements rapproches trois fois en 110 s : 9 a 17 s d'arret avant, 0,1 s apres. Une video encore arretee au retour sur l'onglet repart aussi ; une pause faite a la main reste respectee.
+
 - v1.16.2 : **icone des notifications entiere**. La grande icone (128 px), affichee dans les notifications, etait coupee : il en manquait les deux tiers du bas.
 
 - v1.16.1 : **plus de deuxieme stream apres une mise a jour** (vu par Valentin). En se relancant, l'extension oubliait l'onglet des jeux suivis ; si on allait le voir a ce moment-la, elle le laissait et en ouvrait un autre. Elle reprend maintenant le meme onglet, au meme endroit, et recharge sa page si elle ne repond plus. Idem apres un raid, pendant une recherche de chaine ou la lecture des campagnes ; et la pause de 15 min apres un onglet ferme ou repris est gardee. Les onglets Twitch en cours de rechargement ne sont plus comptes comme des alertes sur l'icone.

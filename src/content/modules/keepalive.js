@@ -1,22 +1,36 @@
 // Anti-pause : maintient la lecture des onglets en arriere-plan (sinon pas de farm).
-// On ecoute l'evenement 'pause' de la video (non throttle par Chrome, contrairement aux timers)
-// pour relancer INSTANTANEMENT des que Twitch met en pause au changement d'onglet.
+// Mesure du 23/12/2026 (Chrome 159) : quand l'onglet passe derriere, Chrome met LUI-MEME en pause
+// une video MUETTE, sans appeler pause() (spoof.js n'y voit rien), et recommence a chaque
+// rechargement du flux (pub, changement de qualite), parfois 150 ms apres notre relance.
+// On ecoute donc l'evenement 'pause' (non throttle par Chrome, contrairement aux timers) et on
+// relance a CHAQUE fois, tout de suite : une pause ignoree attendait un timer, freine jusqu'a une
+// fois par minute dans un onglet cache depuis longtemps. Au-dela de BURST relances en 10 s, une
+// seule relance differee.
 // Chrome refuse l'autoplay AVEC SON d'un onglet jamais clique -> repli en muet.
-// Ne touche JAMAIS l'onglet au premier plan (respecte une pause volontaire).
+// Au premier plan, ne relance qu'au retour, et seulement une video arretee en fond : une pause
+// volontaire est respectee.
 window.TA = window.TA || {};
 TA.modules = TA.modules || {};
 TA.modules.keepalive = (function () {
   let unsub = null;
   let timer = null;
-  let active = false;                 // les listeners 'pause' restent poses apres stop() : inertes
-  const wired = new WeakSet();        // videos deja equipees du listener
-  const lastPlay = new WeakMap();     // anti-boucle : derniere relance par video
+  let active = false;
+  const BURST = 8;
+  const BURST_MS = 10000;
+  const RETRY_MS = 2000;
+  const plays = new WeakMap();        // anti-boucle : instants des dernieres relances par video
+  const stopped = new Set();          // videos arretees en fond, a relancer meme au retour devant
+  let retry = null;
   const mutedByUs = new Set();        // videos dont le son a ete coupe par le repli ci-dessous
 
-  function play(v) {
+  function play(v, force) {
     const now = Date.now();
-    if (lastPlay.get(v) && now - lastPlay.get(v) < 1500) return; // garde anti-boucle
-    lastPlay.set(v, now);
+    const recent = (plays.get(v) || []).filter((t) => now - t < BURST_MS);
+    if (!force && recent.length >= BURST) {     // garde anti-boucle
+      if (!retry) retry = setTimeout(() => { retry = null; if (active) sweep(); }, RETRY_MS);
+      return;
+    }
+    plays.set(v, recent.concat(now));
     const p = v.play();
     if (p && typeof p.catch === 'function') {
       p.catch((err) => {
@@ -45,17 +59,18 @@ TA.modules.keepalive = (function () {
   }
 
   function onPause(e) {
-    if (!active) return;              // anti-pause desactive : on respecte la pause
     const v = e.target;
-    if (shouldResume(v)) play(v);     // relance immediate quand Twitch met en pause en fond
+    if (!shouldResume(v)) return;
+    stopped.forEach((x) => { if (!x.isConnected) stopped.delete(x); });   // videos remplacees par Twitch
+    stopped.add(v);
+    play(v);
   }
+  function onPlaying(e) { stopped.delete(e.target); }
 
-  function wire() {
-    document.querySelectorAll('video').forEach((v) => {
-      if (wired.has(v)) return;
-      wired.add(v);
-      v.addEventListener('pause', onPause);
-    });
+  // Retour devant pendant que la video etait encore arretee : personne ne l'a mise en pause.
+  function resumeStopped() {
+    stopped.forEach((v) => { if (v.isConnected && v.paused && !v.ended && !TA.dom.isUserPaused(v)) play(v, true); });   // une seule fois : sans garde
+    stopped.clear();
   }
 
   function sweep() {
@@ -63,21 +78,27 @@ TA.modules.keepalive = (function () {
     document.querySelectorAll('video').forEach((v) => { if (shouldResume(v)) play(v); });
   }
 
-  function tick() { wire(); sweep(); }
-  function onVis() { if (document.hidden) sweep(); else giveSoundBack(); }
+  function onVis() { if (document.hidden) sweep(); else { giveSoundBack(); resumeStopped(); } }
 
   return {
     id: 'keepalive',
     settingKey: 'keepAlive',
     start() {
       active = true;
-      unsub = TA.dom.subscribe(tick);   // equipe les nouvelles videos + reprise
+      // En capture : 'pause' et 'playing' ne remontent pas, et toute nouvelle video est couverte.
+      document.addEventListener('pause', onPause, true);
+      document.addEventListener('playing', onPlaying, true);
+      unsub = TA.dom.subscribe(sweep);
       document.addEventListener('visibilitychange', onVis);
       document.addEventListener('click', giveSoundBack, true);
-      timer = setInterval(tick, 30000); // filet de securite
+      timer = setInterval(sweep, 30000); // filet de securite
     },
     stop() {
       active = false;
+      document.removeEventListener('pause', onPause, true);
+      document.removeEventListener('playing', onPlaying, true);
+      if (retry) { clearTimeout(retry); retry = null; }
+      stopped.clear();
       if (unsub) { unsub(); unsub = null; }
       document.removeEventListener('visibilitychange', onVis);
       document.removeEventListener('click', giveSoundBack, true);
