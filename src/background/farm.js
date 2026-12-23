@@ -5,6 +5,7 @@
 //  tab      onglet du farm ; cur  { key, game, id, phase: 'search' | 'farm', channel, slug, tok... }
 //           cur.tries : chaines a ne pas reprendre ; cur.fails : combien n'ont rien fait avancer
 //  none     { jeu: date } personne en direct ; aside { jeu: { until, why } } ; done { campagne: date }
+//  got      { campagne: nombre } recompenses reclamees par l'extension ; full { campagne: date } toutes
 //  seen     { campagne: date } ses drops ont ete vus en cours ; slugs { jeu: slug Twitch }
 //  hold     pas d'ouverture avant cette date ; reading { id, at } onglet de lecture des campagnes
 //  readFail { at, why } derniere lecture ratee ; lost { at, reading } Chrome vient de redemarrer
@@ -39,7 +40,7 @@ function farmQueue(fn) {
       now: Date.now(), settings: data.settings || {}, stats: data.stats || {},
       list: data.campaigns && Array.isArray(data.campaigns.list) ? data.campaigns.list : null,
       listAt: data.campaigns ? data.campaigns.ts : 0, inventoryRead: data.inventoryRead || 0,
-      farm: { none: {}, aside: {}, done: {}, seen: {}, slugs: {}, ...(data.farm || {}) }
+      farm: { none: {}, aside: {}, done: {}, full: {}, got: {}, seen: {}, slugs: {}, ...(data.farm || {}) }
     };
     ctx.games = TAFarm.sanitizeGames(ctx.settings.games);
     ctx.on = farmWanted(ctx.settings);
@@ -66,7 +67,7 @@ async function farmStep(ctx) {
   // Menage : ce qui concerne une campagne disparue ou un delai passe.
   const ids = new Set(ctx.list.map((c) => c.id));
   for (const k in f.done) if (!ids.has(k) || now - f.done[k] > FARM_DONE_MS) delete f.done[k];
-  for (const k in f.seen) if (!ids.has(k)) delete f.seen[k];
+  for (const o of [f.seen, f.got, f.full]) for (const k in o) if (!ids.has(k)) delete o[k];
   for (const k in f.aside) if (f.aside[k].until <= now) delete f.aside[k];
   for (const k in f.none) if (now - f.none[k] > TAFarm.OFFLINE_RETRY_MS) delete f.none[k];
   if (f.cur && !ctx.games.some((g) => TAFarm.key(g) === f.cur.key)) f.cur = null;   // jeu retire de la liste
@@ -76,6 +77,33 @@ async function farmStep(ctx) {
     const { next } = TAFarm.plan({ games: ctx.games, campaigns: ctx.list, farm: f, stats: ctx.stats }, now);
     if (next) await openGame(ctx, next);
   }
+  if (!f.cur && f.tab != null && farmBusy !== f.tab) await closeFarmTab(f);
+}
+// Plus rien a regarder pour l'instant : le stream (ou l'annuaire vide) est ferme. Si l'utilisateur est
+// dessus, on attend qu'il le quitte.
+async function closeFarmTab(f) {
+  const tab = await chrome.tabs.get(f.tab).catch(() => null);
+  if (tab && tab.active) return;
+  if (tab && isOurs(tab, f)) await chrome.tabs.remove(tab.id).catch(() => {});
+  f.tab = null;
+}
+// Drop reclame : quand toutes les recompenses d'une campagne l'ont ete, elle est finie, sans attendre
+// que l'inventaire se vide. Le bandeau d'un stream ne nomme pas toujours la campagne : on ne compte
+// alors que si le jeu n'en a qu'une. Campagne qui a aussi des recompenses contre abonnement (ignorees
+// partout ailleurs) : en reclamer une fausserait le compte, l'inventaire tranche comme avant.
+function farmClaim(msg) {
+  return farmQueue(async (ctx) => {
+    const { farm: f, now } = ctx;
+    const k = TAFarm.key(msg.game);
+    const open = k ? (ctx.list || []).filter((c) => TAFarm.key(c.game) === k && c.end > now && c.start <= now) : [];
+    const camp = open.find((c) => msg.campaign && TAFarm.key(c.name) === TAFarm.key(msg.campaign)) || (open.length === 1 ? open[0] : null);
+    if (!camp || camp.subs) return;
+    f.got[camp.id] = (f.got[camp.id] || 0) + 1;
+    if (f.got[camp.id] < camp.mins.length) return;
+    f.full[camp.id] = now;
+    if (f.cur && f.cur.id === camp.id) f.cur = null;
+    await farmStep(ctx);
+  }).catch(() => {});
 }
 
 // Une campagne qui finit plus tot est redevenue possible (chaine de retour en direct, nouvelle
@@ -176,11 +204,6 @@ function handleFarmPick(msg, sender) {
       else f.none[f.cur.key] = now;
       f.cur = null;
       await farmStep(ctx);
-      if (!f.cur && f.tab != null) {                                                // annuaire vide : inutile
-        const tab = await chrome.tabs.get(f.tab).catch(() => null);
-        if (tab && isOurs(tab, f)) await chrome.tabs.remove(tab.id).catch(() => {});
-        f.tab = null;
-      }
       return;
     }
     f.cur = { ...f.cur, phase: 'farm', at: now, slug, channel, watch0: watchedSec(ctx, slug), bad: 0, shows: 0, emptySince: null };
@@ -356,7 +379,7 @@ function handleFarmCommand(msg) {
       if (f.cur && f.cur.key === k) f.cur = null;
     } else {
       delete f.aside[k]; delete f.none[k]; delete f.slugs[k];
-      (ctx.list || []).forEach((c) => { if (TAFarm.key(c.game) === k) { delete f.done[c.id]; delete f.seen[c.id]; } });
+      (ctx.list || []).forEach((c) => { if (TAFarm.key(c.game) === k) { delete f.done[c.id]; delete f.full[c.id]; delete f.got[c.id]; delete f.seen[c.id]; } });
     }
     await farmStep(ctx);
   });

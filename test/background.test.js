@@ -169,6 +169,22 @@ const names = (o) => Object.keys(o);
   assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.pick('', TK); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
   await d.pick('chaine2', 'fortnite'); await d.minute(30); assert.strictEqual(d.store.farm.cur.key, 'fortnite'); await d.minute(32); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov');
 
+  // Toutes les recompenses reclamees : campagne finie sur-le-champ, jeu suivant ; plus aucun jeu : le stream est ferme.
+  const claim = async (o) => { d.send({ type: 'claim', kind: 'drop', ...o }, { id: 2 }); await flush(); };
+  d = await start({ settings: { games: ['Escape from Tarkov', 'Fortnite'] } }); await d.pick('chaine1', TK); const farmId = d.store.farm.tab;
+  await claim({ name: 'A', game: 'Escape from Tarkov', campaign: 'Camp t' }); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov', 'une sur deux');
+  await claim({ name: 'B', game: 'Escape from Tarkov', campaign: 'Camp t' }); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
+  await d.pick('chaine2', 'fortnite'); await claim({ name: 'C', game: 'Fortnite' }); await claim({ name: 'D', game: 'Fortnite' });
+  assert.strictEqual(d.store.farm.cur, null); assert.deepStrictEqual(d.calls.removed, [farmId]); assert.strictEqual(d.store.farm.tab, null);
+  await d.minute(900); assert.strictEqual(d.calls.created.filter((u) => u.includes('/directory/')).length, 1, 'jamais rouvert');
+  // Des recompenses contre abonnement dans la campagne : le compte ne prouve rien.
+  d = await start({ settings: { games: ['Fortnite'] }, store: { campaigns: { ts: T0, list: [{ ...LIST[1], subs: true }] } } }); await d.pick('chaine1', 'fortnite');
+  await claim({ name: 'C', game: 'Fortnite' }); await claim({ name: 'D', game: 'Fortnite' }); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
+  // L'utilisateur regarde ce stream : ferme seulement une fois qu'il l'a quitte.
+  d = await start({ settings: { games: ['Fortnite'] } }); await d.pick('chaine1', 'fortnite'); t = d.farmTab(); t.active = true; d.tabs[0].active = false;
+  await claim({ name: 'C', game: 'Fortnite' }); await claim({ name: 'D', game: 'Fortnite' }); assert.deepStrictEqual(d.calls.removed, []);
+  t.active = false; await d.minute(); assert.deepStrictEqual(d.calls.removed, [t.id]);
+
   // Pendant la recherche, l'utilisateur emmene l'onglet ailleurs : ni detourne, ni ferme.
   d = await start(); t = d.farmTab(); Object.assign(t, { url: 'https://www.twitch.tv/ami', lastAccessed: T0 + 60e3 }); await d.minute(3);
   assert.strictEqual(t.url, 'https://www.twitch.tv/ami'); assert.deepStrictEqual(d.calls.removed, []); assert.strictEqual(d.store.farm.tab, null);

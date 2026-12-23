@@ -9,6 +9,8 @@ Choix de Valentin le 23 décembre 2026 sur maquette interactive (privée) : http
 - **Personne en direct** : alors rien n'est affiché à l'écran, le jeu suivant est essayé, et un nouvel essai a lieu 15 min après.
 - **Campagne plus pressée** : quand une campagne qui finit plus tôt redevient possible, elle passe devant, au plus une fois par heure ; si personne ne la diffuse, le jeu quitté reprend.
 - **Onglet repris par l'utilisateur** : jamais détourné ni fermé, même pendant la recherche ; rien d'autre ne s'ouvre avant 15 min.
+- **Tout est obtenu** (demande du 23/12/2026) : étant donné une campagne dont toutes les récompenses ont été réclamées, alors aucun stream n'est ouvert pour elle, et le stream du farm est fermé s'il n'y a plus rien d'autre à gagner (après le départ de l'utilisateur s'il est dessus). Les récompenses contre abonnement ne comptent pas.
+- **Recherche** : la liste déroulante du champ « Ajouter un jeu » est triée par ordre alphabétique ; les trois suggestions gardent la fin la plus proche d'abord.
 - **Icône** : étant donné un drop à 17 min sur un jeu regardé, alors l'icône affiche « 17m » en vert ; une alerte passe devant, en orange ; un relevé de plus de 15 min donne « on ».
 - **Diagnostic** : le texte copié ne contient aucun nom de chaîne ni adresse, et rien n'est envoyé.
 - **Popup** : 600 px de haut sur les cinq onglets, en-tête et onglets toujours visibles, réglages en sections ouvertes avec leur explication.

@@ -1083,7 +1083,9 @@ function renderGames(settings, campaigns, farm, stats, now) {
   }
   setText(document.getElementById('game-msg'), gameMsg ? t(gameMsg.key, gameMsg.vars) : '');
 
-  document.getElementById('game-list').replaceChildren(...others.map((g) => { const o = document.createElement('option'); o.value = g; return o; }));
+  // Liste de recherche par ordre alphabetique ; les suggestions gardent la fin la plus proche d'abord.
+  const byName = [...others].sort((a, b) => a.localeCompare(b, currentLang, { sensitivity: 'base', numeric: true }));
+  document.getElementById('game-list').replaceChildren(...byName.map((g) => { const o = document.createElement('option'); o.value = g; return o; }));
   const sug = document.getElementById('game-sug');
   sug.replaceChildren();
   if (others.length) {
