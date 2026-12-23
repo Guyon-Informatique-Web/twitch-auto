@@ -112,21 +112,23 @@ async function reloadInventoryTabs() {
 }
 
 chrome.runtime.onInstalled.addListener(async (details) => {
-  const cur = await chrome.storage.local.get(['settings', 'stats']);
-  const settings = { ...DEFAULT_SETTINGS, ...(cur.settings || {}) };
-  // v1.13 : l'ancienne chaine de repli unique devient le premier element de la liste.
-  if ((!Array.isArray(settings.autoSwitchChannels) || !settings.autoSwitchChannels.length) && settings.autoSwitchUrl) {
-    const slug = TAUtil.channelSlug(settings.autoSwitchUrl);
-    settings.autoSwitchChannels = slug ? [slug] : [];
-  }
-  await chrome.storage.local.set({
-    settings,
-    stats: { ...DEFAULT_STATS, ...(cur.stats || {}) }
+  // En file comme toutes les ecritures : un claim arrive pendant la mise a jour n'est pas efface.
+  const settings = await enqueue(async () => {
+    const cur = await chrome.storage.local.get(['settings', 'stats']);
+    const merged = { ...DEFAULT_SETTINGS, ...(cur.settings || {}) };
+    // v1.13 : l'ancienne chaine de repli unique devient le premier element de la liste.
+    if ((!Array.isArray(merged.autoSwitchChannels) || !merged.autoSwitchChannels.length) && merged.autoSwitchUrl) {
+      const slug = TAUtil.channelSlug(merged.autoSwitchUrl);
+      merged.autoSwitchChannels = slug ? [slug] : [];
+    }
+    await chrome.storage.local.set({ settings: merged, stats: { ...DEFAULT_STATS, ...(cur.stats || {}) } });
+    return merged;
   });
   ensureAlarm();
   updateBadge();
   checkUpdate();
   ensureInventoryTab();
+  unmuteLeftTabs();
   // Apres une installation ou une mise a jour (rechargement de l'extension compris), les
   // onglets Twitch deja ouverts n'ont plus de scripts : ils ne sont plus suivis. On recharge
   // ceux qui sont en arriere-plan ; l'onglet actif de chaque fenetre, peut-etre regarde, est
@@ -135,6 +137,15 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     reloadBackgroundTwitchTabs();
   }
 });
+
+// Les scripts d'avant la mise a jour ne rendront plus le son qu'ils avaient coupe : on le rend
+// d'ici. Un onglet de fond recharge le recoupera lui-meme.
+async function unmuteLeftTabs() {
+  try {
+    const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' });
+    for (const tab of tabs) if (tab.id != null && tab.active) await setTabMuted(tab.id, false);
+  } catch (e) { /* ignore */ }
+}
 
 // Pages ou un rechargement peut faire perdre une saisie (paiement, reglages, abonnement...) :
 // jamais rechargees d'office.
