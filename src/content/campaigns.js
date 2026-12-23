@@ -92,13 +92,16 @@
     }
   }
   // games : [[nom du jeu, identifiants de ses campagnes], ...]
+  // Dans un onglet de fond, Chrome ne reveille la page qu'une fois par seconde : au bout de 50 s, on rend
+  // ce qui a ete lu, avant que le module (60 s) ne renonce.
   function openCards(games, done) {
+    var end = Date.now() + 50000;
     var out = {};
     var card = null;
     var tries = 0;
     var step = setInterval(function () {
       try {
-        if (!games.length) { clearInterval(step); done(out); return; }
+        if (!games.length || Date.now() > end) { clearInterval(step); if (card) card.click(); done(out); return; }
         if (!card) { card = cardOf(games[0][0]); tries = 0; if (card) card.click(); else games.shift(); return; }
         readChannels(card, out);
         if (!games[0][1].every(function (id) { return out[id]; }) && ++tries < 12) return;

@@ -4,17 +4,18 @@
 // file farmQueue :
 //  tab      onglet du farm ; cur  { key, game, id, phase: 'search' | 'farm', channel, slug, tok... }
 //           cur.tries : chaines a ne pas reprendre ; cur.fails : combien n'ont rien fait avancer
-//  none     { jeu: date } personne en direct ; aside { jeu: { until, why } } ; done { campagne: date }
+//  none     { jeu: date } personne en direct ; aside { jeu: { until, why: 'stuck' | 'skip' | 'left' } } ; done { campagne: date }
 //           campagne reservee a certaines chaines : none et aside portent son identifiant, pas le jeu
 //  chansAt  { campagne: date } derniere relecture faite pour connaitre ses chaines
 //  seen     { campagne: date } ses drops ont ete vus en cours ; slugs { jeu: slug Twitch }
 //  hold     pas d'ouverture avant cette date ; reading { id, at } onglet de lecture des campagnes
 //  readFail { at, why } derniere lecture ratee ; lost { at, had, reading } Chrome vient de redemarrer
-//  tried    { campagne: { tries, fails, at } } garde quand on quitte un jeu puis qu'on y revient
+//  tried    { campagne: { tries, fails, left, at } } garde quand on quitte un jeu puis qu'on y revient
 //  waiting  l'utilisateur regarde l'onglet du farm : la suite attend qu'il le quitte
 //  askedAt  debut de l'attente de la premiere lecture de l'inventaire
 //  urgentAt derniere bascule vers une campagne qui passe devant ; firstAt { campagne: date } idem pour
-//           un jeu prioritaire ; seq  numero de la derniere recherche
+//           un jeu prioritaire ou une campagne reservee du meme jeu ; sideAt  derniere de ces bascules
+//  seq  numero de la derniere recherche
 const CAMPAIGNS_URL = 'https://www.twitch.tv/drops/campaigns';
 const FARM_SHOW_MS = 5000;                   // duree d'affichage de la chaine, le temps que la video demarre
 const FARM_SHOW_MAX_MS = 12000;
@@ -31,10 +32,14 @@ const FARM_DEAF_MIN = 3;                     // minutes sans reponse (onglet gel
 const FARM_DONE_MS = 12 * 60 * 60 * 1000;    // "termine" est une deduction : reverifie ensuite
 const FARM_URGENT_MS = 60 * 60 * 1000;       // au plus une bascule par heure vers une campagne plus pressee
 const FARM_FIRST_MS = 30 * 60 * 1000;        // jeu prioritaire : tout de suite, puis un essai par demi-heure
+const FARM_SIDE_MS = 15 * 60 * 1000;         // campagne reservee du meme jeu : au plus une bascule par quart d'heure
 const FARM_EARNED_MS = 90 * 1000;            // premiere lecture de l'inventaire : 20 a 40 s en arriere-plan
 const FARM_RESTORE_MS = 30 * 1000;           // au demarrage, le temps que Chrome rouvre ses onglets
 const FARM_RESTORE_MAX_MS = 3 * 60 * 1000;   // et que le notre reponde
 const FARM_CHANS_MS = 3 * 60 * 60 * 1000;    // chaines d'une campagne pas encore lues : au plus une relecture par delai
+const FARM_LEFT_MS = 60 * 60 * 1000;         // campagne reservee, trois chaines de suite sur un autre jeu : pause
+const FARM_MAX_LEFT = 3;
+const FARM_PROBE_MS = 5000;                  // miniature sans reponse : on ne sait pas
 const FARM_LIVE_MAX = 15;                    // chaines en direct transmises a la recherche
 const FARM_TRIED_MS = 6 * 60 * 60 * 1000;    // une chaine qui n'avancait pas est oubliee au-dela
 
@@ -60,7 +65,7 @@ function farmQueue(fn) {
     ctx.on = farmWanted(ctx.settings);
     await fn(ctx);
     if (JSON.stringify(ctx.farm) !== before) await chrome.storage.local.set({ farm: ctx.farm });
-    if (ctx.show) farmShow(ctx.show.tab, ctx.show.channel);
+    if (ctx.show) farmShow(ctx.show.tab, ctx.show.channel, ctx.show.quiet);
   });
   farmChain = run.catch(() => {});
   return run;
@@ -76,7 +81,7 @@ async function checkRestart({ farm: f, now }) {
 }
 function farmWanted(s) { return !!s && s.enabled !== false && s.autoFarm === true && TAFarm.sanitizeGames(s.games).length > 0; }
 // Liste, priorites ou ordre changes dans le popup : sa demande passe sans attendre.
-function farmReordered() { return farmQueue((ctx) => { ctx.farm.urgentAt = 0; ctx.farm.firstAt = {}; return farmStep(ctx); }).catch(() => {}); }
+function farmReordered() { return farmQueue((ctx) => { ctx.farm.urgentAt = 0; ctx.farm.sideAt = 0; ctx.farm.firstAt = {}; return farmStep(ctx); }).catch(() => {}); }
 function farmTick() { return farmQueue(farmStep).catch(() => {}); }
 
 async function farmStep(ctx) {
@@ -118,7 +123,8 @@ async function farmStep(ctx) {
   }
   if (!f.cur && now >= (f.hold || 0)) {
     const next = await firstLive(ctx, () => ctx.plan().next);
-    if (next && !(await needsChannels(ctx, next))) await openGame(ctx, next);
+    if (next && await needsChannels(ctx, next)) return;     // l'onglet du farm sert juste apres
+    if (next) await openGame(ctx, next);
   }
   if (!f.cur && f.tab != null && farmBusy !== f.tab) await closeFarmTab(f);
 }
@@ -154,7 +160,7 @@ async function liveAmong(chans) {
   const live = [];
   for (let i = 0; i < chans.length && live.length < FARM_LIVE_MAX; i += 20) {
     const part = chans.slice(i, i + 20);
-    const ok = await Promise.all(part.map((c) => fetch(`https://static-cdn.jtvnw.net/previews-ttv/live_user_${c}-80x45.jpg`, { redirect: 'manual', cache: 'no-store', credentials: 'omit' })
+    const ok = await Promise.all(part.map((c) => fetch(`https://static-cdn.jtvnw.net/previews-ttv/live_user_${c}-80x45.jpg`, { redirect: 'manual', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(FARM_PROBE_MS) })
       .then((r) => r.ok, () => true)));
     live.push(...part.filter((c, j) => ok[j]));
   }
@@ -189,11 +195,12 @@ async function switchToUrgent(ctx) {
   if (farmBusy != null || f.cur.paused) return;
   const isFirst = (r) => r.first && !ctx.plan().current.first;
   // Le premier qui n'attend pas deja son prochain essai.
-  const next = await firstLive(ctx, () => ctx.plan().urgent.find((r) => (isFirst(r) ? now - (f.firstAt[r.id] || 0) >= FARM_FIRST_MS : now - (f.urgentAt || 0) >= FARM_URGENT_MS)));
+  const next = await firstLive(ctx, () => ctx.plan().urgent.find((r) => (r.side ? now - (f.sideAt || 0) >= FARM_SIDE_MS && now - (f.firstAt[r.id] || 0) >= FARM_FIRST_MS : isFirst(r) ? now - (f.firstAt[r.id] || 0) >= FARM_FIRST_MS : now - (f.urgentAt || 0) >= FARM_URGENT_MS)));
   if (!next || await needsChannels(ctx, next)) return;
   const tab = await chrome.tabs.get(f.tab).catch(() => null);
   if (!tab || !isOurs(tab, f)) return;                                              // l'utilisateur regarde
-  if (isFirst(next)) f.firstAt[next.id] = now;
+  if (next.side) f.sideAt = now;
+  if (next.side || isFirst(next)) f.firstAt[next.id] = now;
   else f.urgentAt = now;
   await openGame(ctx, next);
 }
@@ -263,9 +270,9 @@ async function openGame(ctx, row, other) {
   const { farm: f, now } = ctx;
   const slug = TAUtil.own(f.slugs, row.key) || '';
   const last = f.last;
-  const { tries = [], fails = 0 } = TAUtil.own(f.tried, row.id) || {};
+  const { tries = [], fails = 0, left = 0 } = TAUtil.own(f.tried, row.id) || {};
   const own = TAFarm.reserved(row);
-  const cur = { key: row.key, game: row.game, id: row.id, own, at: now, slug, channel: '', tries, fails, stuck: other === 'stuck', phase: 'search' };
+  const cur = { key: row.key, game: row.game, id: row.id, own, at: now, slug, channel: '', tries, fails, left, stuck: other === 'stuck', phase: 'search' };
   let tab = f.tab != null ? await chrome.tabs.get(f.tab).catch(() => null) : null;
   // Autre campagne du MEME jeu, chaine toujours en direct : on reste dessus.
   if (tab && !other && last && last.key === row.key && (!own || row.chans.includes(last.channel))) {
@@ -321,14 +328,15 @@ function handleFarmPick(msg, sender) {
     f.cur = { ...f.cur, phase: 'farm', at: now, slug, channel, watch0: watchedSec(ctx, slug), bad: 0, shows: 0, emptySince: null };
     f.last = { key: f.cur.key, channel };
     // Chrome ne charge pas la video d'un onglet jamais affiche. Un onglet deja vu n'en a pas besoin.
-    if (!f.shown) ctx.show = { tab: f.tab, channel };
+    // Il suffit alors de verifier que la chaine joue au bon jeu.
+    ctx.show = { tab: f.tab, channel, quiet: !!f.shown };
   });
 }
 
 // Affiche l'onglet quelques secondes puis rend la page precedente. Rien si Chrome est reduit (la
 // video ne demarrerait pas) ou en plein ecran (ca couperait un film ou un jeu) : reessaye ensuite.
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-async function farmShow(tabId, channel) {
+async function farmShow(tabId, channel, quiet) {
   if (farmBusy != null) return;
   farmBusy = tabId;
   let shown = false;
@@ -346,13 +354,14 @@ async function farmShow(tabId, channel) {
       if (i >= 30 && isOnChannel(tab, channel) && (page || tab.status === 'complete')) break;
       await wait(1000);
     }
-    if (!isOnChannel(tab, channel) || !(await canShow(tab))) return;
+    if (!isOnChannel(tab, channel) || (!quiet && !(await canShow(tab)))) return;
     if (tab.active) { shown = true; queueMute(tabId, false); return; }              // l'utilisateur y est alle
     // Coupe, ou jeu passe pendant l'attente : on n'affiche plus rien.
     const { settings, farm } = await chrome.storage.local.get(['settings', 'farm']);
     if (!farmWanted(settings) || !farm || farm.tab !== tabId || !farm.cur || farm.cur.channel !== channel) return;
     // En direct, mais sur un autre jeu : inutile de l'afficher.
     if (page && page.channel === channel && page.pageGame && farm.cur.slug && page.pageGame !== farm.cur.slug) { wrong = tab; return; }
+    if (quiet) return;
     shown = true;
     farmShowing = tabId;
     const [prev] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
@@ -429,6 +438,7 @@ async function followCurrent(ctx) {
   if (farmBusy === f.tab) return;
   const camp = ctx.list.find((c) => c.id === cur.id);
   if (!camp || camp.end <= now) { f.cur = null; return; }                           // campagne finie
+  cur.own = TAFarm.reserved(camp);                                                  // chaines lues entre-temps
 
   // Sans reponse : occupe un instant, ou gele par Chrome, et alors il ne repondra jamais.
   const snap = tab.frozen ? undefined : await askTab(tab);
@@ -448,9 +458,10 @@ async function followCurrent(ctx) {
   if (snap && snap.playing && snap.channel && (!snap.game || !cur.slug || snap.game === cur.slug)) {
     cur.bad = 0;
     cur.paused = false;
-    // Raid vers une chaine ou cette campagne ne se gagne pas.
-    if (cur.own && TAFarm.reserved(camp) && !camp.chans.includes(snap.channel)) { await changeChannel(ctx, tab, 'gone'); return; }
+    // Raid, ou chaine ouverte avant de connaitre la liste : cette campagne ne s'y gagne peut-etre pas.
     if (snap.channel !== cur.channel) { cur.channel = snap.channel; f.last = { key: cur.key, channel: snap.channel }; }   // raid
+    if (cur.own && !camp.chans.includes(snap.channel)) { await changeChannel(ctx, tab, 'gone'); return; }
+    cur.left = 0;
     return checkProgress(ctx, camp, tab);
   }
   const same = !!snap && snap.channel === cur.channel;
@@ -510,7 +521,14 @@ async function changeChannel(ctx, tab, why) {
     f.cur = null;
     return;
   }
-  f.tried[cur.id] = { tries, fails, at: now };
+  const left = why === 'left' ? (cur.left || 0) + 1 : 0;
+  if (cur.own && left >= FARM_MAX_LEFT) {
+    f.tried[cur.id] = { tries, fails, at: now };
+    f.aside[cur.id] = { until: now + FARM_LEFT_MS, why: 'left' };
+    f.cur = null;
+    return;
+  }
+  f.tried[cur.id] = { tries, fails, left, at: now };
   const row = { key: cur.key, game: cur.game, id: cur.id };
   if (cur.own) {
     row.chans = (ctx.list.find((c) => c.id === cur.id) || {}).chans || [];

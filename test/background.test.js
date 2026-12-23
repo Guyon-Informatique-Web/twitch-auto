@@ -51,7 +51,7 @@ function boot({ store = {}, session = {}, tabs = [], remote = null, windowState 
   };
   class FakeDate extends Date { static now() { return clock; } }
   const ctx = vm.createContext({
-    chrome, console, URL, Date: FakeDate, setTimeout: (fn, ms) => { if (ms !== 3000) fn(); }, clearTimeout() {},
+    chrome, console, URL, AbortSignal, Date: FakeDate, setTimeout: (fn, ms) => { if (ms !== 3000) fn(); }, clearTimeout() {},
     fetch: async (u) => /previews-ttv/.test(u) ? (calls.probed = (calls.probed || 0) + 1, { ok: live.includes(/live_user_(\w+)-80x45/.exec(u)[1]) }) : ({ ok: !!remote, json: async () => ({ tag_name: remote, assets: [] }) })
   });
   ctx.self = ctx;
@@ -299,6 +299,12 @@ const names = (o) => Object.keys(o);
     // Urgente mais hors ligne : le jeu en cours continue, sans etre quitte.
     const live = []; g = await go(live, [own('x', 200, 'a'), camp('p', 'Palia', 90)], { settings: { games: ['Fortnite', 'Palia'], gamesFirst: ['Fortnite'] } }); await g.pick('c1', 'palia');
     await g.minute(20); assert.strictEqual(g.store.farm.cur.channel, 'c1'); live.push('a'); for (let i = 0; i < 16 && g.store.farm.cur.id === 'p'; i++) await g.minute(); assert.strictEqual(g.store.farm.cur.id, 'x');
+    // Meme jeu : le streamer d'une campagne reservee lance son direct, elle passe devant ; il coupe, l'autre reprend. Pas plus d'un essai par demi-heure.
+    const l2 = []; g = await go(l2, [camp('g', 'Fortnite', 90), own('x', 200, 'a')]); assert.strictEqual(g.store.farm.cur.id, 'g'); await g.pick('c1', 'fortnite');
+    await g.minute(20); assert.strictEqual(g.store.farm.cur.channel, 'c1', 'hors ligne : rien n est quitte'); l2.push('a'); for (let i = 0; i < 16 && g.store.farm.cur.id === 'g'; i++) await g.minute();
+    assert.strictEqual(g.store.farm.cur.id, 'x'); await g.pick('a', 'fortnite'); await g.minute(5); assert.strictEqual(g.store.farm.cur.channel, 'a'); assert.strictEqual(g.tabs.filter((x) => x.id >= 900).length, 1);
+    l2.length = 0; Object.assign(g.farmTab().live, { playing: false, offline: true }); await g.minute(2); assert.strictEqual(g.store.farm.cur.id, 'g'); assert.ok(g.store.farm.none.x);
+    await g.pick('c1', 'fortnite'); l2.push('a'); let back = 0; for (let i = 0; i < 60; i++) { await g.minute(); if (g.store.farm.cur.id === 'x') { back += 1; await g.pick('', 'fortnite'); await g.pick('c1', 'fortnite'); } } assert.strictEqual(back, 2, 'une heure : deux essais');
     // Rien n'avance et pas d'autre chaine : seule cette campagne est mise de cote.
     g = await go(['a', 'b'], [own('x', 20, 'a'), own('y', 30, 'b')]); await g.pick('a', 'fortnite'); await g.watch(16, 'fortnite');
     assert.deepStrictEqual(names(g.store.farm.aside), ['x']); assert.strictEqual(g.store.farm.cur.id, 'y');
@@ -310,6 +316,18 @@ const names = (o) => Object.keys(o);
     g = await go(['a', 'b'], [own('x', 20, 'a', 'b')]); const ft = g.farmTab();
     Object.assign(ft, { url: 'https://www.twitch.tv/a', status: 'complete', answers: true, live: { channel: 'a', enabled: true, pageGame: 'chess' } }); g.send({ type: 'farmPick', channel: 'a', slug: 'fortnite', tok: '1' }, ft); await flush();
     assert.deepStrictEqual(g.calls.shown, []); assert.strictEqual(g.store.farm.cur.phase, 'search'); assert.ok(g.farmTab().url.includes('tachan=b&')); 
+    // Trois chaines de suite sur un autre jeu : campagne en pause une heure, le reste du jeu continue. Meme sans affichage (onglet deja vu).
+    const el = 'abcdefgh'.split(''); g = await go(el, [own('x', 50, ...el), camp('p', 'Palia', 90)]); g.store.farm.shown = true;
+    const wrong = async () => { const f = g.farmTab(); const ch = /tachan=(\w)/.exec(f.url)[1]; const tok = /tatok=(\d+)/.exec(f.url)[1]; Object.assign(f, { url: 'https://www.twitch.tv/' + ch, status: 'complete', answers: true, live: { channel: ch, enabled: true, playing: true, game: 'chess', pageGame: 'chess' } }); g.send({ type: 'farmPick', channel: ch, slug: 'fortnite', tok }, f); await flush(); };
+    await wrong(); assert.ok(g.farmTab().url.includes('tachan=b')); await wrong(); await wrong(); assert.strictEqual(g.store.farm.cur.key, 'palia'); assert.strictEqual(g.store.farm.aside.x.why, 'left'); assert.deepStrictEqual(g.calls.shown, []);
+    // Mise de cote d'une campagne ouverte a tous : la reservee du meme jeu reste possible.
+    g = await go(['a'], [camp('g', 'Fortnite', 90), own('x', 200, 'a')], { store: { farm: { aside: { fortnite: { until: T0 + 9 * H, why: 'stuck' } } } } }); assert.strictEqual(g.store.farm.cur.id, 'x');
+    g = await go(['a'], [own('x', 200, 'a')], { store: { farm: { aside: { fortnite: { until: T0 + 9 * H, why: 'skip' } } } } }); assert.strictEqual(g.store.farm.cur, null, 'passe par l utilisateur');
+    // Liste des chaines lue pendant le farm : la chaine en cours n'en est pas, on en change ; pas sous les yeux de l'utilisateur.
+    g = await go(['a'], [{ ...camp('x', 'Fortnite', 90) }]); await g.pick('c1', 'fortnite'); g.store.campaigns.list[0].chans = ['a']; const u = g.farmTab(); g.tabs[0].active = false; u.active = true; await g.minute(2); assert.strictEqual(g.store.farm.cur.channel, 'c1');
+    u.live.channel = 'raid'; u.url = 'https://www.twitch.tv/raid'; await g.minute(); assert.strictEqual(g.store.farm.cur.channel, 'raid'); u.active = false; g.tabs[0].active = true; u.lastAccessed = 1.8e12 + 3 * 60e3; await g.minute(); assert.ok(u.url.includes('tachan=a'), 'raid vu, onglet garde'); assert.strictEqual(g.store.farm.tab, u.id);
+    // Campagne suivante aux chaines inconnues : l'onglet du farm attend la lecture au lieu d'etre ferme.
+    g = await go([], [camp('g', 'Fortnite', 90)]); await g.pick('c1', 'fortnite'); const keep = g.store.farm.tab; g.store.campaigns.list = [{ ...own('n', 90), chans: undefined }]; await g.minute(); assert.deepStrictEqual(g.calls.removed, []); assert.strictEqual(g.store.farm.tab, keep);
     // Chaines pas encore lues : la page Campagnes est relue d'abord, une fois ; une lecture sans elles garde celles connues.
     const bare = (c) => { const o = { ...c }; delete o.chans; return o; };
     g = await go(['a'], [bare(own('x', 20))]); assert.deepStrictEqual(g.calls.created, ['https://www.twitch.tv/drops/campaigns']); await g.minute(); assert.strictEqual(g.calls.created.length, 1);

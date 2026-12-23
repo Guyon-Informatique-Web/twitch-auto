@@ -98,7 +98,10 @@
       seen.add(id);
       const camp = { id, name: str(c.name, 120), game, start, end, mins };
       if (ids.length === mins.length) camp.ids = ids;
-      if (Array.isArray(c.chans)) camp.chans = [...new Set(c.chans.filter((x) => typeof x === 'string').map((x) => x.toLowerCase()).filter((x) => /^[a-z0-9_]{1,25}$/.test(x)))].slice(0, MAX_CHANS);
+      if (Array.isArray(c.chans)) {
+        const chans = [...new Set(c.chans.filter((x) => typeof x === 'string').map((x) => x.toLowerCase()).filter((x) => /^[a-z0-9_]{1,25}$/.test(x)))].slice(0, MAX_CHANS);
+        if (chans.length || !c.chans.length) camp.chans = chans;   // noms illisibles : pas "toutes les chaines"
+      }
       out.push(camp);
     });
     return out;
@@ -144,7 +147,8 @@
     return Number(b.first) - Number(a.first) || (manual ? a.rank - b.rank : (a.end || 0) - (b.end || 0));
   }
 
-  // urgent : les jeux a farmer qui passent devant celui en cours, dans l'ordre.
+  // urgent : ce qui passe devant la campagne en cours, dans l'ordre : d'autres jeux, puis les campagnes
+  // reservees du meme jeu (side).
   // Etat de chaque jeu suivi, dans l'ordre ou il sera farme : les prioritaires, puis la campagne qui
   // finit le plus tot, ou l'ordre de la liste (settings : sanitizeFarm). farm : { cur, none, aside, done } ecrit par le service worker ; earned : { ts, ids }
   // recompenses obtenues lues sur l'inventaire. status :
@@ -167,16 +171,32 @@
         .sort((a, b) => a.end - b.end);
       if (!todo.length) return { ...row, status: 'done', sure: open.every(finished) };
       const fit = todo.filter((c) => (isCur && c.id === f.cur.id) || c.left * 60000 <= c.end - now);
-      const asideOf = (x) => { const a = reserved(x) && U.own(f.aside, x.id); return a && a.until > now ? a : null; };
-      const retryOf = (x) => { const at = Number(U.own(f.none, reserved(x) ? x.id : k)) || 0; return now - at < OFFLINE_RETRY_MS ? at + OFFLINE_RETRY_MS : 0; };
+      // aside : 'stuck' rien n'y avance ; 'left' ses chaines jouaient a autre chose (se dit comme hors
+      // ligne) ; 'skip' tout le jeu, a la demande de l'utilisateur.
+      const noted = (x, left) => { const a = U.own(f.aside, reserved(x) ? x.id : k); return a && a.until > now && a.why !== 'skip' && (a.why === 'left') === left ? a : null; };
+      const asideOf = (x) => noted(x, false);
+      const retryOf = (x) => {
+        const at = Number(U.own(f.none, reserved(x) ? x.id : k)) || 0;
+        return Math.max(now - at < OFFLINE_RETRY_MS ? at + OFFLINE_RETRY_MS : 0, (noted(x, true) || { until: 0 }).until);
+      };
       const free = fit.filter((x) => !asideOf(x));
-      const c = (isCur && fit.find((x) => x.id === f.cur.id)) || free.find((x) => !retryOf(x)) || free[0] || fit[0] || todo[0];
+      const ready = free.filter((x) => !retryOf(x));
+      // Une campagne reservee passe avant celles ouvertes a toutes les chaines du jeu, tant qu'elles ont le
+      // temps d'etre finies apres elle : son streamer n'est en direct que quelques heures.
+      const side = ready.find((r) => reserved(r) && fit.every((x) => reserved(x) || x.left * 60000 + r.left * 60000 <= x.end - now));
+      const cur = isCur && fit.find((x) => x.id === f.cur.id);
+      const c = cur || side || ready[0] || free[0] || fit[0] || todo[0];
       Object.assign(row, { id: c.id, campaign: c.name, end: c.end, left: c.left, chans: c.chans });
-      if (isCur) return { ...row, status: 'current' };
-      const aside = U.own(f.aside, k);
-      if (aside && aside.until > now) return { ...row, status: 'aside', until: aside.until, why: aside.why };
+      if (isCur) {
+        // Celles qui peuvent interrompre la campagne en cours du meme jeu.
+        const sides = cur && !reserved(cur) && side ? ready.filter((r) => reserved(r) && r.left * 60000 + cur.left * 60000 <= cur.end - now)
+          .map((r) => ({ ...row, id: r.id, campaign: r.name, end: r.end, left: r.left, chans: r.chans, status: 'open', side: true })) : [];
+        return { ...row, status: 'current', sides };
+      }
+      const skip = U.own(f.aside, k);
+      if (skip && skip.why === 'skip' && skip.until > now) return { ...row, status: 'aside', until: skip.until, why: 'skip' };
+      if (fit.length ? !free.length : todo.every(asideOf)) return { ...row, status: 'aside', until: Math.min(...(fit.length ? fit : todo).map((x) => asideOf(x).until)), why: 'stuck' };
       if (!fit.length) return { ...row, status: 'short' };
-      if (!free.length) return { ...row, status: 'aside', until: Math.min(...fit.map((x) => asideOf(x).until)), why: 'stuck' };
       if (retryOf(c)) return { ...row, status: 'offline', retryAt: Math.min(...free.map(retryOf)), own: free.every(reserved) };
       return { ...row, status: 'open' };
     });
@@ -184,7 +204,7 @@
     rows.sort((a, b) => (manual ? 0 : ORDER[a.status] - ORDER[b.status]) || ahead(a, b, manual));
     const current = rows.find((r) => r.status === 'current') || null;
     const next = rows.find((r) => r.status === 'open') || null;
-    return { rows, current, next, urgent: current ? rows.filter((r) => r.status === 'open' && ahead(r, current, manual) < 0) : [] };
+    return { rows, current, next, urgent: current ? [...rows.filter((r) => r.status === 'open' && ahead(r, current, manual) < 0), ...current.sides] : [] };
   }
 
   // Annuaire du jeu, filtre sur les drops. Slug inconnu (la page Campagnes ne le donne pas) : l'adresse

@@ -39,7 +39,14 @@ const two = [c('x', 'Rust', 9, [60], 'Noel'), c('y', 'Rust', 99, [300], 'Hiver')
   let x = r({ none: { r1: now, r2: now - 60000, rust: now } }); assert.deepStrictEqual([x.status, x.retryAt, x.own], ['offline', now - 60000 + F.OFFLINE_RETRY_MS, false]);
   assert.strictEqual(r({ none: { r1: now, r2: now } }, L.slice(0, 2)).own, true);
   x = r({ aside: { r1: { until: now + 2 * H }, r2: { until: now + H } } }, L.slice(0, 2)); assert.deepStrictEqual([x.status, x.until, x.why], ['aside', now + H, 'stuck']);
+  // Reservee d'abord, sauf si la campagne ouverte a tous n'aurait plus le temps apres.
+  const all = c('g', 'Rust', 10, [60]); const one = (o) => ({ ...c('s', 'Rust', 90, [120]), chans: ['un'], ...o });
+  assert.strictEqual(r({}, [all, one()]).id, 's'); assert.strictEqual(r({}, [{ ...all, end: now + 2.5 * H }, one()]).id, 'g'); assert.strictEqual(r({ none: { s: now } }, [all, one()]).id, 'g');
+  const urg = (l, farm = {}, id = 'g') => F.plan({ settings: { games: ['Rust'] }, campaigns: l, farm: { cur: { key: 'rust', id }, ...farm } }, now).urgent.map((x) => x.id);
+  assert.deepStrictEqual(urg([all, one()]), ['s']); assert.deepStrictEqual(urg([{ ...all, end: now + 2.5 * H }, one()]), []); assert.deepStrictEqual(urg([all, one()], { none: { s: now } }), []);
+  assert.deepStrictEqual(urg([all, one(), one({ id: 's2' })], {}, 's'), [], 'une reservee n en interrompt pas une autre');
   assert.deepStrictEqual(F.sanitizeCampaigns([{ id: 'a', game: 'Rust', start: 1, end: 2, drops: [[60, 0]], chans: ['Un', 'un', 'a b', 4, 'x'.repeat(26)] }])[0].chans, ['un']);
+  assert.ok(!('chans' in F.sanitizeCampaigns([{ id: 'a', game: 'Rust', start: 1, end: 2, drops: [[60, 0]], chans: [null] }])[0]));
 }
 const drops = (campaign) => ({ inProgress: [{ gameSlug: 'rust', campaign, remainingMin: 10 }] });
 assert.strictEqual(F.dropsOf(two[0], two, drops('NOËL')).length, 1);

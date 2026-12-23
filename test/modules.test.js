@@ -211,8 +211,8 @@ const flush = () => new Promise((r) => setImmediate(r));
   assert.deepStrictEqual(JSON.parse(JSON.stringify(e.sent)), [{ type: 'campaigns', list: [{ id: 'a', name: 'Rustmas', game: 'Rust', start: Date.UTC(2026, 11, 9, 19), end: Date.UTC(2027, 0, 7, 18, 59, 59), drops: [[60, 0, 'd1'], [0, 1, 'd2']] }] }]);
   // Jeux suivis : dans l'onglet de lecture en arriere-plan, la carte du jeu est depliee, ses chaines lues, puis elle est refermee.
   const page = (o) => {
-    const p = env({ pathname: '/drops/campaigns', hidden: o.hidden !== false }); p.settings = { autoFarm: true, games: ['rust'] }; p.g.CustomEvent = e.g.CustomEvent; p.g.TA.dom.isSignedOut = () => false;
-    let ticks = []; p.g.setInterval = (fn) => ticks.push(fn); p.g.clearInterval = (i) => { ticks[i - 1] = null; }; p.poll = async (n) => { for (let i = 0; i < n; i++) { ticks.forEach((f) => f && f()); await flush(); } };
+    const p = env({ pathname: '/drops/campaigns', hidden: o.hidden !== false }); p.settings = { autoFarm: true, games: o.games || ['rust'] }; p.g.CustomEvent = e.g.CustomEvent; p.g.TA.dom.isSignedOut = () => false;
+    let ticks = []; p.g.setInterval = (fn) => ticks.push(fn); p.g.clearInterval = (i) => { ticks[i - 1] = null; }; p.poll = async (n) => { for (let i = 0; i < n; i++) { ticks.forEach((f) => f && f()); p.advance(o.slow || 0); await flush(); } };
     const at = { startAt: '1970-01-02T00:00:00Z' }; const camps = [camp(at), camp({ ...at, id: 'b' }), camp({ ...at, id: 'z', game: { displayName: 'Palia' } })]; p.clicks = [];
     const make = (game, ids) => {
       const b = { ...card(camps), open: false, click() { b.open = !b.open; p.clicks.push(game); }, querySelectorAll: () => [{ textContent: game }] };
@@ -230,6 +230,7 @@ const flush = () => new Promise((r) => setImmediate(r));
   assert.deepStrictEqual(got(p), ['a  ; b un,Deux ; z undefined']); assert.deepStrictEqual(p.clicks, ['Rust', 'Rust'], 'jeu suivi seulement, refermee');
   p = page({ chans, hidden: false }); await p.poll(6); assert.deepStrictEqual(p.clicks, [], 'jamais sous les yeux de l utilisateur'); assert.strictEqual(p.sent.length, 1);
   p = page({ chans, mute: true }); await p.poll(20); assert.deepStrictEqual(got(p), ['a undefined ; b undefined ; z undefined'], 'detail illisible : la liste part quand meme');
+  p = page({ chans, slow: 26000, games: ['Rust', 'Palia'] }); await p.poll(6); assert.deepStrictEqual(got(p), ['a  ; b un,Deux ; z undefined'], 'trop lent : ce qui est lu part quand meme');
   // Sans compte connecte.
   const f = env({ pathname: '/drops/campaigns' }); f.g.TA.dom.isSignedOut = () => true;
   f.load('modules/campaigns.js').campaigns.start(); f.advance(21000);
