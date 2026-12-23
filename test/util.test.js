@@ -396,6 +396,6 @@ console.log('OK util + i18n');
       if (cur[size / 2 * 4 + 3] > 0) last = y;
       prev = cur;
     }
-    assert.ok(last >= size * 0.95, `icon-${size}.png coupee au rang ${last}`);
+    assert.ok(last >= size - 3, `icon-${size}.png coupee au rang ${last}`);
   }
 }
