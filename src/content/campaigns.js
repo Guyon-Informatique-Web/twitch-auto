@@ -3,7 +3,7 @@
 // Mesure du 23/12/2026 sur un compte connecte : le DOM ne porte que le nom du jeu et deux dates en
 // clair ; les minutes a regarder n'y sont qu'apres un clic sur chaque carte. La page garde la liste
 // complete (dates exactes, minutes) dans la prop 'campaigns' d'un composant React, dix a quinze
-// niveaux au-dessus des cartes : on la lit, sans clic ni requete. Rien de reconnu : rien n'est envoye.
+// niveaux au-dessus des cartes : on la lit, sans clic. Rien de reconnu : rien n'est envoye.
 // Sur la page Inventaire, meme methode pour les recompenses deja obtenues (prop 'earnedDropRewards') :
 // group.id y est l'identifiant du drop de la page Campagnes (verifie le meme jour : 78 sur 78).
 (function () {
@@ -64,6 +64,55 @@
       drops: (c.timeBasedDrops || []).map(function (d) { return [d.requiredMinutesWatched, (d.requiredSubs || 0) + (d.requiredTurboSubs || 0), d.id]; })
     };
   }
+
+  // Chaines d'une campagne : seulement dans le detail d'une carte depliee (mesure du 23/12/2026 : prop
+  // 'channels' d'un composant dont un parent porte dropID, l'identifiant de la campagne ; liste vide :
+  // toutes les chaines du jeu). On deplie les cartes demandees une par une, puis on les referme.
+  function cardOf(game) {
+    var cards = document.querySelectorAll('main button[aria-expanded="false"]');
+    for (var i = 0; i < cards.length; i++) {
+      var texts = cards[i].querySelectorAll('p, h3');
+      for (var j = 0; j < texts.length; j++) if (texts[j].textContent.trim() === game) return cards[i];
+    }
+    return null;
+  }
+  function readChannels(card, out) {
+    var box = card;
+    for (var up = 0; up < 6 && box.parentElement && box.parentElement.querySelectorAll('button[aria-expanded]').length === 1; up++) box = box.parentElement;
+    var els = box.querySelectorAll('*');
+    for (var i = 0; i < els.length; i++) {
+      var list = null;
+      var fiber = fiberOf(els[i]);
+      for (var n = 0; fiber && n < 30; n++, fiber = fiber.return) {
+        var p = fiber.memoizedProps;
+        if (!p || typeof p !== 'object') continue;
+        if (!list && Array.isArray(p.channels) && Array.isArray(p.timeBasedDrops)) list = p.channels;
+        if (list && typeof p.dropID === 'string') { out[p.dropID] = list.map(function (c) { return c && c.name; }); break; }
+      }
+    }
+  }
+  // games : [[nom du jeu, identifiants de ses campagnes], ...]
+  function openCards(games, done) {
+    var out = {};
+    var card = null;
+    var tries = 0;
+    var step = setInterval(function () {
+      try {
+        if (!games.length) { clearInterval(step); done(out); return; }
+        if (!card) { card = cardOf(games[0][0]); tries = 0; if (card) card.click(); else games.shift(); return; }
+        readChannels(card, out);
+        if (!games[0][1].every(function (id) { return out[id]; }) && ++tries < 12) return;
+        card.click();
+        card = null;
+        games.shift();
+      } catch (e) { clearInterval(step); done(out); }
+    }, 400);
+  }
+  document.addEventListener('ta-campaigns-open', function (e) {
+    openCards(JSON.parse(e.detail), function (out) {
+      document.dispatchEvent(new CustomEvent('ta-campaigns-chans', { detail: JSON.stringify(out) }));
+    });
+  });
 
   function look() {
     try {

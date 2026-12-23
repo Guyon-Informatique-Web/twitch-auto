@@ -31,6 +31,16 @@ p = st({ stats: { inProgress: [{ gameSlug: 'rocket-league', campaign: 'Cd', rema
 assert.strictEqual(p.next.game, 'Rocket League'); assert.strictEqual(p.next.left, 90);
 // Deux campagnes d'un meme jeu : le nom tranche ; noms inconnus : on ne conclut pas.
 const two = [c('x', 'Rust', 9, [60], 'Noel'), c('y', 'Rust', 99, [300], 'Hiver')];
+// Campagne reservee a certaines chaines : personne en direct et mise de cote ne valent que pour elle.
+{
+  const L = [{ ...c('r1', 'Rust', 20, [60]), chans: ['un'] }, { ...c('r2', 'Rust', 30, [60]), chans: ['deux'] }, { ...c('r3', 'Rust', 40, [60]), chans: [] }];
+  const r = (farm, l = L) => F.plan({ settings: { games: ['Rust'] }, campaigns: l, farm }, now).rows[0];
+  assert.strictEqual(r({}).id, 'r1'); assert.strictEqual(r({ none: { r1: now } }).id, 'r2'); assert.strictEqual(r({ none: { r1: now }, aside: { r2: { until: now + H } } }).id, 'r3');
+  let x = r({ none: { r1: now, r2: now - 60000, rust: now } }); assert.deepStrictEqual([x.status, x.retryAt, x.own], ['offline', now - 60000 + F.OFFLINE_RETRY_MS, false]);
+  assert.strictEqual(r({ none: { r1: now, r2: now } }, L.slice(0, 2)).own, true);
+  x = r({ aside: { r1: { until: now + 2 * H }, r2: { until: now + H } } }, L.slice(0, 2)); assert.deepStrictEqual([x.status, x.until, x.why], ['aside', now + H, 'stuck']);
+  assert.deepStrictEqual(F.sanitizeCampaigns([{ id: 'a', game: 'Rust', start: 1, end: 2, drops: [[60, 0]], chans: ['Un', 'un', 'a b', 4, 'x'.repeat(26)] }])[0].chans, ['un']);
+}
 const drops = (campaign) => ({ inProgress: [{ gameSlug: 'rust', campaign, remainingMin: 10 }] });
 assert.strictEqual(F.dropsOf(two[0], two, drops('NOËL')).length, 1);
 assert.strictEqual(F.dropsOf(two[1], two, drops('Noël')).length, 0);

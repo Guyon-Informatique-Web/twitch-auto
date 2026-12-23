@@ -37,7 +37,7 @@ function env({ hidden = false, pathname = '/chan', search = '', session = {} } =
     setTimeout: (fn, ms) => { timers.push({ id: ++id, fn, due: clock + (ms || 0) }); return id; },
     clearTimeout: (x) => { timers = timers.filter((q) => q.id !== x); },
     setInterval: () => 0, clearInterval() {},
-    chrome: { runtime: { sendMessage: async (m) => { e.sent.push(m); } } }
+    chrome: { runtime: { sendMessage: async (m) => { e.sent.push(m); } }, storage: { local: { get: async () => ({ settings: e.settings }) } } }
   };
   g.window = g; g.self = g;
   const ctx = vm.createContext(g);
@@ -163,6 +163,14 @@ const flush = () => new Promise((r) => setImmediate(r));
   go({ pathname: '/directory/category/rust', search: '?filter=drops&tawatch=1&taskip=un,deux&tatok=7', cards: [link('/un'), link('/deux'), link('/trois')] });
   assert.strictEqual(e.replaced, 'https://www.twitch.tv/trois'); assert.deepStrictEqual(picks(), [['farmPick', 'trois', 'rust']]); assert.strictEqual(e.sent[0].tok, '7');
   assert.deepStrictEqual(e.session, { ta_farm: '1' }, 'une seule bascule par demande ; onglet du farm marque');
+  // Campagne reservee : une de ses chaines, pas la premiere de l'annuaire. Absente d'un annuaire court : personne ; d'un long : la premiere en direct.
+  const res = '?filter=drops&tawatch=1&tachan=ami,amie&tatok=3'; const many = (n) => Array.from({ length: n }, (_, i) => link('/autre' + i));
+  go({ pathname: '/directory/category/rust', search: res, cards: [link('/un'), link('/amie')] }); assert.strictEqual(e.replaced, 'https://www.twitch.tv/amie');
+  go({ pathname: '/directory/category/rust', search: res, cards: many(5) }); assert.deepStrictEqual(picks(), []); e.advance(6000); assert.deepStrictEqual(picks(), [['farmPick', '', 'rust']]); assert.strictEqual(e.replaced, null);
+  e.advance(200000); assert.strictEqual(picks().length, 1);
+  go({ pathname: '/directory/category/rust', search: res, cards: many(30) }); e.advance(6000); assert.deepStrictEqual(picks(), [['farmPick', 'ami', 'rust']]);
+  go({ pathname: '/directory/game/Rust', search: res }); Object.assign(e.g.location, { pathname: '/directory/category/rust', search: '' }); e.tick();
+  assert.strictEqual(e.replaced, 'https://www.twitch.tv/directory/category/rust?filter=drops&tawatch=1&tachan=ami,amie&tatok=3');
   // Titre du jeu affiche et aucune carte pendant 60 s : personne en direct.
   go({ pathname: '/directory/category/rust', search: '?filter=drops&tawatch=1' });
   e.advance(59000); assert.deepStrictEqual(picks(), []); e.advance(2000); assert.deepStrictEqual(picks(), [['farmPick', '', 'rust']]);
@@ -199,8 +207,29 @@ const flush = () => new Promise((r) => setImmediate(r));
   e.load('campaigns.js'); const m = e.load('modules/campaigns.js').campaigns;
   m.start(); assert.deepStrictEqual(e.sent, [], 'rien de reconnu : rien n est envoye');
   const open = [camp(), camp({ id: 'b', status: 'EXPIRED' })];
-  cards = [card(open), card(open)]; polls();
+  cards = [card(open), card(open)]; polls(); await flush();
   assert.deepStrictEqual(JSON.parse(JSON.stringify(e.sent)), [{ type: 'campaigns', list: [{ id: 'a', name: 'Rustmas', game: 'Rust', start: Date.UTC(2026, 11, 9, 19), end: Date.UTC(2027, 0, 7, 18, 59, 59), drops: [[60, 0, 'd1'], [0, 1, 'd2']] }] }]);
+  // Jeux suivis : dans l'onglet de lecture en arriere-plan, la carte du jeu est depliee, ses chaines lues, puis elle est refermee.
+  const page = (o) => {
+    const p = env({ pathname: '/drops/campaigns', hidden: o.hidden !== false }); p.settings = { autoFarm: true, games: ['rust'] }; p.g.CustomEvent = e.g.CustomEvent; p.g.TA.dom.isSignedOut = () => false;
+    let ticks = []; p.g.setInterval = (fn) => ticks.push(fn); p.g.clearInterval = (i) => { ticks[i - 1] = null; }; p.poll = async (n) => { for (let i = 0; i < n; i++) { ticks.forEach((f) => f && f()); await flush(); } };
+    const at = { startAt: '1970-01-02T00:00:00Z' }; const camps = [camp(at), camp({ ...at, id: 'b' }), camp({ ...at, id: 'z', game: { displayName: 'Palia' } })]; p.clicks = [];
+    const make = (game, ids) => {
+      const b = { ...card(camps), open: false, click() { b.open = !b.open; p.clicks.push(game); }, querySelectorAll: () => [{ textContent: game }] };
+      const row = (id) => ({ __reactFiber$x: { memoizedProps: { channels: o.chans[id], timeBasedDrops: [] }, return: { memoizedProps: {}, return: { memoizedProps: { dropID: id } } } } });
+      b.parentElement = { parentElement: null, querySelectorAll: (s) => (s === '*' ? (b.open && !o.mute ? ids.map(row) : []) : [b]) };
+      return b;
+    };
+    const all = [make('Rust', ['a', 'b']), make('Palia', ['z'])];
+    p.document.querySelectorAll = (s) => (s.includes('"false"') ? all.filter((b) => !b.open) : all);
+    p.load('campaigns.js'); p.load('modules/campaigns.js').campaigns.start(); return p;
+  };
+  const chans = { a: [], b: [{ name: 'un' }, { name: 'Deux' }], z: [] };
+  const got = (p) => p.sent.map((x) => x.list.map((y) => `${y.id} ${y.chans && y.chans.join()}`).join(' ; '));
+  let p = page({ chans }); await p.poll(6);
+  assert.deepStrictEqual(got(p), ['a  ; b un,Deux ; z undefined']); assert.deepStrictEqual(p.clicks, ['Rust', 'Rust'], 'jeu suivi seulement, refermee');
+  p = page({ chans, hidden: false }); await p.poll(6); assert.deepStrictEqual(p.clicks, [], 'jamais sous les yeux de l utilisateur'); assert.strictEqual(p.sent.length, 1);
+  p = page({ chans, mute: true }); await p.poll(20); assert.deepStrictEqual(got(p), ['a undefined ; b undefined ; z undefined'], 'detail illisible : la liste part quand meme');
   // Sans compte connecte.
   const f = env({ pathname: '/drops/campaigns' }); f.g.TA.dom.isSignedOut = () => true;
   f.load('modules/campaigns.js').campaigns.start(); f.advance(21000);

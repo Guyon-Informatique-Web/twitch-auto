@@ -1,11 +1,13 @@
 // Jeux suivis : fonctions pures partagees par le service worker et le popup (testables en Node).
 // Une campagne : { id, name, game, start, end, mins, ids } ; mins = minutes de visionnage de chaque
-// recompense, ids = leurs identifiants, dans le meme ordre. Un jeu est reconnu par son nom normalise (key), jamais par le texte exact : la page
+// recompense, ids = leurs identifiants, dans le meme ordre ; chans = les seules chaines ou elle se
+// gagne ([] : toutes celles du jeu ; absent : pas encore lu). Un jeu est reconnu par son nom normalise (key), jamais par le texte exact : la page
 // Campagnes ecrit "Tom Clancy's The Division", le lien du stream "tom-clancys-the-division".
 (function (root) {
   const U = (typeof module !== 'undefined' && module.exports) ? require('./util.js') : root.TAUtil;
   const MAX_GAMES = 30;
   const MAX_SEEN = 600;
+  const MAX_CHANS = 300;
   const OFFLINE_RETRY_MS = 15 * 60 * 1000;     // aucune chaine en direct : nouvel essai
   const LIST_TTL_MS = 3 * 60 * 60 * 1000;      // la liste des campagnes est relue au-dela
   const LIST_FIRST_TTL_MS = 60 * 60 * 1000;    // idem avec un jeu prioritaire : sa campagne peut ne durer qu'une nuit
@@ -96,6 +98,7 @@
       seen.add(id);
       const camp = { id, name: str(c.name, 120), game, start, end, mins };
       if (ids.length === mins.length) camp.ids = ids;
+      if (Array.isArray(c.chans)) camp.chans = [...new Set(c.chans.filter((x) => typeof x === 'string').map((x) => x.toLowerCase()).filter((x) => /^[a-z0-9_]{1,25}$/.test(x)))].slice(0, MAX_CHANS);
       out.push(camp);
     });
     return out;
@@ -132,6 +135,10 @@
     return left != null ? left : Math.max(...(todo && todo.length ? todo : c.mins));
   }
 
+  // Campagne reservee a certaines chaines. Personne en direct et mise de cote se notent alors pour elle
+  // seule (none et aside a son identifiant), pas pour tout le jeu : les autres campagnes restent ouvertes.
+  function reserved(c) { return !!c && Array.isArray(c.chans) && c.chans.length > 0; }
+
   // a passe avant b : jeu prioritaire d'abord, puis l'ordre choisi.
   function ahead(a, b, manual) {
     return Number(b.first) - Number(a.first) || (manual ? a.rank - b.rank : (a.end || 0) - (b.end || 0));
@@ -160,14 +167,17 @@
         .sort((a, b) => a.end - b.end);
       if (!todo.length) return { ...row, status: 'done', sure: open.every(finished) };
       const fit = todo.filter((c) => (isCur && c.id === f.cur.id) || c.left * 60000 <= c.end - now);
-      const c = (isCur && fit.find((x) => x.id === f.cur.id)) || fit[0] || todo[0];
-      Object.assign(row, { id: c.id, campaign: c.name, end: c.end, left: c.left });
+      const asideOf = (x) => { const a = reserved(x) && U.own(f.aside, x.id); return a && a.until > now ? a : null; };
+      const retryOf = (x) => { const at = Number(U.own(f.none, reserved(x) ? x.id : k)) || 0; return now - at < OFFLINE_RETRY_MS ? at + OFFLINE_RETRY_MS : 0; };
+      const free = fit.filter((x) => !asideOf(x));
+      const c = (isCur && fit.find((x) => x.id === f.cur.id)) || free.find((x) => !retryOf(x)) || free[0] || fit[0] || todo[0];
+      Object.assign(row, { id: c.id, campaign: c.name, end: c.end, left: c.left, chans: c.chans });
       if (isCur) return { ...row, status: 'current' };
       const aside = U.own(f.aside, k);
       if (aside && aside.until > now) return { ...row, status: 'aside', until: aside.until, why: aside.why };
       if (!fit.length) return { ...row, status: 'short' };
-      const none = Number(U.own(f.none, k)) || 0;
-      if (now - none < OFFLINE_RETRY_MS) return { ...row, status: 'offline', retryAt: none + OFFLINE_RETRY_MS };
+      if (!free.length) return { ...row, status: 'aside', until: Math.min(...fit.map((x) => asideOf(x).until)), why: 'stuck' };
+      if (retryOf(c)) return { ...row, status: 'offline', retryAt: Math.min(...free.map(retryOf)), own: free.every(reserved) };
       return { ...row, status: 'open' };
     });
     // A la main, la liste affichee garde l'ordre choisi ; sinon les jeux a farmer remontent.
@@ -181,13 +191,14 @@
   // par nom, que Twitch redirige vers la bonne page en perdant le filtre (mesure du 23/12/2026) ; le
   // module participate le remet. skip : chaines a ne pas reprendre ; tok : numero de la recherche,
   // rendu avec la reponse (une page qui repond en retard ne doit pas etre crue pour le jeu suivant).
-  function searchUrl(game, slug, skip, tok) {
+  // chans : campagne reservee, les seules chaines a prendre (en direct a l'instant).
+  function searchUrl(game, slug, skip, tok, chans) {
     const url = U.participateUrl(slug) ||
       `https://www.twitch.tv/directory/game/${encodeURIComponent(game)}?filter=drops&tawatch=1`;
-    return url + (skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
+    return url + (chans && chans.length ? `&tachan=${chans.join(',')}` : skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
   }
 
-  const api = { key, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
+  const api = { key, reserved, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAFarm = api;
 })(typeof self !== 'undefined' ? self : this);

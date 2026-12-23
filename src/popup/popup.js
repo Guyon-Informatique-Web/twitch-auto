@@ -986,7 +986,7 @@ function rowText(r, farming, firstOpen, now) {
   const at = (ts) => TAUtil.formatRelativeFuture(ts, now, currentLang);
   if (r.status === 'current') return [t('games.st.current'), 'go'];
   if (r.status === 'open') return [t(farming && r === firstOpen ? 'games.st.next' : 'games.st.open', { when, left }), ''];
-  if (r.status === 'offline') return [t('games.st.offline', { retry: at(r.retryAt) }), ''];
+  if (r.status === 'offline') return [t(r.own ? 'games.st.offlineOwn' : 'games.st.offline', { retry: at(r.retryAt) }), ''];
   if (r.status === 'short') return [t('games.st.short', { when, left }), 'warn'];
   if (r.status === 'aside') return [t(r.why === 'skip' ? 'games.st.skipped' : 'games.st.stuck', { until: at(r.until) }), r.why === 'skip' ? '' : 'warn'];
   return [t('games.st.' + r.status), ''];
