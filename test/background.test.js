@@ -373,6 +373,47 @@ const names = (o) => Object.keys(o);
     g.send({ type: 'campaigns', list: seen(['A']) }, rd); await flush(); assert.ok(g.calls.created[1].includes('tachan=a'), g.calls.created.join()); g.send({ type: 'campaigns', list: seen() }, { id: 77 }); await flush(); assert.deepStrictEqual(g.store.campaigns.list[0].chans, ['a']);
     g = await go([], [bare(own('x', 20))]); await g.minute(3); assert.strictEqual(g.store.farm.readFail.why, 'unreadable'); assert.ok(g.store.farm.cur, 'illisible : comme avant, une chaine de l annuaire');
   }
+  // Un onglet gagne deja ce jeu : jamais de deuxieme stream (vu par Valentin le 23/12/2026).
+  {
+    const own = (id, name, ...chans) => ({ ...camp(id, 'Fortnite', 90, [120]), name, chans });
+    const L = [{ ...camp('g', 'Fortnite', 90), name: 'Tous' }, own('x', 'Marta', 'a'), own('y', 'Bebe', 'b')];
+    const go = async (o = {}) => { const g = await start({ live: ['a', 'b'], settings: { games: ['Fortnite', 'Palia'] }, ...o, store: { campaigns: { ts: T0, list: [...L, camp('p', 'Palia', 200)] }, ...o.store } }); return g; };
+    const mineTab = (ch, o = {}, id = 60) => ({ id, url: 'https://www.twitch.tv/' + ch, status: 'complete', answers: true, live: { channel: ch, enabled: true, playing: true, game: 'fortnite', ...o } });
+    // L'onglet du farm passe entre les mains de l'utilisateur, puis revient sur sa chaine : repris apres la pause, sans rien ouvrir.
+    let g = await go({ settings: { games: ['Fortnite'] } }); assert.strictEqual(g.store.farm.cur.id, 'x'); await g.pick('a', 'fortnite'); const t1 = g.farmTab();
+    g.tabs[0].active = false; Object.assign(t1, { active: true, url: 'https://www.twitch.tv/ami', lastAccessed: T0 + 60e3 }); t1.live.channel = 'ami'; await g.minute();
+    assert.strictEqual(g.store.farm.tab, null); assert.deepStrictEqual([g.store.farm.gone.why, g.store.farm.gone.tab, g.store.farm.gone.channel], ['moved', t1.id, 'a']);
+    g.tabs[0].active = true; Object.assign(t1, { active: false, url: 'https://www.twitch.tv/a' }); t1.live.channel = 'a'; await g.minute(10); assert.strictEqual(g.store.farm.tab, null, 'quinze minutes sans y toucher');
+    await g.minute(20); assert.strictEqual(g.calls.created.length, 1, 'aucun deuxieme stream'); assert.strictEqual(g.store.farm.tab, t1.id); assert.deepStrictEqual([g.store.farm.cur.id, g.store.farm.cur.phase, g.store.farm.gone], ['x', 'farm', null]);
+    g.store.earned = { ts: T0 + 99 * H, ids: ['x0', 'y0', 'g0', 'g1'] }; await g.minute(); assert.deepStrictEqual(g.calls.removed, [t1.id], 'referme quand tout est gagne');
+    // Onglet de l'utilisateur : rien ne s'ouvre, et il n'est ni pris ni ferme. Parti, le farm demarre.
+    g = await go({ tabs: [mineTab('b')] }); assert.deepStrictEqual(g.calls.created, []); assert.strictEqual(g.store.farm.already, 'fortnite'); assert.ok(g.store.farm.tab == null);
+    g.tabs.splice(g.tabs.findIndex((x) => x.id === 60), 1); await g.minute(); assert.strictEqual(g.calls.created.length, 1); assert.strictEqual(g.store.farm.already, '');
+    // Nom affiche different de l'adresse du jeu.
+    assert.deepStrictEqual((await go({ tabs: [mineTab('b', { game: 'fortnite-1', gameName: 'Fortnite' })] })).calls.created, []);
+    // En pause, sur un autre jeu, ou sur une chaine qui ne fait rien avancer : le farm s'ouvre.
+    for (const x of [mineTab('b', { playing: false }), mineTab('b', { game: 'chess' }), mineTab('inconnue')]) assert.strictEqual((await go({ tabs: [x] })).calls.created.length, 1);
+    // Campagne ouverte a tous : l'inventaire dit si elle avance.
+    const inv = (o) => ({ stats: { inProgress: [{ campaign: 'Tous', game: 'Fortnite', gameSlug: 'fortnite', name: 'n', percent: 20 }], ...o } });
+    assert.strictEqual((await go({ tabs: [mineTab('inconnue')], ...inv() })).calls.created.length, 0);
+    const key = require('../src/shared/util.js').dropKey({ campaign: 'Tous', game: 'Fortnite', gameSlug: 'fortnite', name: 'n' });
+    assert.strictEqual((await go({ tabs: [mineTab('inconnue')], ...inv({ stuck: [{ key }] }) })).calls.created.length, 1, 'drops bloques');
+    // Un jeu prioritaire deja regarde ailleurs n'interrompt pas celui du farm.
+    g = await go({ live: [], settings: { games: ['Palia'] } }); await g.pick('c1', 'palia'); g.tabs.push(mineTab('b')); Object.assign(g.store.settings, { games: ['Fortnite', 'Palia'], gamesFirst: ['Fortnite'] }); await g.minute(3);
+    assert.strictEqual(g.store.farm.cur.key, 'palia'); assert.strictEqual(g.calls.created.length, 1);
+    // Ferme a la main : note pour le diagnostic.
+    g = await go(); await g.pick('a', 'fortnite'); g.tabs.splice(g.tabs.indexOf(g.farmTab()), 1); await g.minute(); assert.strictEqual(g.store.farm.gone.why, 'closed');
+    // Carte de l'inventaire sans jeu : la campagne reservee avance, elle n'est pas mise de cote.
+    g = await go({ stats: { inProgress: [{ campaign: 'Marta', game: '', gameSlug: '', name: 'n', percent: 30 }, { campaign: 'Tous', game: 'Fortnite', gameSlug: 'fortnite', name: 'm', percent: 5 }] } });
+    await g.pick('a', 'fortnite'); await g.watch(25, 'fortnite'); assert.deepStrictEqual([g.store.farm.cur.id, g.store.farm.cur.channel, names(g.store.farm.aside).length], ['x', 'a', 0]);
+    // Elle n'avance plus du tout : quittee au bout d'une demi-heure, pas plus tot. Elle avance : gardee.
+    await g.watch(20, 'fortnite'); assert.ok(g.store.farm.aside.x, 'carte figee sans jeu'); assert.notStrictEqual(g.store.farm.cur.id, 'x');
+    g = await go({ stats: { inProgress: [{ campaign: 'Marta', game: '', gameSlug: '', name: 'n', percent: 1 }] } }); await g.pick('a', 'fortnite');
+    for (let i = 0; i < 8; i++) { await g.watch(10, 'fortnite'); g.store.stats.inProgress[0].percent += 5; } assert.deepStrictEqual([g.store.farm.cur.id, names(g.store.farm.aside).length], ['x', 0]);
+    // Un nouvel onglet a ete ouvert depuis : l'ancien, laisse a l'utilisateur, n'est plus jamais repris.
+    g = await go({ settings: { games: ['Fortnite'] } }); await g.pick('a', 'fortnite'); const old = g.farmTab(); g.tabs[0].active = false; Object.assign(old, { active: true, url: 'https://www.twitch.tv/ami', lastAccessed: T0 + 60e3 }); old.live.channel = 'ami'; await g.minute();
+    g.tabs[0].active = true; old.active = false; await g.minute(20); assert.strictEqual(g.calls.created.length, 2); const { tab: gt, channel: gc, why } = g.store.farm.gone; assert.deepStrictEqual([gt, gc, why], [null, '', 'moved']);
+  }
   // Page illisible ou deconnectee : dit, et pas reessaye en boucle.
   d = await start({ store: { campaigns: null } }); await d.minute(3); assert.strictEqual(d.store.farm.readFail.why, 'unreadable');
   await d.minute(20); assert.strictEqual(d.calls.created.length, 1); await d.minute(12); assert.strictEqual(d.calls.created.length, 2);

@@ -1003,6 +1003,7 @@ function nowCard(settings, list, farm, p, now) {
   }
   const wait = (title, line, vars) => ({ eyebrow: 'games.waiting', title: t(title), lines: [t(line, vars)] });
   if (!list) return farm.readFail ? wait('games.w.readFail', readFailKey(farm)) : wait('games.w.reading', 'games.w.readingHint');
+  if (farm.already && p.next && p.next.key === farm.already) return wait('games.w.already', 'games.w.alreadyHint', { game: p.next.game });
   if (farm.waiting) return wait('games.w.watching', 'games.w.watchingHint');
   if (farm.hold > now) return wait('games.w.closed', 'games.w.closedHint', { retry: at(farm.hold) });
   if (p.next) return wait('games.w.soon', 'games.w.soonHint', { game: p.next.game });
@@ -1283,7 +1284,7 @@ async function buildReport() {
   const failed = new Set(Object.values(dropsRefused || {}).filter((x) => x && now - x.at < retry * 60000).map((x) => x.at)).size;
   const stuck = TAUtil.stuckCampaigns(stats, now).length;
   const known = [...ids.keys(), ...Object.keys(stats.byChannel || {}), ...fallbackList(settings),
-    farm.cur && farm.cur.channel, ...((farm.cur && farm.cur.tries) || []), farm.last && farm.last.channel];
+    farm.cur && farm.cur.channel, ...((farm.cur && farm.cur.tries) || []), farm.last && farm.last.channel, farm.gone && farm.gone.channel];
   const ua = navigator.userAgent;
   const chromeV = (/Chrome\/(\d+)/.exec(ua) || [])[1] || '?';
   const os = /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'macOS' : /CrOS/.test(ua) ? 'ChromeOS' : 'Linux';
@@ -1299,7 +1300,9 @@ async function buildReport() {
     t('rep.farm', {
       state: t(settings.autoFarm !== true ? 'rep.farmOff' : farm.cur ? 'rep.farmOn' : 'rep.farmWait'), n: TAFarm.sanitizeGames(settings.games).length,
       list: campaigns ? t('rep.farmRead', { n: (campaigns.list || []).length, ago: ago(campaigns.ts) }) : t('rep.none'),
-      fail: farm.readFail ? t('rep.farmFail', { why: farm.readFail.why }) : ''
+      fail: (farm.readFail ? t('rep.farmFail', { why: farm.readFail.why }) : '') +
+        (farm.gone && now - farm.gone.at < ERROR_SHOW_MS ? t(farm.gone.why === 'closed' ? 'rep.farmClosed' : 'rep.farmMoved', { ago: ago(farm.gone.at) }) : '') +
+        (farm.already ? t('rep.farmAlready') : '')
     }),
     err ? t('rep.err', { module: lastError.module, ago: ago(lastError.ts), message: TAUtil.maskNames(lastError.message, known, { link: t('rep.link'), mail: t('rep.mail'), channel: t('rep.anyChannel') }) }) : t('rep.noErr')
   ].join('\n');

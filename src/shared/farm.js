@@ -124,12 +124,13 @@
   }
 
   // Drops en cours (releve de l'inventaire) d'une campagne. Le nom de campagne tranche quand un jeu
-  // en a plusieurs ; si aucun nom ne correspond, on ne sait pas : tous ceux du jeu.
+  // en a plusieurs ; si aucun nom ne correspond, on ne sait pas : tous ceux du jeu. La carte d'une
+  // campagne reservee n'a pas de lien vers son jeu (mesure du 23/12/2026, World of Tanks) : son nom suffit.
   function dropsOf(c, campaigns, stats) {
     const k = key(c.game);
-    const drops = (stats && Array.isArray(stats.inProgress) ? stats.inProgress : [])
-      .filter((d) => d && typeof d === 'object' && (key(d.gameSlug) === k || key(d.game) === k));
-    const named = drops.filter((d) => key(d.campaign) === key(c.name));
+    const all = (stats && Array.isArray(stats.inProgress) ? stats.inProgress : []).filter((d) => d && typeof d === 'object');
+    const drops = all.filter((d) => key(d.gameSlug) === k || key(d.game) === k);
+    const named = all.filter((d) => key(c.name) && key(d.campaign) === key(c.name) && (drops.includes(d) || (!d.gameSlug && !d.game)));
     if (named.length) return named;
     const others = (campaigns || []).filter((x) => x.id !== c.id && key(x.game) === k).map((x) => key(x.name));
     return drops.some((d) => others.includes(key(d.campaign))) ? [] : drops;

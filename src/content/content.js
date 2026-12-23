@@ -100,6 +100,7 @@ window.TA = window.TA || {};
       farm: isFarmTab(),   // onglet ouvert pour les jeux suivis, reconnu apres un redemarrage de Chrome
       pageGame: TA.dom.currentGameSlug(),
       game: playing ? TA.dom.currentGameSlug() : '',   // l'icone n'annonce que les drops d'un jeu regarde
+      gameName: playing ? TA.dom.currentGameLabel() : '',
       frozen: !playing && videos.some((v) => !v.paused && !v.ended),   // image arretee sans etre en pause
       autoReload: !!wd,   // null = watchdog a l'arret (Reload auto ou extension coupes)
       userPaused: videos.some((v) => TA.dom.isUserPaused(v)),

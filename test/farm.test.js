@@ -60,6 +60,8 @@ const drops = (campaign) => ({ inProgress: [{ gameSlug: 'rust', campaign, remain
 assert.strictEqual(F.dropsOf(two[0], two, drops('NOËL')).length, 1);
 assert.strictEqual(F.dropsOf(two[1], two, drops('Noël')).length, 0);
 assert.strictEqual(F.dropsOf(two[1], two, drops('')).length, 1);
+assert.strictEqual(F.dropsOf(two[0], two, { inProgress: [{ gameSlug: '', game: '', campaign: 'Noël' }] }).length, 1, 'carte sans jeu : le nom suffit');
+assert.strictEqual(F.dropsOf(two[0], two, { inProgress: [{ gameSlug: 'palia', game: 'Palia', campaign: 'Noël' }] }).length, 0);
 assert.strictEqual(F.plan({ settings: { games: ['Rust'] }, campaigns: null, farm: null, stats: null }, now).next, null);
 assert.strictEqual(F.searchUrl("Garry's Mod", '', ['a', 'b']), "https://www.twitch.tv/directory/game/Garry's%20Mod?filter=drops&tawatch=1&taskip=a,b");
 // Priorite, puis ordre choisi. Une campagne prioritaire passe devant celle en cours, et l'inverse jamais.
