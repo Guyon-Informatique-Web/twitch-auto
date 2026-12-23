@@ -145,6 +145,7 @@ const names = (o) => Object.keys(o);
   ] });
   await d.on.installed({ reason: 'update' }); await flush();
   assert.deepStrictEqual(d.calls.updated.map((x) => [x[0], x[1].muted]), [[1, false]]);
+  assert.deepStrictEqual(d.calls.reloaded, [3], 'fenetre reduite : onglet recharge, il gere de nouveau son son');
 }
 // Rechargement de l'inventaire : confie a l'onglet, force d'ici s'il ne repond pas.
 {
@@ -164,6 +165,11 @@ const names = (o) => Object.keys(o);
   assert.strictEqual(d.calls.created.length, 1);
   d.tabs.length = 0; d.on.alarm({ name: 'inventory' }); await flush();
   assert.strictEqual(d.calls.created.length, 2, 'ferme : rouvert aussitot');
+  // Celui-ci est reste sur l'inventaire, puis l'utilisateur y a clique vers un stream : un autre est ouvert.
+  const mine = d.tabs[0];
+  d.send({ type: 'inprogress', list: [], pageAge: 30000 }, mine); await flush();
+  mine.url = 'https://www.twitch.tv/stream'; d.on.alarm({ name: 'inventory' }); await flush();
+  assert.strictEqual(d.calls.created.length, 3);
 }
 // Extension coupee : Chrome peut de nouveau endormir les onglets.
 {

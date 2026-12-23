@@ -312,6 +312,7 @@ function loadAutoswitch({ hidden = true, live = false, channel = 'chan', url = F
   assert.strictEqual(d.pendingTimers(), 1, 'une chaine regardee qui se coupe bascule toujours');
   d.fireTimers();
   assert.strictEqual(d.session().get('ta_autoswitch_to'), 'fallback', 'la destination est notee');
+  assert.ok(!d.session().has('ta_autoswitch_live'), 'revenir en arriere ne redirigera pas');
   d.mod.stop();
   d = loadAutoswitch({ hidden: false, session: saved });
   d.mod.start(); d.setOffline(true); d.tick(); d.tick();

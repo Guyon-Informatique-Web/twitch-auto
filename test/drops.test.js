@@ -606,5 +606,26 @@ const flush = () => new Promise((r) => setImmediate(r));
   d.mod.stop();
 }
 
+// --- Cas 25 : sur un stream, le bandeau du palier suivant (meme nom) arrive pendant la verification ---
+{
+  const make = (box) => ({ textContent: 'Claim', getAttribute: () => '', parentElement: box, isConnected: true,
+    querySelectorAll: (q) => (/CoreText/.test(String(q)) ? [{ textContent: 'Caisse' }] : []) });
+  const box = (o) => ({ isConnected: true, contains: () => false, parentElement: null, ...o });
+  const first = make(box({ isConnected: false }));
+  const second = make(box());
+  let node = first; let n = 0;
+  let d = loadDrops({ pathname: '/chan', remake: () => node, onClick: () => { n += 1; if (n === 1) { first.isConnected = false; node = second; } else second.isConnected = false; } });
+  await d.mod.start(); await flush(); advance(12000);
+  assert.strictEqual(d.reportedCount(), 2, 'deux paliers homonymes a la suite : deux drops');
+  d.mod.stop();
+  // Meme conteneur, bouton recree : refus, pas compte.
+  const same = box({ contains: () => true });
+  node = make(same);
+  d = loadDrops({ pathname: '/chan', remake: () => node, onClick: () => { node.isConnected = false; node = make(same); } });
+  await d.mod.start(); await flush(); advance(30000);
+  assert.strictEqual(d.reportedCount(), 0);
+  d.mod.stop();
+}
+
 console.log('OK drops');
 })().catch((e) => { console.error(e); process.exit(1); });

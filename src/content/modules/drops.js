@@ -141,6 +141,13 @@ TA.modules.drops = (function () {
       refusalKeys(getDropName(b), dropMeta(b)).join('\n') === key).length;
   }
 
+  // Bouton recree pour le MEME drop ? Sur l'inventaire, on compte. Sur un stream, le bandeau du palier
+  // suivant peut porter le meme nom et arriver pendant la verification : on exige le meme conteneur.
+  function remade(p) {
+    if (p.onInventory) return p.twins > 0 && sameButtons(p.keys) >= p.twins;
+    return !!(p.box && p.box.isConnected && findButtons().some((b) => p.box.contains(b) && TA.dom.isClickable(b)));
+  }
+
   // Segment exact : une chaine nommee "dropsquad" n'est pas la page inventaire.
   function onInventory() { return TAUtil.isClaimPage(location.pathname); }
 
@@ -256,12 +263,13 @@ TA.modules.drops = (function () {
       const text = label(btn);
       const keys = refusalKeys(name, meta);
       const twins = sameButtons(keys);
+      const box = btn.parentElement;
       if (!TA.dom.click(btn)) return;
 
       claimedNodes.add(btn);
       lastClick = now;
       recent.push(now);
-      pending = { btn, label: text, keys, twins, name, meta, before, at: now, onInventory: onInventory(), channel: TA.dom.currentChannel() };
+      pending = { btn, box, label: text, keys, twins, name, meta, before, at: now, onInventory: onInventory(), channel: TA.dom.currentChannel() };
       verifyTimer = setTimeout(verify, VERIFY_STEP);
 
       // Re-essaye apres le cooldown pour enchainer les drops suivants.
@@ -281,7 +289,7 @@ TA.modules.drops = (function () {
     try {
       const age = Date.now() - p.at;
       let reason = TAUtil.claimRefusal(p.before, refusalCounts());
-      const stuck = !reason && (stillThere(p) || (p.twins > 0 && sameButtons(p.keys) >= p.twins));
+      const stuck = !reason && (stillThere(p) || remade(p));
       if (!reason && age < (stuck ? VERIFY_LONG : VERIFY_MAX)) {
         verifyTimer = setTimeout(verify, VERIFY_STEP);
         return;

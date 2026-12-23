@@ -99,7 +99,8 @@ TA.modules.autoswitch = (function () {
         switchTimer = null;
         if (TA.dom.currentChannel() === ch && TA.dom.isChannelOffline()) {
           record(Date.now());
-          try { sessionStorage.setItem(TO_KEY, target); } catch (e) { /* quota */ }
+          // La memoire "vue en direct" ne sert qu'a un rechargement : revenir en arriere ne redirige pas.
+          try { sessionStorage.setItem(TO_KEY, target); sessionStorage.removeItem(LIVE_KEY); } catch (e) { /* quota */ }
           location.assign('https://www.twitch.tv/' + target);
         } else { done = false; offlineHits = 0; }
       }, 3000);

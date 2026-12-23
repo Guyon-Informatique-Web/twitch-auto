@@ -95,6 +95,12 @@ async function keepInventoryTab() {
 }
 
 // Un onglet qui travaille pour nous (stream en lecture, inventaire) ne doit pas etre endormi.
+// L'onglet ouvert par nous est bien reste sur l'inventaire : s'il part ailleurs ensuite, c'est
+// l'utilisateur, et on peut en rouvrir un sans attendre.
+async function inventorySettled(tab) {
+  const { inventoryTab } = await chrome.storage.local.get('inventoryTab');
+  if (tab && inventoryTab && inventoryTab.id === tab.id) await chrome.storage.local.remove('inventoryTab');
+}
 async function allowSleep() {
   try {
     const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' });
@@ -145,26 +151,21 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   updateBadge();
   checkUpdate();
   ensureInventoryTab();
-  unmuteLeftTabs();
   // Apres une installation ou une mise a jour (rechargement de l'extension compris), les
   // onglets Twitch deja ouverts n'ont plus de scripts : ils ne sont plus suivis. On recharge
   // ceux qui sont en arriere-plan ; l'onglet actif de chaque fenetre, peut-etre regarde, est
   // laisse au bouton "Recharger" du popup.
-  if ((details.reason === 'install' || details.reason === 'update') && settings.enabled !== false && settings.autoReloadTabs !== false) {
-    reloadBackgroundTwitchTabs();
-  }
+  const reload = (details.reason === 'install' || details.reason === 'update') && settings.enabled !== false && settings.autoReloadTabs !== false;
+  unmuteLeftTabs(reload ? await reloadBackgroundTwitchTabs() : new Set());
 });
 
 // Les scripts d'avant la mise a jour ne rendront plus le son qu'ils avaient coupe : on le rend
-// d'ici. Un onglet de fond recharge le recoupera lui-meme.
-async function unmuteLeftTabs() {
+// d'ici, sauf aux onglets qu'on recharge : leur nouveau script s'en charge.
+async function unmuteLeftTabs(reloaded) {
   try {
     const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' });
     for (const tab of tabs) {
-      if (tab.id == null || !tab.active) continue;
-      const w = await chrome.windows.get(tab.windowId).catch(() => null);
-      if (w && w.state === 'minimized') continue;   // fenetre reduite : personne ne regarde, on laisse muet
-      await setTabMuted(tab.id, false);
+      if (tab.id != null && !reloaded.has(tab.id)) await setTabMuted(tab.id, false);
     }
   } catch (e) { /* ignore */ }
 }
@@ -173,11 +174,17 @@ async function unmuteLeftTabs() {
 // jamais rechargees d'office.
 const NO_AUTO_RELOAD = /^\/(settings|subs|checkout|payments|redeem|wallet|bits|login|signup|activate|messages)(\/|$)/i;
 async function reloadBackgroundTwitchTabs() {
+  const done = new Set();
   try {
     const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' });
     let delay = 0;
     for (const tab of tabs) {
-      if (tab.active || tab.id == null || tab.discarded || tab.status === 'unloaded') continue;   // endormis : laisses tels quels
+      if (tab.id == null || tab.discarded || tab.status === 'unloaded') continue;   // endormis : laisses tels quels
+      // Onglet actif : laisse, sauf dans une fenetre reduite, que personne ne regarde.
+      if (tab.active) {
+        const w = await chrome.windows.get(tab.windowId).catch(() => null);
+        if (!w || w.state !== 'minimized') continue;
+      }
       // Onglet de fond qu'on entend (son non coupe) : tu l'ecoutes, on n'y touche pas. Un onglet
       // coupe par le mute de fond reste "audible" pour Chrome : celui-la est recharge.
       if (tab.audible && !(tab.mutedInfo && tab.mutedInfo.muted)) continue;
@@ -186,8 +193,10 @@ async function reloadBackgroundTwitchTabs() {
       if (NO_AUTO_RELOAD.test(path)) continue;
       setTimeout(() => chrome.tabs.reload(tab.id).catch(() => {}), delay);   // espaces : pas de rafale
       delay += 800;
+      done.add(tab.id);
     }
   } catch (e) { /* ignore */ }
+  return done;
 }
 
 // Ouvre l'annuaire du jeu filtre sur les chaines qui ont les drops actives ; le module
@@ -237,6 +246,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     // Si on vient d'activer "Inventaire auto" ou de rallumer l'extension, on ouvre l'onglet tout de suite.
     const cur = changes.settings.newValue || {};
     const prev = changes.settings.oldValue || {};
+    if (cur.autoInventory && !prev.autoInventory) chrome.storage.local.remove('inventoryTab');   // rallumee a la main : on repart de zero
     const wants = (s) => !!s.autoInventory && s.enabled !== false;
     if (wants(cur) && !wants(prev)) ensureInventoryTab();
     if (cur.enabled === false && prev.enabled !== false) allowSleep();   // coupee : Chrome reprend la main
@@ -293,7 +303,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return false;
   }
   if (msg.type === 'watch') { if (msg.seconds) keepAwake(sender.tab); handleWatch(msg, sender); return false; }
-  if (msg.type === 'inprogress') { keepAwake(sender.tab); handleInProgress(msg); return false; }
+  if (msg.type === 'inprogress') { keepAwake(sender.tab); if (msg.pageAge > 20000) inventorySettled(sender.tab).catch(() => {}); handleInProgress(msg); return false; }
   if (msg.type === 'inventoryReload') { reloadInventoryTabs(); return false; }
   if (msg.type === 'dropRefused') { notifyDropRefused(msg); return false; }
   if (msg.type === 'pruneHistory') { pruneHistoryNow(); return false; }
