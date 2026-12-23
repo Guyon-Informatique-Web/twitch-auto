@@ -963,6 +963,7 @@ document.getElementById('diag-test-btn').addEventListener('click', async () => {
 const GAME_SUGGESTIONS = 3;
 let gamesSig = '';
 let followed = [];
+let shown = [];          // les memes, dans l'ordre affiche
 let openGames = [];      // noms officiels des jeux qui ont une campagne ouverte
 let gameMsg = null;      // { key, vars } sous le champ d'ajout
 
@@ -1009,17 +1010,20 @@ function nowCard(settings, list, farm, p, now) {
 function readFailKey(farm) { return farm.readFail && farm.readFail.why === 'login' ? 'games.failLogin' : 'games.failRead'; }
 
 function renderGames(settings, campaigns, farm, stats, now) {
-  followed = TAFarm.sanitizeGames(settings.games);
+  const { games, gamesFirst, gamesOrder } = TAFarm.sanitizeFarm(settings);
+  const manual = gamesOrder === 'manual';
+  followed = games;
   const list = campaigns ? campaigns.list : null;
   const off = settings.enabled === false;
   const auto = document.getElementById('auto-farm');
   auto.checked = settings.autoFarm === true;
   auto.disabled = off;
 
-  const p = TAFarm.plan({ games: followed, campaigns: list, farm, stats }, now);
+  const p = TAFarm.plan({ settings, campaigns: list, farm, stats }, now);
+  shown = p.rows.map((r) => r.game);
   const card = nowCard(settings, list, farm, p, now);
   const farming = !!card && !!p.current;
-  const rows = p.rows.map((r) => [r.game, r.key, r.status, ...(list ? rowText(r, farming, p.next, now) : [t('games.st.unknown'), ''])]);
+  const rows = p.rows.map((r) => [r.game, r.key, r.status, r.first, ...(list ? rowText(r, farming, p.next, now) : [t('games.st.unknown'), ''])]);
   const mine = new Set(followed.map(TAFarm.key));
   const soon = (list || []).filter((c) => c.end > now && c.start <= now).sort((a, b) => a.end - b.end);
   openGames = [...new Map(soon.map((c) => [TAFarm.key(c.game), c.game])).values()];
@@ -1029,7 +1033,7 @@ function renderGames(settings, campaigns, farm, stats, now) {
 
   // Rien de change a l'ecran : on ne touche a rien (focus, lecteur d'ecran, saisie en cours).
   const ago = campaigns ? TAUtil.formatRelativeTime(campaigns.ts, now, currentLang) : '';
-  const sig = JSON.stringify([currentLang, off, card, rows, others.slice(0, GAME_SUGGESTIONS), others.length, read, read ? ago : '', gameMsg]);
+  const sig = JSON.stringify([currentLang, off, manual, card, rows, others.slice(0, GAME_SUGGESTIONS), others.length, read, read ? ago : '', gameMsg]);
   if (sig === gamesSig) return;
   gamesSig = sig;
   const root = document.getElementById('tab-games');
@@ -1053,31 +1057,49 @@ function renderGames(settings, campaigns, farm, stats, now) {
   // Lecteur d'ecran : le changement de jeu ou d'etat seulement, pas les minutes qui defilent.
   setText(document.getElementById('farm-say'), card ? t(card.eyebrow) + ' : ' + card.title : '');
 
+  document.getElementById('game-order').hidden = rows.length < 2;
+  document.querySelectorAll('#game-order [data-order]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.order === 'manual') === manual)));
+  document.getElementById('game-first').hidden = rows.length < 2;
   const wrap = document.getElementById('games');
   if (!rows.length) {
     const e = document.createElement('p'); e.className = 'fine'; e.textContent = t('games.noGames');
     wrap.replaceChildren(e);
   } else {
     const ul = document.createElement('ul'); ul.className = 'games';
-    rows.forEach(([game, key, status, txt, cls]) => {
+    rows.forEach(([game, key, status, first, txt, cls], i) => {
       const li = document.createElement('li'); li.className = 'game';
       const b = document.createElement('b'); b.textContent = game;
       const s = document.createElement('small'); s.className = cls; s.textContent = txt;
       const side = document.createElement('span'); side.className = 'side';
       const rm = makeButton('×', 'ib', () => {
         document.getElementById('game-input').focus();   // la ligne disparait, pas le focus
-        saveGames((g) => g.filter((x) => TAFarm.key(x) !== key));
+        saveGames((s) => ({ games: s.games.filter((x) => TAFarm.key(x) !== key) }));
       });
+      const star = makeButton(first ? '★' : '☆', 'ib star', () => saveGames((s) => ({
+        gamesFirst: s.gamesFirst.includes(game) ? s.gamesFirst.filter((x) => x !== game) : [...s.gamesFirst, game] })));
+      star.setAttribute('aria-pressed', String(first));
+      star.setAttribute('aria-label', t('games.first', { game }));
+      star.title = t('games.firstTip');
+      star.dataset.fk = 'first:' + key;
       if ((status === 'aside' || status === 'done') && !off) {
         const back = makeButton(t('games.resume'), 'add', () => { rm.focus(); farmSend('farmResume', key); });
         back.dataset.fk = 'back:' + key;
         back.setAttribute('aria-label', t('games.resumeAria', { game }));
         side.appendChild(back);
       }
+      // Fleches : parmi les jeux de meme priorite. aria-disabled garde le focus clavier en bout de liste.
+      if (manual) [[-1, '↑', 'games.up'], [1, '↓', 'games.down']].forEach(([step, sign, label]) => {
+        const end = !rows[i + step] || rows[i + step][3] !== first;
+        const mv = makeButton(sign, 'ib', () => { if (!end) saveGames((s) => ({ games: TAFarm.moveGame(s, key, step) })); });
+        mv.setAttribute('aria-label', t(label, { game }));
+        mv.setAttribute('aria-disabled', String(end));
+        mv.dataset.fk = label + ':' + key;
+        side.appendChild(mv);
+      });
       rm.setAttribute('aria-label', t('games.remove', { game }));
       rm.dataset.fk = 'rm:' + key;
       side.appendChild(rm);
-      li.append(b, s, side);
+      li.append(star, b, s, side);
       ul.appendChild(li);
     });
     wrap.replaceChildren(ul);
@@ -1123,12 +1145,13 @@ function renderGames(settings, campaigns, farm, stats, now) {
   }
   restoreFocus(root, focusKey);
 }
-// Modification de la liste en file, comme les autres reglages.
+// Modification de la liste, des priorites ou de l'ordre, en file comme les autres reglages.
 function saveGames(change) {
   gameMsg = null;
   settingsChain = settingsChain.then(async () => {
     const { settings = {} } = await chrome.storage.local.get('settings');
-    await chrome.storage.local.set({ settings: { ...settings, games: TAFarm.sanitizeGames(change(TAFarm.sanitizeGames(settings.games))) } });
+    const farm = TAFarm.sanitizeFarm(settings);
+    await chrome.storage.local.set({ settings: { ...settings, ...TAFarm.sanitizeFarm({ ...farm, ...change(farm) }) } });
   }).catch(() => {});
 }
 function addGame(name) {
@@ -1136,7 +1159,7 @@ function addGame(name) {
   if (!k) return false;
   if (followed.some((g) => TAFarm.key(g) === k)) { gameMsg = { key: 'games.dup', vars: { game: name.slice(0, 60) } }; loadGames(); return true; }
   if (followed.length >= TAFarm.MAX_GAMES) { gameMsg = { key: 'games.full', vars: { n: TAFarm.MAX_GAMES } }; loadGames(); return false; }
-  saveGames((g) => [...g, openGames.find((x) => TAFarm.key(x) === k) || name]);   // nom officiel si connu
+  saveGames((s) => ({ games: [...s.games, openGames.find((x) => TAFarm.key(x) === k) || name] }));   // nom officiel si connu
   farmSend('farmResume', k);   // un jeu passe puis rajoute repart de zero
   return true;
 }
@@ -1144,6 +1167,11 @@ document.getElementById('game-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const input = document.getElementById('game-input');
   if (addGame(input.value.trim())) input.value = '';
+});
+document.querySelectorAll('#game-order [data-order]').forEach((b) => {
+  // Passage a la main : la liste part de l'ordre affiche, pas de celui des ajouts.
+  b.addEventListener('click', () => saveGames((s) => (b.dataset.order === s.gamesOrder ? {} : b.dataset.order === 'end' ? { gamesOrder: 'end' } :
+    { gamesOrder: 'manual', games: [...shown.filter((g) => s.games.includes(g)), ...s.games.filter((g) => !shown.includes(g))] })));
 });
 document.getElementById('auto-farm').addEventListener('change', (e) => update('autoFarm', e.target.checked));
 
@@ -1270,7 +1298,7 @@ async function applyImport(data) {
     // Une liste abimee n'efface pas celle d'ici ; une liste vide est un choix.
     if (Array.isArray(data.settings.games)) {
       const g = TAFarm.sanitizeGames(data.settings.games);
-      if (g.length || !data.settings.games.length) clean.games = g;
+      if (g.length || !data.settings.games.length) Object.assign(clean, TAFarm.sanitizeFarm(data.settings));
     }
     n = Object.keys(clean).length;
     if (n) await patchSettings(clean);

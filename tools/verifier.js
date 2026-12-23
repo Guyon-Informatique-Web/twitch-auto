@@ -437,7 +437,7 @@ async function etapePopup(nav, sortie) {
     for (const [etat, def] of Object.entries(etats)) {
       await nav.eval(pop.sid, expressionSeed({
         donnees: { ...def.donnees, games: undefined },
-        reglages: { lang, autoFarm: etat !== 'vide', games: def.donnees.games, autoSwitch: false, autoSwitchUrl: '', historyTtlMin: 0, enabled: true },
+        reglages: { lang, autoFarm: etat !== 'vide', games: def.donnees.games, gamesFirst: etat === 'vide' ? [] : def.donnees.games.slice(1, 2), gamesOrder: etat === 'noms-longs' ? 'manual' : 'end', autoSwitch: false, autoSwitchUrl: '', historyTtlMin: 0, enabled: true },
         retirer: ['lastError', 'update']
       }));
       nav.erreursConsole(pop.sid);

@@ -249,6 +249,20 @@ const names = (o) => Object.keys(o);
   d = await start(); await d.pick('chaine1', TK); t = d.farmTab(); t.active = true; d.tabs[0].active = false;
   d.popup({ type: 'farmSkip', key: 'escapefromtarkov' }); await flush(); assert.ok(t.url.includes('/directory/game/Fortnite')); assert.strictEqual(d.calls.created.length, 1);
 
+  // Jeu prioritaire dont la campagne s'ouvre le soir : il passe devant tout de suite, meme s'il finit plus tard ;
+  // personne en direct : le jeu quitte reprend, nouvel essai une demi-heure plus tard. Liste relue toutes les heures.
+  d = await start({ settings: { gamesFirst: ['Fortnite'] }, store: { campaigns: { ts: T0, list: [LIST[0]] } } });
+  assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.pick('chaine1', TK); await d.minute(3); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov');
+  d.store.farm.urgentAt = d.store.stats.inProgressTs = T0 + 60e3; d.store.campaigns.list = LIST; await d.minute(); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
+  await d.pick('', 'fortnite'); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.pick('chaine1', TK);
+  await d.minute(20); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.minute(12); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
+  for (const [first, n] of [[[], 0], [['Fortnite'], 1]]) {
+    d = await start({ settings: { gamesFirst: first } }); await d.pick('chaine1', TK); await d.minute(62);
+    assert.strictEqual(d.calls.created.filter((u) => u.includes('/drops/campaigns')).length, n);
+  }
+  // Ordre a la main : le premier de la liste, et changer l'ordre agit aussitot.
+  d = await start({ settings: { gamesOrder: 'manual' } }); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
+
   // Son : coupe pendant l'affichage, rendu quand l'utilisateur va sur l'onglet.
   d = await start(); await d.pick('chaine1', 'escape-from-tarkov'); t = d.farmTab(); t.mutedInfo = { muted: true, reason: 'extension', extensionId: 'ext' };
   assert.ok(d.calls.updated.some(([i, o]) => i === t.id && o.muted === true));

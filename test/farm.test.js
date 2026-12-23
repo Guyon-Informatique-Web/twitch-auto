@@ -15,7 +15,7 @@ assert.deepStrictEqual(F.sanitizeGames('Rust'), []);
 const now = 1e12; const H = 3600e3;
 const c = (id, game, fin, mins, name) => ({ id, game, name: name || 'C' + id, start: now - H, end: now + fin * H, mins });
 const list = [c('a', 'Rust', 48, [60, 240]), c('b', 'Palia', 24, [120]), c('d', 'Rocket League', 3, [300]), { ...c('e', 'Chess', 90, [60]), start: now + H }, c('g', 'constructor', 70, [60])];
-const st = (o, t = now) => F.plan({ games: ['Rust', 'Palia', 'Rocket League', 'Chess', 'constructor'], campaigns: list, ...o }, t);
+const st = (o, t = now) => F.plan({ settings: { games: ['Rust', 'Palia', 'Rocket League', 'Chess', 'constructor'] }, campaigns: list, ...o }, t);
 const states = (p) => p.rows.map((r) => r.key + ':' + r.status);
 
 let p = st({});
@@ -35,6 +35,28 @@ const drops = (campaign) => ({ inProgress: [{ gameSlug: 'rust', campaign, remain
 assert.strictEqual(F.dropsOf(two[0], two, drops('NOËL')).length, 1);
 assert.strictEqual(F.dropsOf(two[1], two, drops('Noël')).length, 0);
 assert.strictEqual(F.dropsOf(two[1], two, drops('')).length, 1);
-assert.strictEqual(F.plan({ games: ['Rust'], campaigns: null, farm: null, stats: null }, now).next, null);
+assert.strictEqual(F.plan({ settings: { games: ['Rust'] }, campaigns: null, farm: null, stats: null }, now).next, null);
 assert.strictEqual(F.searchUrl("Garry's Mod", '', ['a', 'b']), "https://www.twitch.tv/directory/game/Garry's%20Mod?filter=drops&tawatch=1&taskip=a,b");
+// Priorite, puis ordre choisi. Une campagne prioritaire passe devant celle en cours, et l'inverse jamais.
+const G = ['Rust', 'Palia', 'constructor'];
+const by = (s, farm) => F.plan({ settings: { games: G, ...s }, campaigns: list, farm }, now);
+const names = (q) => q.rows.map((r) => r.game).join();
+assert.strictEqual(names(by({ gamesFirst: ['constructor'] })), 'constructor,Palia,Rust'); assert.strictEqual(by({ gamesFirst: ['constructor'] }).next.first, true);
+assert.strictEqual(names(by({ gamesOrder: 'manual' })), 'Rust,Palia,constructor'); assert.strictEqual(by({ gamesOrder: 'manual' }).next.game, 'Rust');
+assert.strictEqual(names(by({ gamesOrder: 'manual', gamesFirst: ['PALIA'] })), 'Palia,Rust,constructor');
+const on = (key, id) => ({ cur: { key, id } });
+assert.strictEqual(by({}, on('rust', 'a')).urgent, true, 'Palia finit avant');
+assert.strictEqual(by({}, on('palia', 'b')).urgent, false);
+assert.strictEqual(by({ gamesFirst: ['Rust'] }, on('rust', 'a')).urgent, false);
+assert.strictEqual(by({ gamesFirst: ['constructor'] }, on('palia', 'b')).urgent, true);
+assert.strictEqual(by({ gamesOrder: 'manual' }, on('rust', 'a')).urgent, false);
+assert.strictEqual(by({ gamesOrder: 'manual' }, on('palia', 'b')).urgent, true);
+// Reglages abimes, et priorite d'un jeu retire de la liste.
+assert.deepStrictEqual(F.sanitizeFarm({ games: ['Rust'], gamesFirst: ['Palia', 'rust'], gamesOrder: 'x' }), { games: ['Rust'], gamesFirst: ['Rust'], gamesOrder: 'end' });
+assert.deepStrictEqual(F.sanitizeFarm(null), { games: [], gamesFirst: [], gamesOrder: 'end' });
+// Deplacer : parmi les jeux de meme priorite seulement ; en bout de liste, rien ne bouge.
+assert.deepStrictEqual(F.moveGame({ games: G }, 'palia', -1), ['Palia', 'Rust', 'constructor']);
+assert.deepStrictEqual(F.moveGame({ games: G }, 'rust', -1), G); assert.deepStrictEqual(F.moveGame({ games: G }, 'absent', 1), G);
+assert.deepStrictEqual(F.moveGame({ games: G, gamesFirst: ['Palia'] }, 'rust', 1), ['constructor', 'Palia', 'Rust']);
+assert.deepStrictEqual(F.moveGame({ games: G, gamesFirst: ['Palia'] }, 'palia', 1), G);
 console.log('OK farm');

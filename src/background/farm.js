@@ -11,7 +11,8 @@
 //  readFail { at, why } derniere lecture ratee ; lost { at, had, reading } Chrome vient de redemarrer
 //  tried    { campagne: { tries, fails } } garde quand on quitte un jeu puis qu'on y revient
 //  waiting  l'utilisateur regarde l'onglet du farm : la suite attend qu'il le quitte
-//  urgentAt derniere bascule vers une campagne plus pressee ; seq  numero de la derniere recherche
+//  urgentAt derniere bascule vers une campagne qui passe devant ; firstAt { campagne: date } idem pour
+//           un jeu prioritaire ; seq  numero de la derniere recherche
 const CAMPAIGNS_URL = 'https://www.twitch.tv/drops/campaigns';
 const FARM_SHOW_MS = 5000;                   // duree d'affichage de la chaine, le temps que la video demarre
 const FARM_SHOW_MAX_MS = 12000;
@@ -27,6 +28,7 @@ const FARM_MAX_SHOWS = 3;
 const FARM_DEAF_MIN = 3;                     // minutes sans reponse (onglet gele par Chrome) avant de le recharger
 const FARM_DONE_MS = 12 * 60 * 60 * 1000;    // "termine" est une deduction : reverifie ensuite
 const FARM_URGENT_MS = 60 * 60 * 1000;       // au plus une bascule par heure vers une campagne plus pressee
+const FARM_FIRST_MS = 30 * 60 * 1000;        // jeu prioritaire : tout de suite, puis un essai par demi-heure
 const FARM_RESTORE_MS = 30 * 1000;           // au demarrage, le temps que Chrome rouvre ses onglets
 
 let farmChain = Promise.resolve();
@@ -42,10 +44,11 @@ function farmQueue(fn) {
       now: Date.now(), settings: data.settings || {}, stats: data.stats || {},
       list: data.campaigns && Array.isArray(data.campaigns.list) ? data.campaigns.list : null,
       listAt: data.campaigns ? data.campaigns.ts : 0, inventoryRead: data.inventoryRead || 0,
-      farm: { none: {}, aside: {}, done: {}, full: {}, got: {}, tried: {}, seen: {}, slugs: {}, ...(data.farm || {}) }
+      farm: { none: {}, aside: {}, done: {}, full: {}, got: {}, tried: {}, seen: {}, firstAt: {}, slugs: {}, ...(data.farm || {}) }
     };
     await checkRestart(ctx);
     ctx.games = TAFarm.sanitizeGames(ctx.settings.games);
+    ctx.plan = () => TAFarm.plan({ settings: ctx.settings, campaigns: ctx.list, farm: ctx.farm, stats: ctx.stats }, ctx.now);
     ctx.on = farmWanted(ctx.settings);
     await fn(ctx);
     if (JSON.stringify(ctx.farm) !== before) await chrome.storage.local.set({ farm: ctx.farm });
@@ -75,12 +78,13 @@ async function farmStep(ctx) {
     if (now - f.lost.at < FARM_RESTORE_MS) return;
     await recoverTabs(f, now);
   }
-  if (!f.reading && now - ctx.listAt > TAFarm.LIST_TTL_MS && !(f.readFail && now - f.readFail.at < FARM_READ_RETRY_MS)) await startReading(f, now);
+  const ttl = TAFarm.sanitizeFarm(ctx.settings).gamesFirst.length ? TAFarm.LIST_FIRST_TTL_MS : TAFarm.LIST_TTL_MS;
+  if (!f.reading && now - ctx.listAt > ttl && !(f.readFail && now - f.readFail.at < FARM_READ_RETRY_MS)) await startReading(f, now);
   if (!ctx.list) return;
   // Menage : ce qui concerne une campagne disparue ou un delai passe.
   const ids = new Set(ctx.list.map((c) => c.id));
   for (const k in f.done) if (!ids.has(k) || now - f.done[k] > FARM_DONE_MS) delete f.done[k];
-  for (const o of [f.seen, f.got, f.full, f.tried]) for (const k in o) if (!ids.has(k)) delete o[k];
+  for (const o of [f.seen, f.got, f.full, f.tried, f.firstAt]) for (const k in o) if (!ids.has(k)) delete o[k];
   // Declaree finie, mais l'inventaire montre encore un de ses drops bien apres : elle ne l'est pas.
   for (const c of ctx.list) {
     const at = f.full[c.id] || f.done[c.id];
@@ -94,7 +98,7 @@ async function farmStep(ctx) {
   if (f.cur) await followCurrent(ctx);
   if (f.cur && f.cur.phase === 'farm') await switchToUrgent(ctx);
   if (!f.cur && now >= (f.hold || 0)) {
-    const { next } = TAFarm.plan({ games: ctx.games, campaigns: ctx.list, farm: f, stats: ctx.stats }, now);
+    const { next } = ctx.plan();
     if (next) await openGame(ctx, next);
   }
   if (!f.cur && f.tab != null && farmBusy !== f.tab) await closeFarmTab(f);
@@ -127,16 +131,19 @@ function farmClaim(msg) {
   }).catch(() => {});
 }
 
-// Une campagne qui finit plus tot est redevenue possible (chaine de retour en direct, nouvelle
-// campagne) : on y passe. Si personne ne la diffuse, la passe suivante reprend le jeu quitte.
+// Une campagne qui passe devant (jeu prioritaire, fin plus proche, ou plus haut dans la liste) est
+// possible (chaine de retour en direct, nouvelle campagne) : on y passe. Si personne ne la diffuse, la passe suivante reprend le jeu quitte.
 async function switchToUrgent(ctx) {
   const { farm: f, now } = ctx;
-  if (farmBusy != null || f.cur.paused || now - (f.urgentAt || 0) < FARM_URGENT_MS) return;
-  const { next, current } = TAFarm.plan({ games: ctx.games, campaigns: ctx.list, farm: f, stats: ctx.stats }, now);
-  if (!next || !current || next.end >= current.end) return;
+  if (farmBusy != null || f.cur.paused) return;
+  const { next, current, urgent } = ctx.plan();
+  if (!urgent) return;
+  const first = next.first && !current.first;
+  if (first ? now - (f.firstAt[next.id] || 0) < FARM_FIRST_MS : now - (f.urgentAt || 0) < FARM_URGENT_MS) return;
   const tab = await chrome.tabs.get(f.tab).catch(() => null);
   if (!tab || !isOurs(tab, f)) return;                                              // l'utilisateur regarde
-  f.urgentAt = now;
+  if (first) f.firstAt[next.id] = now;
+  else f.urgentAt = now;
   await openGame(ctx, next);
 }
 // Chrome redemarre et rouvre ses onglets sous d'autres numeros : on reprend le notre au lieu d'en

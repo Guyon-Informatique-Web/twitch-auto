@@ -1,12 +1,14 @@
 # Version 1.14 : ce qui a été retenu
 
-Choix de Valentin le 23 décembre 2026 sur maquette interactive (privée) : https://claude.ai/artifact/PLJojAJjzyhSGGbzXYECR4 (« je prends ce que tu recommandes » : variantes 1A, 1C, 1E, 2A, 5A, 6A). Écartées : la liste des jeux dans Stats, l'ordre à la main, l'ouverture en fond avec notification.
+Choix de Valentin le 23 décembre 2026 sur maquette interactive (privée) : https://claude.ai/artifact/PLJojAJjzyhSGGbzXYECR4 (« je prends ce que tu recommandes » : variantes 1A, 1C, 1E, 2A, 5A, 6A). Écartées : la liste des jeux dans Stats, l'ouverture en fond avec notification. L'ordre à la main, écarté sur la maquette, a été demandé ensuite par Valentin le même jour, avec les jeux prioritaires : les deux ordres existent, au choix.
 
 ## Critères
 
 - **Jeux suivis** : étant donné trois jeux avec une campagne ouverte, quand « Farmer mes jeux tout seul » est activé, alors la campagne qui finit le plus tôt est farmée, une seule chaîne est ouverte, elle s'affiche environ 5 secondes puis l'onglet d'avant revient.
 - **Campagne trop courte** : étant donné une campagne qui finit dans 3 h et demande 5 h, alors le jeu est affiché « Sautée » et le suivant est pris.
 - **Personne en direct** : alors rien n'est affiché à l'écran, le jeu suivant est essayé, et un nouvel essai a lieu 15 min après.
+- **Jeu prioritaire** (étoile) : étant donné un farm en cours sur un autre jeu, quand la campagne d'un jeu prioritaire s'ouvre, alors il passe devant tout de suite, même si elle finit plus tard ; si personne ne la diffuse, le jeu quitté reprend et un nouvel essai a lieu une demi-heure après. Avec au moins un jeu prioritaire, la liste des campagnes est relue toutes les heures au lieu de trois, pour ne pas rater une campagne d'une nuit.
+- **Ordre à la main** : quand « À la main » est choisi, alors le premier jeu farmable de la liste est pris, et des flèches déplacent chaque jeu parmi ceux de même priorité.
 - **Campagne plus pressée** : quand une campagne qui finit plus tôt redevient possible, elle passe devant, au plus une fois par heure ; si personne ne la diffuse, le jeu quitté reprend.
 - **Onglet repris par l'utilisateur** : jamais détourné ni fermé, même pendant la recherche ; rien d'autre ne s'ouvre avant 15 min.
 - **Tout est obtenu** (demande du 23/12/2026) : étant donné une campagne dont toutes les récompenses ont été réclamées, alors aucun stream n'est ouvert pour elle, et le stream du farm est fermé s'il n'y a plus rien d'autre à gagner (après le départ de l'utilisateur s'il est dessus). Les récompenses contre abonnement ne comptent pas.

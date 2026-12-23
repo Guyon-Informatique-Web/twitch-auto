@@ -7,6 +7,7 @@
   const MAX_GAMES = 30;
   const OFFLINE_RETRY_MS = 15 * 60 * 1000;     // aucune chaine en direct : nouvel essai
   const LIST_TTL_MS = 3 * 60 * 60 * 1000;      // la liste des campagnes est relue au-dela
+  const LIST_FIRST_TTL_MS = 60 * 60 * 1000;    // idem avec un jeu prioritaire : sa campagne peut ne durer qu'une nuit
 
   function key(name) {
     let s = String(name == null ? '' : name);
@@ -26,6 +27,26 @@
       out.push(name);
     });
     return out;
+  }
+
+  // Reglages des jeux suivis. gamesFirst : jeux prioritaires, toujours pris dans la liste ; gamesOrder :
+  // 'manual' (l'ordre de la liste) ou 'end' (la campagne qui finit le plus tot).
+  function sanitizeFarm(s) {
+    const games = sanitizeGames(s && s.games);
+    const first = new Set(sanitizeGames(s && s.gamesFirst).map(key));
+    return { games, gamesFirst: games.filter((g) => first.has(key(g))), gamesOrder: s && s.gamesOrder === 'manual' ? 'manual' : 'end' };
+  }
+
+  // Deplace un jeu d'un cran parmi ceux de meme priorite (les prioritaires restent devant).
+  function moveGame(s, k, step) {
+    const { games, gamesFirst } = sanitizeFarm(s);
+    const first = new Set(gamesFirst.map(key));
+    const group = games.filter((g) => first.has(key(g)) === first.has(k));
+    const i = group.findIndex((g) => key(g) === k);
+    if (i < 0 || !group[i + step]) return games;
+    const a = games.indexOf(group[i]); const b = games.indexOf(group[i + step]);
+    [games[a], games[b]] = [games[b], games[a]];
+    return games;
   }
 
   // Campagnes lues dans la page (campaigns.js). Seules celles qui se gagnent en REGARDANT sont
@@ -70,17 +91,24 @@
     return left != null ? left : Math.max(...c.mins);
   }
 
-  // Etat de chaque jeu suivi, dans l'ordre ou il sera farme : la campagne qui finit le plus tot
-  // d'abord. farm : { cur, none, aside, done, full } ecrit par le service worker. status :
+  // a passe avant b : jeu prioritaire d'abord, puis l'ordre choisi.
+  function ahead(a, b, manual) {
+    return Number(b.first) - Number(a.first) || (manual ? a.rank - b.rank : (a.end || 0) - (b.end || 0));
+  }
+
+  // Etat de chaque jeu suivi, dans l'ordre ou il sera farme : les prioritaires, puis la campagne qui
+  // finit le plus tot, ou l'ordre de la liste (settings : sanitizeFarm). farm : { cur, none, aside, done, full } ecrit par le service worker. status :
   //  current  en cours ; open  a farmer ; offline  personne en direct (retryAt) ; short  finit avant
   //  qu'on ait le temps ; aside  mis de cote (until, why) ; done  plus rien a gagner ; empty.
   const ORDER = { current: 0, open: 1, offline: 1, short: 2, aside: 3, done: 4, empty: 5 };
-  function plan({ games, campaigns, farm, stats }, now) {
+  function plan({ settings, campaigns, farm, stats }, now) {
     const f = farm || {};
     const list = campaigns || [];
-    const rows = (games || []).map((game) => {
+    const { games, gamesFirst, gamesOrder } = sanitizeFarm(settings);
+    const manual = gamesOrder === 'manual';
+    const rows = games.map((game, rank) => {
       const k = key(game);
-      const row = { game, key: k, status: 'empty' };
+      const row = { game, key: k, status: 'empty', first: gamesFirst.includes(game), rank };
       const open = list.filter((c) => key(c.game) === k && c.end > now && c.start <= now);
       if (!open.length) return row;
       const isCur = !!f.cur && f.cur.key === k;
@@ -98,8 +126,11 @@
       if (now - none < OFFLINE_RETRY_MS) return { ...row, status: 'offline', retryAt: none + OFFLINE_RETRY_MS };
       return { ...row, status: 'open' };
     });
-    rows.sort((a, b) => ORDER[a.status] - ORDER[b.status] || (a.end || 0) - (b.end || 0));
-    return { rows, current: rows.find((r) => r.status === 'current') || null, next: rows.find((r) => r.status === 'open') || null };
+    // A la main, la liste affichee garde l'ordre choisi ; sinon les jeux a farmer remontent.
+    rows.sort((a, b) => (manual ? 0 : ORDER[a.status] - ORDER[b.status]) || ahead(a, b, manual));
+    const current = rows.find((r) => r.status === 'current') || null;
+    const next = rows.find((r) => r.status === 'open') || null;
+    return { rows, current, next, urgent: !!current && !!next && ahead(next, current, manual) < 0 };
   }
 
   // Annuaire du jeu, filtre sur les drops. Slug inconnu (la page Campagnes ne le donne pas) : l'adresse
@@ -112,7 +143,7 @@
     return url + (skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
   }
 
-  const api = { key, sanitizeGames, sanitizeCampaigns, dropsOf, leftMin, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS };
+  const api = { key, sanitizeGames, sanitizeFarm, moveGame, sanitizeCampaigns, dropsOf, leftMin, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAFarm = api;
 })(typeof self !== 'undefined' ? self : this);

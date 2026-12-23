@@ -99,7 +99,13 @@
     <p id="farm-say" class="sr-only" role="status"></p>
     <section>
       <h2 data-i18n="games.mine">Mes jeux</h2>
+      <div id="game-order" class="order" role="group" data-i18n-aria="games.order" hidden>
+        <span class="fine" data-i18n="games.order">Ordre de passage</span>
+        <button class="add" type="button" data-order="end" data-i18n="games.orderEnd">Finit le plus tôt</button>
+        <button class="add" type="button" data-order="manual" data-i18n="games.orderManual">À la main</button>
+      </div>
       <div id="games"></div>
+      <p id="game-first" class="fine" data-i18n="games.firstHint" hidden></p>
       <form id="game-form" class="addrow">
         <input type="text" id="game-input" list="game-list" maxlength="80" autocomplete="off" data-i18n-aria="games.add" data-i18n-ph="games.add" aria-describedby="game-msg">
         <button class="add" type="submit" data-i18n="games.addBtn">Ajouter</button>

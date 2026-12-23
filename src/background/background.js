@@ -20,6 +20,8 @@ const DEFAULT_SETTINGS = {
   autoWatch: false,       // drop bloque -> ouvre une chaine participante en arriere-plan (opt-in)
   autoFarm: false,        // jeux suivis : ouvre tout seul une chaine participante (opt-in)
   games: [],              // jeux suivis (noms, 30 au plus)
+  gamesFirst: [],         // ceux qui passent devant les autres
+  gamesOrder: 'end',      // 'end' : la campagne qui finit le plus tot ; 'manual' : l'ordre de la liste
   historyTtlMin: 0,       // vidage auto de l'historique apres X min (0 / vide = jamais)
   dropRetryMin: 60,       // drop en erreur (refuse par Twitch) : pas de nouvel essai avant X min
   errorEndpoint: ''       // URL log-error de giw-site-web (a renseigner ; vide = pas d'envoi)
@@ -267,7 +269,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     const prev = changes.settings.oldValue || {};
     if (cur.autoInventory && !prev.autoInventory) chrome.storage.local.remove('inventoryTab');   // rallumee a la main : on repart de zero
     if (wantsInventory(cur) && !wantsInventory(prev)) ensureInventoryTab();
-    const farm = (s) => JSON.stringify([s.enabled !== false, s.autoFarm, s.games]);
+    const farm = (s) => JSON.stringify([s.enabled !== false, s.autoFarm, TAFarm.sanitizeFarm(s)]);
     if (farm(cur) !== farm(prev)) farmTick();
     if (cur.enabled === false && prev.enabled !== false) allowSleep();   // coupee : Chrome reprend la main
   }
