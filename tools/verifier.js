@@ -32,7 +32,7 @@ const crypto = require('crypto');
 
 const RACINE = path.resolve(__dirname, '..');
 const ID_ATTENDU = 'dahhmaaloghoipbkookjedemalpadhin';
-const ONGLETS = ['stats', 'live', 'history', 'settings'];
+const ONGLETS = ['stats', 'live', 'games', 'history', 'settings'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const heure = () => new Date().toISOString().slice(11, 19);
 
@@ -346,7 +346,19 @@ function fixtures(now, { long = false } = {}) {
     const [game, campaign] = jeux[i % 3];
     history.push({ type: 'drop', name: (long && i === 44) ? 'Recompense exclusive de fin de saison pour les spectateurs les plus fideles' : 'Recompense ' + i, game, campaign, ts });
   }
-  return { stats, history };
+  // Jeux suivis : un jeu en cours, un a venir, un trop court, un sans campagne, et des suggestions.
+  const h = 3600e3;
+  const c = (id, game, name, fin, mins) => ({ id, game, name, start: now - 48 * h, end: now + fin * h, mins });
+  const campaigns = { ts: now - 20 * 60e3, list: [
+    c('a', 'Escape from Tarkov', 'Arena Season 3 Twitch Drops', 48, [30, 240]),
+    c('b', long ? 'Tom Clancys Rainbow Six Siege X Operation Deep Freeze' : 'Fortnite', 'Chapitre 7 Saison 2', 120, [60]),
+    c('c', 'Rocket League', 'RLCS 2026 Viewer Rewards', 3, [60, 300]),
+    c('d', 'Rust', 'Rustmas 2026', 96, [60, 360]), c('e', 'World of Tanks', 'Holiday Ops', 200, [180]),
+    c('f', long ? 'Warhammer 40,000: Space Marine II Anniversary Edition' : 'Palia', 'Winterlights', 150, [120])
+  ] };
+  const farm = { tab: 1, cur: { key: 'escapefromtarkov', game: 'Escape from Tarkov', id: 'a', phase: 'farm', channel: chaineLongue }, aside: { trackmania: { until: now + 5 * h, why: 'stuck' } } };
+  campaigns.list.push(c('g', 'Trackmania', 'Cup', 70, [120]));
+  return { stats, history, campaigns, farm, games: campaigns.list.slice(0, 3).map((x) => x.game).concat(['Garry\'s Mod', 'Trackmania']) };
 }
 
 // Ecrit un etat dans le stockage de l'extension depuis une cible qui a l'API chrome.* (popup ou
@@ -414,16 +426,18 @@ async function etapePopup(nav, sortie) {
   const pop = await nav.ouvrir(url, { activer: true, metrics: { width: 360, height: 600 } });
   await attendre(() => nav.tryEval(pop.sid, `document.readyState === 'complete'`), 10000, 200);
   const now = await nav.eval(pop.sid, 'Date.now()');
+  // Le farm allume ouvrirait un vrai inventaire : l'onglet du popup est annonce comme deja ouvert.
+  await nav.eval(pop.sid, `chrome.tabs.getCurrent().then((x) => chrome.storage.local.set({ inventoryTab: { id: x.id, at: Date.now() } })).then(() => true)`);
   const etats = {
-    vide: { donnees: { stats: {}, history: [] } },
+    vide: { donnees: { stats: {}, history: [], campaigns: null, farm: {}, games: [] } },
     plein: { donnees: fixtures(now) },
     'noms-longs': { donnees: fixtures(now, { long: true }) }
   };
   for (const lang of ['fr', 'en']) {
     for (const [etat, def] of Object.entries(etats)) {
       await nav.eval(pop.sid, expressionSeed({
-        donnees: def.donnees,
-        reglages: { lang, autoSwitch: false, autoSwitchUrl: '', historyTtlMin: 0, enabled: true },
+        donnees: { ...def.donnees, games: undefined },
+        reglages: { lang, autoFarm: etat !== 'vide', games: def.donnees.games, gamesFirst: etat === 'vide' ? [] : def.donnees.games.slice(1, 2), gamesOrder: etat === 'noms-longs' ? 'manual' : 'end', autoSwitch: false, autoSwitchUrl: '', historyTtlMin: 0, enabled: true },
         retirer: ['lastError', 'update']
       }));
       nav.erreursConsole(pop.sid);
@@ -432,11 +446,14 @@ async function etapePopup(nav, sortie) {
       await attendre(() => nav.tryEval(pop.sid, `document.readyState === 'complete' && !!document.querySelector('.tab[data-tab="stats"]')`), 10000, 200);
       await sleep(500);
       for (const onglet of ONGLETS) {
+        // Le service worker efface un farm dont l'onglet n'existe pas : reecrit juste avant la mesure.
+        if (onglet === 'games' && def.donnees.farm.cur) await nav.eval(pop.sid, `chrome.storage.local.set({ farm: ${JSON.stringify(def.donnees.farm)} }).then(() => true)`);
         const nom = `popup ${lang}/${etat}/${onglet}`;
         try {
           await nav.eval(pop.sid, `document.querySelector('.tab[data-tab="${onglet}"]').click(), true`);
           await sleep(500);
           const sonde = await nav.eval(pop.sid, SONDE);
+          if (onglet === 'games' && def.donnees.farm.cur) controle(`${nom} : carte "En ce moment" affichee`, await nav.eval(pop.sid, `!document.getElementById('farm-now').hidden && document.getElementById('farm-now').textContent.includes('Tarkov')`));
           // Le defilement horizontal du document n'est pas un controle ici : a 360 px emules, la
           // barre verticale (contenu > 600 px) rogne la largeur utile. Le vrai popup, lui, est
           // elargi par Chrome ; c'est l'etape --popup-reel qui le mesure.

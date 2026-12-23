@@ -117,6 +117,8 @@ TA.dom = (function () {
     return link ? gameNameFrom(link) : '';
   }
 
+  function isSignedOut() { return !!findFirst((TA.selectors && TA.selectors.loginButton) || []); }
+
   // Slug du jeu de la chaine regardee : sert au service worker a compter le temps de lecture PAR
   // JEU (alerte "drop bloque" : on ne juge un drop que sur le temps passe a regarder son jeu).
   function currentGameSlug() {
@@ -274,7 +276,7 @@ TA.dom = (function () {
   return {
     isUserPaused, isChannelLive,
     isClickable, findFirst, findByText, click, subscribe,
-    currentChannel, currentGame, currentGameSlug, findCampaign, isProgressText, isChannelOffline,
+    isSignedOut, currentChannel, currentGame, currentGameSlug, findCampaign, isProgressText, isChannelOffline,
     start: ensureObserving, stop: disconnect
   };
 })();

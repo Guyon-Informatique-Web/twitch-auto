@@ -92,6 +92,9 @@ TA.selectors = {
 
   // Cartes de chaine de l'annuaire (verifie le 06/10/2026 sur /directory/all et sur
   // /directory/category/<jeu>?filter=drops) : le 1er segment du href est le nom de la chaine.
+  // Bouton "Se connecter" de l'en-tete : present seulement sans compte connecte.
+  loginButton: ['[data-a-target="login-button"]'],
+
   directoryChannelLink: [
     'a[data-a-target="preview-card-channel-link"]',
     'a[data-a-target="preview-card-image-link"]'

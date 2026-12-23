@@ -85,6 +85,7 @@ window.TA = window.TA || {};
   // Chaque etat vient de sa source de verite : le watchdog pour le blocage, la video elle-meme
   // pour la qualite (la cle 'video-quality' est commune a tous les onglets, elle ne dit rien de
   // CET onglet), plutot que d'etre rededuit ici a partir des reglages.
+  function isFarmTab() { try { return sessionStorage.getItem('ta_farm') === '1'; } catch (e) { return false; } }
   function liveState() {
     const channel = TA.dom.currentChannel();
     const videos = Array.from(document.querySelectorAll('video'));
@@ -96,6 +97,8 @@ window.TA = window.TA || {};
       channel,
       inventory: TAUtil.isInventoryPath(location.pathname),
       playing,
+      farm: isFarmTab(),   // onglet ouvert pour les jeux suivis, reconnu apres un redemarrage de Chrome
+      game: playing ? TA.dom.currentGameSlug() : '',   // l'icone n'annonce que les drops d'un jeu regarde
       frozen: !playing && videos.some((v) => !v.paused && !v.ended),   // image arretee sans etre en pause
       autoReload: !!wd,   // null = watchdog a l'arret (Reload auto ou extension coupes)
       userPaused: videos.some((v) => TA.dom.isUserPaused(v)),

@@ -350,4 +350,29 @@ assert.deepStrictEqual(sanitizeSettings({ dropRetryMin: 99999 }), {});
   assert.strictEqual(U.parseEndDate('Date de fin : 29 févr., 10:00', new Date(2027, 11, 20).getTime(), 'fr'), new Date(2028, 1, 29, 10).getTime());
 }
 
+// --- Icone : duree en 4 caracteres au plus, ordre des etats (v1.14) ---
+{
+  const U = require('../src/shared/util.js');
+  assert.deepStrictEqual([0, 17, 59, 60, 78, 599, 600, 5999, 6000, 99999].map((m) => U.shortDuration(m)),
+    ['0m', '17m', '59m', '1h00', '1h18', '9h59', '10h', '99h', '4j', '69j']);
+  assert.strictEqual(U.shortDuration(6000, 'en'), '4d');
+  const now = 1e12;
+  const b = (o) => U.badgeState({ on: true, alerts: 0, farming: 1, games: [], ...o }, now);
+  const stats = { inProgressTs: now, inProgress: [{ name: 'A', percent: 72.4, remainingMin: null }] };
+  assert.strictEqual(b({ stats }).text, '72%', 'duree inconnue : le pourcentage');
+  assert.strictEqual(b({ stats, alerts: 120 }).text, '99+');
+  assert.strictEqual(b({ stats, on: false, alerts: 3 }).text, 'off');
+  assert.strictEqual(b({ stats: null }).text, 'on');
+  assert.strictEqual(b({ stats: { inProgressTs: now, inProgress: [null, 'x', {}] } }).text, 'on', 'releve abime');
+}
+
 console.log('OK util + i18n');
+// Diagnostic a copier : masque PUIS coupe, liens et e-mails compris.
+{
+  const U = require('../src/shared/util.js');
+  const w = { link: '[lien]', mail: '[e-mail]', channel: '[chaine]' };
+  const m = (s, n = ['chaine1', 'max']) => U.maskNames(s, n, w);
+  assert.strictEqual(m('CHAINE1 et maximum, https://x.fr/a me@mail.com www.twitch.tv/zerator'), '[chaine] et maximum, [lien] [e-mail] [lien]');
+  const long = m('y'.repeat(294) + ' chaine1 est'); assert.ok(!/chai?n?e?1|chain/.test(long.replace('[chaine]', '')), long);
+  assert.ok(m('mot '.repeat(200)).length <= 301); assert.strictEqual(m(null), '');
+}

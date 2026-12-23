@@ -1,0 +1,193 @@
+// Jeux suivis : fonctions pures partagees par le service worker et le popup (testables en Node).
+// Une campagne : { id, name, game, start, end, mins, ids } ; mins = minutes de visionnage de chaque
+// recompense, ids = leurs identifiants, dans le meme ordre. Un jeu est reconnu par son nom normalise (key), jamais par le texte exact : la page
+// Campagnes ecrit "Tom Clancy's The Division", le lien du stream "tom-clancys-the-division".
+(function (root) {
+  const U = (typeof module !== 'undefined' && module.exports) ? require('./util.js') : root.TAUtil;
+  const MAX_GAMES = 30;
+  const MAX_SEEN = 600;
+  const OFFLINE_RETRY_MS = 15 * 60 * 1000;     // aucune chaine en direct : nouvel essai
+  const LIST_TTL_MS = 3 * 60 * 60 * 1000;      // la liste des campagnes est relue au-dela
+  const LIST_FIRST_TTL_MS = 60 * 60 * 1000;    // idem avec un jeu prioritaire : sa campagne peut ne durer qu'une nuit
+
+  const key = U.gameKey;
+
+  // Liste de jeux saisie ou importee : textes courts, sans doublon, 30 au plus.
+  function sanitizeGames(list) {
+    const out = [];
+    const seen = new Set();
+    (Array.isArray(list) ? list : []).forEach((x) => {
+      const name = typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+      const k = key(name);
+      if (!k || seen.has(k) || out.length >= MAX_GAMES) return;
+      seen.add(k);
+      out.push(name);
+    });
+    return out;
+  }
+
+  // Recherche d'un jeu par ce qu'on tape. rank 0 : c'est son nom ; 1 : il commence ainsi ; 2 : un de ses
+  // mots, ou chaque mot tape ("call duty") ; 3 : ses initiales ("gta", "cs2") ; 4 : au milieu d'un mot.
+  // Ordre alphabetique dans chaque rang.
+  function searchGames(query, names, lang) {
+    const words = (s) => String(s).replace(/['\u2019]/g, '').split(/[^\p{L}\p{N}\p{M}]+/u).map(key).filter(Boolean);
+    const q = key(query);
+    const typed = words(query);
+    const rank = (name) => {
+      const k = key(name);
+      if (!q) return 1;
+      if (k === q) return 0;
+      if (k.startsWith(q)) return 1;
+      const w = words(name);
+      if (w.some((x, i) => w.slice(i).join('').startsWith(q)) || typed.every((x) => w.some((y) => y.startsWith(x)))) return 2;
+      if (q.length > 1 && w.map((x) => (/^\d+$/.test(x) ? x : [...x][0])).join('').startsWith(q)) return 3;
+      return q.length > 2 && k.includes(q) ? 4 : -1;
+    };
+    return names.map((name) => ({ name, rank: rank(name) })).filter((x) => x.rank >= 0)
+      .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name, lang, { sensitivity: 'base', numeric: true }));
+  }
+
+  // Noms de jeux deja vus sur la page Campagnes : la recherche connait aussi ceux qui n'ont rien
+  // d'ouvert en ce moment. Les plus recents d'abord, 600 au plus.
+  function rememberGames(seen, list) {
+    const out = new Map();
+    [...(list || []).map((c) => c.game), ...(Array.isArray(seen) ? seen : [])]
+      .forEach((g) => { if (typeof g === 'string' && key(g) && !out.has(key(g))) out.set(key(g), g.slice(0, 100)); });
+    return [...out.values()].slice(0, MAX_SEEN);
+  }
+
+  // Reglages des jeux suivis. gamesFirst : jeux prioritaires, toujours pris dans la liste ; gamesOrder :
+  // 'manual' (l'ordre de la liste) ou 'end' (la campagne qui finit le plus tot).
+  function sanitizeFarm(s) {
+    const games = sanitizeGames(s && s.games);
+    const first = new Set(sanitizeGames(s && s.gamesFirst).map(key));
+    return { games, gamesFirst: games.filter((g) => first.has(key(g))), gamesOrder: s && s.gamesOrder === 'manual' ? 'manual' : 'end' };
+  }
+
+  // Deplace un jeu d'un cran parmi ceux de meme priorite (les prioritaires restent devant).
+  function moveGame(s, k, step) {
+    const { games, gamesFirst } = sanitizeFarm(s);
+    const first = new Set(gamesFirst.map(key));
+    const group = games.filter((g) => first.has(key(g)) === first.has(k));
+    const i = group.findIndex((g) => key(g) === k);
+    if (i < 0 || !group[i + step]) return games;
+    const a = games.indexOf(group[i]); const b = games.indexOf(group[i + step]);
+    [games[a], games[b]] = [games[b], games[a]];
+    return games;
+  }
+
+  // Campagnes lues dans la page (campaigns.js). Seules celles qui se gagnent en REGARDANT sont
+  // gardees : une recompense contre abonnement (subs) n'avance pas avec le temps.
+  function sanitizeCampaigns(list) {
+    const str = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+    const out = [];
+    const seen = new Set();
+    (Array.isArray(list) ? list.slice(0, 1000) : []).forEach((c) => {
+      if (!c || typeof c !== 'object') return;
+      const id = str(c.id, 64);
+      const game = str(c.game, 100);
+      const end = Number(c.end);
+      const start = Number(c.start);
+      const drops = (Array.isArray(c.drops) ? c.drops : []).slice(0, 50);
+      const watched = drops.filter((d) => Array.isArray(d) && Number(d[0]) > 0 && Number(d[0]) < 1e5 && !Number(d[1]));
+      const mins = watched.map((d) => Math.round(Number(d[0])));
+      const ids = sanitizeIds(watched.map((d) => d[2]));
+      if (!id || seen.has(id) || !key(game) || !(end > 0) || !Number.isFinite(start) || !mins.length) return;
+      seen.add(id);
+      const camp = { id, name: str(c.name, 120), game, start, end, mins };
+      if (ids.length === mins.length) camp.ids = ids;
+      out.push(camp);
+    });
+    return out;
+  }
+
+  // Identifiants de drops (page Campagnes, recompenses obtenues de l'inventaire), sans doublon.
+  function sanitizeIds(list) {
+    return [...new Set((Array.isArray(list) ? list : []).filter((x) => typeof x === 'string' && /^[\w-]{1,64}$/.test(x)))].slice(0, 2000);
+  }
+
+  // Minutes des recompenses pas encore obtenues ; null si l'inventaire ne l'a pas dit. [] : campagne finie.
+  function toEarn(c, earned) {
+    if (!earned || !Array.isArray(earned.ids) || !c.ids) return null;
+    const got = new Set(earned.ids);
+    return c.mins.filter((m, i) => !got.has(c.ids[i]));
+  }
+
+  // Drops en cours (releve de l'inventaire) d'une campagne. Le nom de campagne tranche quand un jeu
+  // en a plusieurs ; si aucun nom ne correspond, on ne sait pas : tous ceux du jeu.
+  function dropsOf(c, campaigns, stats) {
+    const k = key(c.game);
+    const drops = (stats && Array.isArray(stats.inProgress) ? stats.inProgress : [])
+      .filter((d) => d && typeof d === 'object' && (key(d.gameSlug) === k || key(d.game) === k));
+    const named = drops.filter((d) => key(d.campaign) === key(c.name));
+    if (named.length) return named;
+    const others = (campaigns || []).filter((x) => x.id !== c.id && key(x.game) === k).map((x) => key(x.name));
+    return drops.some((d) => others.includes(key(d.campaign))) ? [] : drops;
+  }
+
+  // Minutes encore a regarder : lues sur l'inventaire si la campagne y avance, sinon sa duree entiere.
+  function leftMin(c, campaigns, stats, earned) {
+    const left = U.campaignRemainingMin(dropsOf(c, campaigns, stats));
+    const todo = toEarn(c, earned);
+    return left != null ? left : Math.max(...(todo && todo.length ? todo : c.mins));
+  }
+
+  // a passe avant b : jeu prioritaire d'abord, puis l'ordre choisi.
+  function ahead(a, b, manual) {
+    return Number(b.first) - Number(a.first) || (manual ? a.rank - b.rank : (a.end || 0) - (b.end || 0));
+  }
+
+  // urgent : les jeux a farmer qui passent devant celui en cours, dans l'ordre.
+  // Etat de chaque jeu suivi, dans l'ordre ou il sera farme : les prioritaires, puis la campagne qui
+  // finit le plus tot, ou l'ordre de la liste (settings : sanitizeFarm). farm : { cur, none, aside, done } ecrit par le service worker ; earned : { ts, ids }
+  // recompenses obtenues lues sur l'inventaire. status :
+  //  current  en cours ; open  a farmer ; offline  personne en direct (retryAt) ; short  finit avant
+  //  qu'on ait le temps ; aside  mis de cote (until, why) ; done  plus rien a gagner ; empty.
+  const ORDER = { current: 0, open: 1, offline: 1, short: 2, aside: 3, done: 4, empty: 5 };
+  function plan({ settings, campaigns, farm, stats, earned }, now) {
+    const f = farm || {};
+    const list = campaigns || [];
+    const { games, gamesFirst, gamesOrder } = sanitizeFarm(settings);
+    const manual = gamesOrder === 'manual';
+    const rows = games.map((game, rank) => {
+      const k = key(game);
+      const row = { game, key: k, status: 'empty', first: gamesFirst.includes(game), rank };
+      const open = list.filter((c) => key(c.game) === k && c.end > now && c.start <= now);
+      if (!open.length) return row;
+      const isCur = !!f.cur && f.cur.key === k;
+      const finished = (c) => { const todo = toEarn(c, earned); return !!todo && !todo.length; };
+      const todo = open.filter((c) => !U.own(f.done, c.id) && !finished(c)).map((c) => ({ ...c, left: leftMin(c, list, stats, earned) }))
+        .sort((a, b) => a.end - b.end);
+      if (!todo.length) return { ...row, status: 'done', sure: open.every(finished) };
+      const fit = todo.filter((c) => (isCur && c.id === f.cur.id) || c.left * 60000 <= c.end - now);
+      const c = (isCur && fit.find((x) => x.id === f.cur.id)) || fit[0] || todo[0];
+      Object.assign(row, { id: c.id, campaign: c.name, end: c.end, left: c.left });
+      if (isCur) return { ...row, status: 'current' };
+      const aside = U.own(f.aside, k);
+      if (aside && aside.until > now) return { ...row, status: 'aside', until: aside.until, why: aside.why };
+      if (!fit.length) return { ...row, status: 'short' };
+      const none = Number(U.own(f.none, k)) || 0;
+      if (now - none < OFFLINE_RETRY_MS) return { ...row, status: 'offline', retryAt: none + OFFLINE_RETRY_MS };
+      return { ...row, status: 'open' };
+    });
+    // A la main, la liste affichee garde l'ordre choisi ; sinon les jeux a farmer remontent.
+    rows.sort((a, b) => (manual ? 0 : ORDER[a.status] - ORDER[b.status]) || ahead(a, b, manual));
+    const current = rows.find((r) => r.status === 'current') || null;
+    const next = rows.find((r) => r.status === 'open') || null;
+    return { rows, current, next, urgent: current ? rows.filter((r) => r.status === 'open' && ahead(r, current, manual) < 0) : [] };
+  }
+
+  // Annuaire du jeu, filtre sur les drops. Slug inconnu (la page Campagnes ne le donne pas) : l'adresse
+  // par nom, que Twitch redirige vers la bonne page en perdant le filtre (mesure du 23/12/2026) ; le
+  // module participate le remet. skip : chaines a ne pas reprendre ; tok : numero de la recherche,
+  // rendu avec la reponse (une page qui repond en retard ne doit pas etre crue pour le jeu suivant).
+  function searchUrl(game, slug, skip, tok) {
+    const url = U.participateUrl(slug) ||
+      `https://www.twitch.tv/directory/game/${encodeURIComponent(game)}?filter=drops&tawatch=1`;
+    return url + (skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
+  }
+
+  const api = { key, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.TAFarm = api;
+})(typeof self !== 'undefined' ? self : this);

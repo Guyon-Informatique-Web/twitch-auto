@@ -7,11 +7,12 @@ const vm = require('vm');
 const SW = path.join(__dirname, '../src/background');
 const INV = 'https://www.twitch.tv/drops/inventory';
 
-function boot({ store = {}, tabs = [], remote = null } = {}) {
+function boot({ store = {}, session = {}, tabs = [], remote = null, windowState = 'normal' } = {}) {
   const on = {};
   const evt = (name) => ({ addListener: (fn) => { on[name] = fn; } });
-  const calls = { created: [], reloaded: [], updated: [], notifs: [], badge: [], alarms: [], sent: [] };
+  const calls = { created: [], reloaded: [], updated: [], notifs: [], badge: [], alarms: [], sent: [], removed: [], shown: [] };
   let clock = 1.8e12;
+  const seen = (t) => (/^https:\/\/www\.twitch\.tv\//.test(t.url) ? t : { ...t, url: undefined });
   const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
   const chrome = {
     runtime: {
@@ -20,6 +21,7 @@ function boot({ store = {}, tabs = [], remote = null } = {}) {
     },
     storage: {
       onChanged: evt('changed'),
+      session: { get: async (k) => (k in session ? { [k]: session[k] } : {}), set: async (o) => { Object.assign(session, o); } },
       local: {
         get: async (k) => { const o = {}; [].concat(k).forEach((x) => { if (x in store) o[x] = clone(store[x]); }); return o; },
         set: async (o) => { Object.assign(store, clone(o)); },
@@ -28,28 +30,38 @@ function boot({ store = {}, tabs = [], remote = null } = {}) {
     },
     alarms: { onAlarm: evt('alarm'), get: (n, cb) => cb(undefined), create: (n) => { calls.alarms.push(n); } },
     notifications: { onClicked: evt('click'), create: (...a) => { calls.notifs.push(a[a.length - 1]); }, clear() {} },
-    action: { setBadgeText: (o) => { calls.badge.push(o.text); }, setBadgeBackgroundColor() {} },
-    windows: { update: async () => {}, get: async (id) => ({ state: id === 9 ? 'minimized' : 'normal' }) },
+    action: { setBadgeText: (o) => { calls.badge.push(o.text); }, setBadgeBackgroundColor() {}, setTitle: (o) => { calls.title = o.title; } },
+    windows: { update: async () => {}, get: async (id) => ({ state: id === 9 ? 'minimized' : windowState }) },
     tabs: {
-      query: async ({ url }) => tabs.filter((t) => t.url.startsWith(url.replace(/\*$/, ''))),
+      onActivated: evt('activated'),
+      // Comme Chrome sans la permission "tabs" : l'adresse des pages hors Twitch n'est pas donnee.
+      query: async ({ url, active }) => tabs.filter((t) => (active ? t.active : t.url.startsWith(url.replace(/\*$/, '')))).map(seen),
+      remove: async (id) => { calls.removed.push(id); const i = tabs.findIndex((t) => t.id === id); if (i >= 0) tabs.splice(i, 1); },
       create: async (o) => { calls.created.push(o.url); const t = { id: 900 + tabs.length, status: 'loading', ...o }; tabs.push(t); return t; },
       reload: async (id) => { calls.reloaded.push(id); },
-      get: async (id) => { const t = tabs.find((x) => x.id === id); if (!t) throw new Error('no tab'); return t; },
-      update: async (id, o) => { calls.updated.push([id, o]); return tabs.find((t) => t.id === id); },
-      sendMessage: async (id, m) => { calls.sent.push([id, m.type]); const t = tabs.find((x) => x.id === id); if (!t.answers) throw new Error('no receiver'); return { ok: true }; }
+      get: async (id) => { const t = tabs.find((x) => x.id === id); if (!t) throw new Error('no tab'); return seen(t); },
+      update: async (id, o) => {
+        calls.updated.push([id, o]); const t = tabs.find((x) => x.id === id);
+        if (t && o.url) t.url = o.url;
+        if (t && o.active) { tabs.forEach((x) => { x.active = x === t; }); calls.shown.push(id); }
+        return t;
+      },
+      sendMessage: async (id, m) => { if (m.type !== 'liveState') calls.sent.push([id, m.type]); const t = tabs.find((x) => x.id === id); if (!t.answers) throw new Error('no receiver'); return m.type === 'liveState' ? t.live || null : { ok: true }; }
     }
   };
   class FakeDate extends Date { static now() { return clock; } }
   const ctx = vm.createContext({
-    chrome, console, URL, Date: FakeDate, setTimeout: (fn) => { fn(); }, clearTimeout() {},
+    chrome, console, URL, Date: FakeDate, setTimeout: (fn, ms) => { if (ms !== 3000) fn(); }, clearTimeout() {},
     fetch: async () => ({ ok: !!remote, json: async () => ({ tag_name: remote, assets: [] }) })
   });
   ctx.self = ctx;
   ctx.importScripts = (...f) => f.forEach((x) => vm.runInContext(fs.readFileSync(path.join(SW, x), 'utf8'), ctx));
   vm.runInContext(fs.readFileSync(path.join(SW, 'background.js'), 'utf8'), ctx);
   return {
-    store, calls, on, tabs,
+    store, calls, on, tabs, api: chrome,
     send: (msg, tab) => on.message(msg, { tab, url: 'https://www.twitch.tv/x' }, () => {}),
+    popup: (msg) => on.message(msg, { url: 'chrome-extension://ext/src/popup/popup.html' }, () => {}),
+    minute: async (n = 1) => { for (let i = 0; i < n; i++) { clock += 60000; on.alarm({ name: 'badge' }); await flush(); } },
     advance: (ms) => { clock += ms; }
   };
 }
@@ -57,11 +69,267 @@ const flush = async () => { for (let i = 0; i < 40; i++) await new Promise((r) =
 const names = (o) => Object.keys(o);
 
 (async () => {
+// Jeux suivis : lecture des campagnes, choix, ouverture, suivi.
+{
+  const T0 = 1.8e12; const H = 3600e3;
+  const camp = (id, game, fin, mins = [60, 240]) => ({ id, name: 'Camp ' + id, game, start: T0 - 48 * H, end: T0 + fin * H, mins, ids: mins.map((m, i) => id + i) });
+  const LIST = [camp('t', 'Escape from Tarkov', 48), camp('f', 'Fortnite', 120), camp('r', 'Rocket League', 3)];
+  const start = async (o = {}) => {
+    const d = boot({ windowState: o.windowState, tabs: [{ id: 1, url: 'https://exemple.fr/', active: true, windowId: 1, status: 'complete' }, { id: 2, url: INV, status: 'complete', answers: true }, ...(o.tabs || [])],
+      store: { settings: { enabled: true, autoFarm: true, games: ['Fortnite', 'escape from tarkov', 'Rocket League'], ...o.settings }, campaigns: { ts: T0, list: LIST }, earned: { ts: T0, ids: [] }, stats: o.stats || {}, inventoryRead: T0, ...o.store } });
+    await flush(); d.on.alarm({ name: 'badge' }); await flush();
+    d.farmTab = () => d.tabs.find((t) => t.id === d.store.farm.tab);
+    // La page de l'annuaire a choisi une chaine (ou aucune), puis l'onglet y est arrive.
+    d.pick = async (channel, slug, o = {}) => {
+      const t = d.farmTab(); const url = t.url;
+      if (channel) Object.assign(t, { url: 'https://www.twitch.tv/' + channel, status: 'complete', answers: true, live: { channel, enabled: true, playing: true, game: slug } });
+      d.send({ type: 'farmPick', channel, slug, tok: (/tatok=(\d+)/.exec(o.tok === undefined ? url : 'tatok=' + o.tok) || [])[1] }, t); await flush();
+    };
+    d.watch = async (min, slug) => { for (let i = 0; i < min; i++) { d.store.stats.watchByGame = { ...d.store.stats.watchByGame, [slug]: ((d.store.stats.watchByGame || {})[slug] || 0) + 60 }; d.store.inventoryRead += 60000; await d.minute(); } };
+    return d;
+  };
+  // Coupe, ou sans jeu : rien ne s'ouvre.
+  for (const settings of [{ autoFarm: false }, { games: [] }, { enabled: false }]) assert.deepStrictEqual((await start({ settings })).calls.created, []);
+
+  // La campagne qui finit le plus tot parmi celles qu'on a le temps de finir (Rocket League : 4 h en 3 h).
+  let d = await start();
+  assert.deepStrictEqual(d.calls.created, ['https://www.twitch.tv/directory/game/escape%20from%20tarkov?filter=drops&tawatch=1&tatok=1']);
+  assert.strictEqual(d.farmTab().active, false, 'recherche en arriere-plan');
+  await d.pick('chaine1', 'escape-from-tarkov');
+  assert.deepStrictEqual(d.calls.shown, [900 + 2, 1], 'affichee, puis retour a la page d avant');
+  assert.strictEqual(d.store.farm.cur.phase, 'farm'); assert.strictEqual(d.store.farm.shown, true);
+  await d.minute(3); assert.strictEqual(d.calls.created.length, 1, 'une seule chaine');
+
+  // La campagne avance, puis plus aucun drop en cours : terminee, jeu suivant dans le MEME onglet, sans l'afficher.
+  d.store.stats.inProgress = [{ name: 'Casque', game: 'Escape From Tarkov', gameSlug: 'escape-from-tarkov', campaign: 'Camp t', percent: 50, remainingMin: 30 }];
+  await d.watch(10, 'escape-from-tarkov'); assert.ok(d.store.farm.seen.t);
+  d.store.stats.inProgress = []; await d.watch(8, 'escape-from-tarkov');
+  assert.ok(!d.store.farm.done.t, 'dix minutes de releves vides, pas moins'); await d.watch(5, 'escape-from-tarkov');
+  assert.ok(d.store.farm.done.t); assert.strictEqual(d.store.farm.cur.game, 'Fortnite');
+  assert.strictEqual(d.calls.created.length, 1); assert.ok(d.farmTab().url.includes('/directory/game/Fortnite?'));
+  await d.pick('chaine2', 'fortnite'); assert.strictEqual(d.calls.shown.length, 2);
+
+  // Jamais vue en cours : une autre chaine, puis le jeu est mis de cote.
+  await d.watch(16, 'fortnite'); assert.ok(d.farmTab().url.includes('/directory/category/fortnite?filter=drops&tawatch=1&taskip=chaine2&'), d.farmTab().url);
+  await d.pick('chaine3', 'fortnite'); await d.watch(16, 'fortnite');
+  assert.strictEqual(d.store.farm.cur, null); assert.strictEqual(d.store.farm.aside.fortnite.why, 'stuck');
+  d.popup({ type: 'farmResume', key: 'fortnite' }); await flush(); assert.strictEqual(d.store.farm.cur.game, 'Fortnite', 'Reprendre');
+
+  // Personne en direct : jeu suivant ; plus aucun : onglet referme, nouvel essai 15 min apres.
+  d = await start(); const id = d.store.farm.tab;
+  await d.pick('', 'escape-from-tarkov'); assert.strictEqual(d.store.farm.cur.game, 'Fortnite');
+  await d.pick('', 'fortnite'); assert.strictEqual(d.store.farm.cur, null); assert.deepStrictEqual(d.calls.removed, [id]);
+  assert.deepStrictEqual(d.calls.shown, [], 'rien n est affiche pour rien');
+  await d.minute(13); assert.strictEqual(d.calls.created.length, 1); await d.minute(3); assert.strictEqual(d.calls.created.length, 2);
+
+  // "Passer ce jeu" ; un message de page ne peut pas le faire.
+  d = await start(); await d.pick('chaine1', 'escape-from-tarkov');
+  d.send({ type: 'farmSkip', key: 'escapefromtarkov' }, d.farmTab()); await flush(); assert.strictEqual(d.store.farm.cur.game, 'escape from tarkov');
+  d.popup({ type: 'farmSkip', key: 'escapefromtarkov' }); await flush(); assert.strictEqual(d.store.farm.cur.game, 'Fortnite');
+
+  // Onglet ferme a la main : pas rouvert avant 15 min.
+  d = await start(); await d.pick('chaine1', 'escape-from-tarkov'); d.tabs.splice(d.tabs.indexOf(d.farmTab()), 1);
+  await d.minute(10); assert.strictEqual(d.calls.created.length, 1); await d.minute(8); assert.strictEqual(d.calls.created.length, 2);
+
+  // Chaine passee hors ligne : une autre, meme jeu. L'utilisateur est sur l'onglet : on n'y touche pas.
+  d = await start(); await d.pick('chaine1', 'escape-from-tarkov'); let t = d.farmTab();
+  t.live = { ...t.live, playing: false, offline: true }; t.active = true; d.tabs[0].active = false; await d.minute(4);
+  assert.strictEqual(t.url, 'https://www.twitch.tv/chaine1'); t.active = false; await d.minute(2);
+  assert.ok(t.url.includes('/directory/category/escape-from-tarkov?')); assert.ok(!t.url.includes('taskip'));
+
+  // Raid vers un autre jeu : l'onglet est repris ; emmene ailleurs par l'utilisateur : laisse.
+  d = await start(); await d.pick('chaine1', 'escape-from-tarkov'); t = d.farmTab();
+  Object.assign(t, { url: 'https://www.twitch.tv/raid', live: { channel: 'raid', enabled: true, playing: true, game: 'chess' } });
+  await d.minute(2); assert.ok(t.url.includes('/directory/')); assert.strictEqual(d.calls.created.length, 1);
+  d = await start(); await d.pick('chaine1', 'escape-from-tarkov'); t = d.farmTab();
+  Object.assign(t, { url: 'https://www.twitch.tv/ami', lastAccessed: T0 + 60e3, live: { channel: 'ami', enabled: true, playing: true, game: 'chess' } });
+  await d.minute(3); assert.strictEqual(t.url, 'https://www.twitch.tv/ami'); assert.strictEqual(d.store.farm.tab, null);
+
+  // Chrome reduit ou plein ecran : l'onglet n'est pas affiche, et la chaine n'est pas jugee.
+  d = await start({ windowState: 'fullscreen' }); await d.pick('chaine1', 'escape-from-tarkov');
+  d.farmTab().live.playing = false; await d.minute(6);
+  assert.deepStrictEqual(d.calls.shown, []); assert.strictEqual(d.store.farm.cur.channel, 'chaine1');
+
+  // Deux raids apres des drops qui avancaient : jamais mis de cote. Personne ensuite : 15 min, pas 12 h.
+  const TK = 'escape-from-tarkov';
+  const drop = (percent) => [{ name: 'Casque', game: 'Escape From Tarkov', gameSlug: TK, campaign: 'Camp t', percent, remainingMin: 30 }];
+  const raid = (x) => Object.assign(x, { url: 'https://www.twitch.tv/raid', live: { channel: 'raid', enabled: true, playing: true, game: 'chess' } });
+  d = await start(); await d.pick('chaine1', TK);
+  for (const ch of ['chaine2', 'chaine3']) { d.store.stats.inProgress = drop(50); await d.watch(3, TK); raid(d.farmTab()); await d.minute(2); await d.pick(ch, TK); }
+  assert.strictEqual(d.store.farm.cur.channel, 'chaine3'); assert.deepStrictEqual(d.store.farm.aside, {});
+  raid(d.farmTab()); await d.minute(2); await d.pick('', TK); assert.deepStrictEqual(d.store.farm.aside, {}); assert.ok(d.store.farm.none.escapefromtarkov);
+  // Un echec, puis des drops qui avancent : l'echec est oublie.
+  d = await start(); await d.pick('chaine1', TK); await d.watch(16, TK); await d.pick('chaine2', TK); assert.strictEqual(d.store.farm.cur.fails, 1);
+  d.store.stats.inProgress = drop(10); await d.watch(1, TK); d.store.stats.inProgress = drop(12); await d.watch(1, TK); assert.strictEqual(d.store.farm.cur.fails, 0);
+
+  // Le streamer change de jeu : autre chaine, sans afficher l'onglet et sans compter d'echec.
+  d = await start(); await d.pick('chaine1', TK); d.farmTab().live.game = 'chess'; await d.minute(2);
+  assert.strictEqual(d.calls.shown.length, 2); assert.ok(d.farmTab().url.includes('taskip=chaine1')); assert.strictEqual(d.store.farm.cur.fails, 0);
+
+  // Campagne plus pressee de nouveau possible : on y passe, au plus une fois par heure, et on revient.
+  d = await start(); await d.pick('', TK); await d.pick('chaine2', 'fortnite');
+  d.store.stats.inProgress = [{ name: 'Pioche', game: 'Fortnite', gameSlug: 'fortnite', campaign: 'Camp f', percent: 5, remainingMin: 200 }]; await d.watch(17, 'fortnite');
+  assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.pick('', TK); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
+  await d.pick('chaine2', 'fortnite'); await d.minute(30); assert.strictEqual(d.store.farm.cur.key, 'fortnite'); await d.minute(32); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov');
+
+  // Tout est obtenu selon l'inventaire : campagne finie sur-le-champ, jeu suivant ; plus aucun jeu : le stream est ferme.
+  const earn = async (...ids) => { d.send({ type: 'earned', ids }, { id: 2 }); await flush(); };
+  d = await start({ settings: { games: ['Escape from Tarkov', 'Fortnite'] } }); await d.pick('chaine1', TK); const farmId = d.store.farm.tab;
+  await earn('t0'); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov', 'une sur deux');
+  await earn('t0', 't1'); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
+  await d.pick('chaine2', 'fortnite'); await earn('t0', 't1', 'f0', 'f1');
+  assert.strictEqual(d.store.farm.cur, null); assert.deepStrictEqual(d.calls.removed, [farmId]); assert.strictEqual(d.store.farm.tab, null);
+  await d.minute(900); assert.strictEqual(d.calls.created.filter((u) => u.includes('/directory/')).length, 1, 'jamais rouvert');
+  // Fini avant l'activation : aucun stream ouvert. Inventaire jamais lu : on l'attend, 90 s au plus.
+  const opened = () => d.calls.created.filter((u) => u.includes('/directory/')).length;
+  d = await start({ settings: { games: ['Fortnite'] }, store: { earned: { ts: T0, ids: ['f0', 'f1'] } } }); await d.minute(30); assert.strictEqual(opened(), 0);
+  d = await start({ settings: { games: ['Fortnite'] }, store: { earned: undefined } }); await d.minute(); assert.strictEqual(opened(), 0); await earn('f0', 'f1'); await d.minute(30); assert.strictEqual(opened(), 0);
+  d = await start({ settings: { games: ['Fortnite'] }, store: { earned: undefined } }); await d.minute(2); assert.strictEqual(opened(), 1, 'page illisible : on continue sans');
+  // L'utilisateur regarde ce stream : ferme seulement une fois qu'il l'a quitte.
+  d = await start({ settings: { games: ['Fortnite'] } }); await d.pick('chaine1', 'fortnite'); t = d.farmTab(); t.active = true; d.tabs[0].active = false;
+  await earn('f0', 'f1'); assert.deepStrictEqual(d.calls.removed, []);
+  t.active = false; await d.minute(); assert.deepStrictEqual(d.calls.removed, [t.id]);
+
+  // Pendant la recherche, l'utilisateur emmene l'onglet ailleurs : ni detourne, ni ferme.
+  d = await start(); t = d.farmTab(); Object.assign(t, { url: 'https://www.twitch.tv/ami', lastAccessed: T0 + 60e3 }); await d.minute(3);
+  assert.strictEqual(t.url, 'https://www.twitch.tv/ami'); assert.deepStrictEqual(d.calls.removed, []); assert.strictEqual(d.store.farm.tab, null);
+  d = await start(); t = d.farmTab(); const tok = d.store.farm.cur.tok; Object.assign(t, { url: 'https://www.twitch.tv/ami', lastAccessed: T0 + 60e3 });
+  await d.pick('', TK, { tok }); assert.strictEqual(t.url, 'https://www.twitch.tv/ami'); assert.strictEqual(d.calls.created.length, 1, '15 min sans rien ouvrir');
+
+  // Reponse tardive de la recherche precedente : ignoree, l'adresse du nouveau jeu n'est pas faussee.
+  d = await start(); d.popup({ type: 'farmSkip', key: 'escapefromtarkov' }); await flush(); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
+  d.send({ type: 'farmPick', channel: 'chaine1', slug: TK, tok: '1' }, d.farmTab()); await flush();
+  assert.strictEqual(d.store.farm.cur.phase, 'search'); assert.deepStrictEqual(d.store.farm.slugs, {});
+
+  // Onglet gele : recharge au bout de 3 min, puis autre chaine s'il ne repond toujours pas.
+  d = await start(); await d.pick('chaine1', TK); d.farmTab().frozen = true; await d.minute(3); assert.deepStrictEqual(d.calls.reloaded, [d.store.farm.tab]);
+  assert.strictEqual(d.store.farm.cur.phase, 'farm'); await d.minute(3); assert.strictEqual(d.store.farm.cur.phase, 'search'); assert.strictEqual(d.store.farm.cur.fails, 0);
+
+  // Extension coupee pendant que la chaine se charge : plus rien ne s'affiche.
+  d = await start(); { const { get } = d.api.storage.local; let n = 0; d.api.storage.local.get = async (k) => { const v = await get(k); if (Array.isArray(k) && k.length === 2 && k[1] === 'farm') { n += 1; v.settings.autoFarm = false; } return v; }; await d.pick('chaine1', TK); assert.strictEqual(n, 1); }
+  assert.deepStrictEqual(d.calls.shown, []);
+
+  // Chrome redemarre : l'onglet rouvert est repris, la page Campagnes restee ouverte est fermee.
+  d = await start({ tabs: [{ id: 50, url: 'https://www.twitch.tv/chaine1', status: 'unloaded' }, { id: 51, url: 'https://www.twitch.tv/drops/campaigns', status: 'complete' }],
+    store: { farm: { tab: 7, last: { key: 'escapefromtarkov', channel: 'chaine1' }, cur: null, reading: { id: 8, at: T0 }, hold: T0 + H } } });
+  await d.minute(); assert.deepStrictEqual(d.calls.reloaded, [50], 'page pas rechargee par Chrome'); assert.deepStrictEqual(d.calls.created, []);
+  Object.assign(d.tabs.find((x) => x.id === 50), { status: 'complete', answers: true, live: { channel: 'chaine1', enabled: true, farm: true } });
+  await d.minute(); assert.strictEqual(d.store.farm.tab, 50); assert.deepStrictEqual(d.calls.created, []); assert.deepStrictEqual(d.calls.removed, [51]);
+
+  // Onglet epingle de l'utilisateur sur la meme chaine, ou farm sans onglet avant l'arret : pas touche.
+  for (const [tab, extra] of [[7, { pinned: true }], [null, {}], [7, { answers: true, live: { channel: 'chaine1', enabled: true, playing: true } }], [7, { lastAccessed: T0 + H }]]) {
+    d = await start({ tabs: [{ id: 50, url: 'https://www.twitch.tv/chaine1', status: 'complete', ...extra }], store: { farm: { tab, last: { key: 'escapefromtarkov', channel: 'chaine1' } } } });
+    await d.minute(5); assert.strictEqual(d.tabs.find((x) => x.id === 50).url, 'https://www.twitch.tv/chaine1'); assert.notStrictEqual(d.store.farm.tab, 50);
+  }
+  // Deux pages Campagnes : on ne sait pas laquelle est la notre, aucune n'est fermee.
+  d = await start({ tabs: [51, 52].map((id) => ({ id, url: 'https://www.twitch.tv/drops/campaigns', status: 'complete' })), store: { farm: { reading: { id: 8, at: T0 } } } }); await d.minute(2); assert.deepStrictEqual(d.calls.removed, []);
+  // L'onglet du farm rouvert au premier plan est repris tel quel : pas de deuxieme chaine.
+  d = await start({ tabs: [{ id: 50, url: 'https://www.twitch.tv/chaine1', status: 'complete', active: true, answers: true, live: { channel: 'chaine1', enabled: true, playing: true, game: TK, farm: true } }],
+    store: { farm: { tab: 7, slugs: { escapefromtarkov: TK }, last: { key: 'escapefromtarkov', channel: 'chaine1' } } } });
+  await d.minute(2); assert.strictEqual(d.store.farm.tab, 50); assert.strictEqual(d.store.farm.cur.phase, 'farm'); assert.deepStrictEqual(d.calls.created, []);
+
+  // Echecs gardes malgre une bascule vers une campagne plus pressee : le jeu finit bien de cote.
+  d = await start(); await d.pick('', TK); await d.pick('c1', 'fortnite'); await d.watch(16, 'fortnite'); assert.strictEqual(d.store.farm.cur.fails, 1);
+  await d.pick('c2', 'fortnite'); await d.minute(); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.pick('', TK);
+  assert.strictEqual(d.store.farm.cur.fails, 1); await d.pick('c2', 'fortnite'); await d.watch(16, 'fortnite'); assert.strictEqual(d.store.farm.aside.fortnite.why, 'stuck');
+  // Mais un vieil echec ne transforme pas un "personne en direct" en mise de cote, et finit oublie.
+  d = await start(); await d.pick('', TK); await d.pick('c1', 'fortnite'); await d.watch(16, 'fortnite'); await d.pick('c2', 'fortnite'); await d.minute(); d.farmTab().live = null; await d.pick('', TK); await d.pick('', 'fortnite');
+  assert.deepStrictEqual(d.store.farm.aside, {}); assert.ok(d.store.farm.none.fortnite); assert.ok(d.store.farm.tried.f); await d.minute(361); assert.ok(!d.store.farm.tried.f);
+  // Ordre change dans le popup : applique tout de suite, meme juste apres une bascule.
+  const list = async (o) => { const old = JSON.parse(JSON.stringify(d.store.settings)); Object.assign(d.store.settings, o); d.on.changed({ settings: { oldValue: old, newValue: d.store.settings } }, 'local'); await flush(); };
+  d = await start({ settings: { gamesOrder: 'manual', games: ['Fortnite', 'Escape from Tarkov'] } }); await d.pick('c1', 'fortnite');
+  await list({ games: ['Escape from Tarkov', 'Fortnite'] }); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.pick('c2', TK);
+  await list({ games: ['Fortnite', 'Escape from Tarkov'] }); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
+  // Deux jeux prioritaires : celui qui attend son prochain essai ne retient pas l'autre.
+  d = await start({ settings: { games: ['Escape from Tarkov', 'Fortnite', 'Palia'], gamesFirst: ['Escape from Tarkov', 'Fortnite'] }, store: { campaigns: { ts: T0, list: [LIST[0], camp('p', 'Palia', 200)] }, farm: { none: { escapefromtarkov: T0 } } } });
+  assert.strictEqual(d.store.farm.cur.key, 'palia'); await d.pick('c1', 'palia'); await d.minute(16); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.pick('', TK); await d.pick('c1', 'palia');
+  await d.minute(16); assert.strictEqual(d.store.farm.cur.key, 'palia'); d.store.campaigns.list.push(LIST[1]); await d.minute(); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
+  // Chaine mise en pause par l'utilisateur : la bascule la laisse tranquille.
+  d = await start(); await d.pick('', TK); await d.pick('c1', 'fortnite'); Object.assign(d.farmTab().live, { playing: false, userPaused: true }); await d.minute(40);
+  assert.strictEqual(d.farmTab().url, 'https://www.twitch.tv/c1');
+
+  // L'utilisateur s'est promene dans un autre annuaire, ou sur un autre site : son onglet lui est laisse.
+  for (const o of [{ url: 'https://www.twitch.tv/directory/category/just-chatting', live: { channel: '', enabled: true } }, { url: 'https://exemple.fr/formulaire', status: 'loading', answers: false }]) {
+    d = await start(); await d.pick('chaine1', TK); t = d.farmTab(); Object.assign(t, o, { lastAccessed: T0 + 60e3 }); await d.minute(8);
+    assert.strictEqual(t.url, o.url); assert.deepStrictEqual(d.calls.reloaded, []); assert.strictEqual(d.calls.created.length, 1, '15 min sans rien ouvrir');
+  }
+  // Campagne finie pendant que l'utilisateur regarde : la suite attend son depart. "Passer ce jeu", non.
+  d = await start(); await d.pick('chaine1', TK); t = d.farmTab(); t.active = true; d.tabs[0].active = false;
+  await earn('t0', 't1');
+  await d.minute(3); assert.strictEqual(d.calls.created.length, 1); assert.strictEqual(t.url, 'https://www.twitch.tv/chaine1'); assert.strictEqual(d.store.farm.waiting, true);
+  t.active = false; await d.minute(); assert.ok(t.url.includes('/directory/game/Fortnite')); assert.strictEqual(d.store.farm.waiting, false);
+  d = await start(); await d.pick('chaine1', TK); t = d.farmTab(); t.active = true; d.tabs[0].active = false;
+  d.popup({ type: 'farmSkip', key: 'escapefromtarkov' }); await flush(); assert.ok(t.url.includes('/directory/game/Fortnite')); assert.strictEqual(d.calls.created.length, 1);
+
+  // Jeu prioritaire dont la campagne s'ouvre le soir : il passe devant tout de suite, meme s'il finit plus tard ;
+  // personne en direct : le jeu quitte reprend, nouvel essai une demi-heure plus tard. Liste relue toutes les heures.
+  d = await start({ settings: { gamesFirst: ['Fortnite'] }, store: { campaigns: { ts: T0, list: [LIST[0]] } } });
+  assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.pick('chaine1', TK); await d.minute(3); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov');
+  d.store.farm.urgentAt = d.store.stats.inProgressTs = T0 + 60e3; d.store.campaigns.list = LIST; await d.minute(); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
+  await d.pick('', 'fortnite'); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.pick('chaine1', TK);
+  await d.minute(20); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.minute(12); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
+  for (const [first, n] of [[[], 0], [['Fortnite'], 1]]) {
+    d = await start({ settings: { gamesFirst: first } }); await d.pick('chaine1', TK); await d.minute(62);
+    assert.strictEqual(d.calls.created.filter((u) => u.includes('/drops/campaigns')).length, n);
+  }
+  // Ordre a la main : le premier de la liste, et changer l'ordre agit aussitot.
+  d = await start({ settings: { gamesOrder: 'manual' } }); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
+
+  // Son : coupe pendant l'affichage, rendu quand l'utilisateur va sur l'onglet.
+  d = await start(); await d.pick('chaine1', 'escape-from-tarkov'); t = d.farmTab(); t.mutedInfo = { muted: true, reason: 'extension', extensionId: 'ext' };
+  assert.ok(d.calls.updated.some(([i, o]) => i === t.id && o.muted === true));
+  d.on.activated({ tabId: t.id }); await flush(); assert.strictEqual(JSON.stringify(d.calls.updated.pop()), JSON.stringify([t.id, { muted: false }]));
+
+  // Liste absente : page Campagnes lue en arriere-plan puis fermee, valeurs verifiees.
+  d = await start({ store: { campaigns: null } });
+  assert.deepStrictEqual(d.calls.created, ['https://www.twitch.tv/drops/campaigns']); const read = d.tabs[d.tabs.length - 1];
+  const raw = (o) => ({ id: 'z', name: 'N', game: 'Fortnite', start: T0 - H, end: T0 + 99 * H, drops: [[60, 0]], ...o });
+  d.send({ type: 'campaigns', list: [raw(), raw({ id: 'subs', drops: [[0, 1], [30, 1]] }), raw({ id: 'x', end: 'demain' }), null, 'x', raw({ id: 7 })] }, read); await flush();
+  assert.deepStrictEqual(d.store.campaigns.list.map((c) => c.id), ['z']); assert.deepStrictEqual(d.calls.removed, [read.id]);
+  assert.strictEqual(d.store.farm.cur.game, 'Fortnite', 'le farm demarre dans la foulee');
+  // Page illisible ou deconnectee : dit, et pas reessaye en boucle.
+  d = await start({ store: { campaigns: null } }); await d.minute(3); assert.strictEqual(d.store.farm.readFail.why, 'unreadable');
+  await d.minute(20); assert.strictEqual(d.calls.created.length, 1); await d.minute(12); assert.strictEqual(d.calls.created.length, 2);
+  d.send({ type: 'campaigns', login: true }, d.tabs[d.tabs.length - 1]); await flush(); assert.strictEqual(d.store.farm.readFail.why, 'login'); assert.strictEqual(d.store.campaigns, null);
+
+  // L'inventaire est garde ouvert pour les jeux suivis, meme sans "Inventaire auto".
+  d = boot({ store: { settings: { enabled: true, autoFarm: true, games: ['Rust'] }, campaigns: { ts: T0, list: [] } } }); d.on.alarm({ name: 'inventory' }); await flush();
+  assert.deepStrictEqual(d.calls.created, [INV]);
+}
 // Reveil du service worker : badge et alarmes remis.
 {
   const d = boot({ store: { settings: { enabled: false } } }); await flush();
   assert.deepStrictEqual(d.calls.badge, ['off']);
-  assert.deepStrictEqual(d.calls.alarms, ['checkUpdate', 'inventory']);
+  assert.deepStrictEqual(d.calls.alarms, ['checkUpdate', 'inventory', 'badge']);
+}
+// Icone : prochain drop du jeu regarde, alertes devant, et "on" quand rien n'avance.
+{
+  const at = 1.8e12;
+  const stats = { inProgressTs: at, inProgress: [
+    { name: 'Pioche', percent: 90, remainingMin: 5, gameSlug: 'fortnite' }, { name: 'Casque', percent: 72, remainingMin: 78, gameSlug: 'rust' }] };
+  const stream = (id, live) => ({ id, url: 'https://www.twitch.tv/c' + id, status: 'complete', answers: true, live: { channel: 'c' + id, enabled: true, ...live } });
+  const text = async (o) => { const d = boot(o); await flush(); return d.calls.badge.pop(); };
+  const live = stream(1, { playing: true, game: 'rust' });
+  assert.strictEqual(await text({ store: { stats }, tabs: [live] }), '1h18', 'le drop de Fortnite, non regarde, n est pas annonce');
+  assert.strictEqual(await text({ store: { stats }, tabs: [stream(1, { playing: true, game: '' })] }), '5m', 'jeu illisible : pas de filtre');
+  assert.strictEqual(await text({ store: { stats }, tabs: [stream(1, { playing: false, game: '' })] }), 'on', 'rien ne joue : aucun chiffre');
+  assert.strictEqual(await text({ store: { stats }, tabs: [stream(1, { playing: true, game: 'eve' })] }), 'on', 'jeu sans drop en cours');
+  assert.strictEqual(await text({ store: { stats: { ...stats, inProgressTs: at - 16 * 60000 } }, tabs: [live] }), 'on', 'releve ancien');
+  const stuck = [{ key: 'k', name: 'x', game: 'Rust', campaign: 'R', since: at - 1 }, { key: 'l', name: 'y', game: 'Rust', campaign: 'R', since: at - 1 }];
+  assert.strictEqual(await text({ store: { stats: { ...stats, stuck } }, tabs: [live, stream(2, { stalled: true })] }), '2', 'un onglet fige et UNE campagne bloquee');
+  assert.strictEqual(await text({ store: {}, tabs: [{ id: 1, url: INV, status: 'complete', frozen: true }] }), '1', 'inventaire gele');
+  assert.strictEqual(await text({ store: { settings: { enabled: false }, stats }, tabs: [live] }), 'off');
+  // Relu chaque minute, et des que les compteurs changent.
+  const d = boot({ store: { stats }, tabs: [live] }); await flush();
+  assert.ok(/Casque/.test(d.calls.title), d.calls.title);
+  live.live = { channel: 'c1', enabled: true, stalled: true };
+  d.advance(60000); d.on.alarm({ name: 'badge' }); await flush();
+  assert.strictEqual(d.calls.badge.pop(), '1');
+  live.live = { channel: 'c1', enabled: true, playing: true, game: 'rust' };
+  // Les compteurs changent sans cesse : les onglets ne sont pas reinterroges a chaque fois.
+  d.on.changed({ stats: {} }, 'local'); await flush(); assert.strictEqual(d.calls.badge.pop(), '1', 'dernier releve des onglets');
+  d.advance(20000); d.on.changed({ stats: {} }, 'local'); d.on.changed({ stats: {} }, 'local'); await flush();
+  assert.strictEqual(d.calls.badge.pop(), '1h18');
 }
 // Inventaire auto : endormi -> reveille ; ferme -> rouvert ; present -> laisse ; extension coupee -> rien.
 {
@@ -69,6 +337,8 @@ const names = (o) => Object.keys(o);
   let d = boot({ store: { settings }, tabs: [{ id: 1, url: INV, discarded: true, status: 'unloaded' }] });
   d.on.alarm({ name: 'inventory' }); await flush();
   assert.deepStrictEqual(d.calls.reloaded, [1], 'un inventaire endormi est reveille');
+  d = boot({ store: { settings }, tabs: [{ id: 1, url: INV, status: 'complete', frozen: true }] }); d.on.alarm({ name: 'inventory' }); await flush();
+  assert.deepStrictEqual(d.calls.reloaded, [1], 'gele aussi');
   d = boot({ store: { settings } });
   d.on.alarm({ name: 'inventory' }); d.on.startup(); await flush();
   assert.deepStrictEqual(d.calls.created, [INV], 'un seul onglet ouvert, meme pour deux evenements');

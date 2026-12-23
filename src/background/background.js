@@ -1,5 +1,5 @@
 // Service worker : reglages par defaut, compteurs, notifications, badge, alertes erreur, MAJ.
-importScripts('../shared/util.js', '../shared/i18n.js');
+importScripts('../shared/util.js', '../shared/i18n.js', '../shared/farm.js', 'farm.js');
 
 const DEFAULT_SETTINGS = {
   enabled: true,
@@ -18,6 +18,10 @@ const DEFAULT_SETTINGS = {
   autoSwitchChannels: [], // chaines de repli, dans l'ordre (slugs, 5 au plus)
   autoReloadTabs: true,   // apres une mise a jour, recharge les onglets Twitch en arriere-plan
   autoWatch: false,       // drop bloque -> ouvre une chaine participante en arriere-plan (opt-in)
+  autoFarm: false,        // jeux suivis : ouvre tout seul une chaine participante (opt-in)
+  games: [],              // jeux suivis (noms, 30 au plus)
+  gamesFirst: [],         // ceux qui passent devant les autres
+  gamesOrder: 'end',      // 'end' : la campagne qui finit le plus tot ; 'manual' : l'ordre de la liste
   historyTtlMin: 0,       // vidage auto de l'historique apres X min (0 / vide = jamais)
   dropRetryMin: 60,       // drop en erreur (refuse par Twitch) : pas de nouvel essai avant X min
   errorEndpoint: ''       // URL log-error de giw-site-web (a renseigner ; vide = pas d'envoi)
@@ -39,11 +43,20 @@ const DEFAULT_STATS = {
   stuck: [],              // drops bloques au dernier releve (lus par le popup)
   autoWatchTs: {}         // { slug de jeu: date } -> ouverture auto d'une chaine participante
 };
+const BADGE_COLORS = { off: '#5a5a62', on: '#00b86b', next: '#0b7a4b', alert: '#c2410c' };
+const ASK_TAB_MS = 3000;                    // un onglet gele par Chrome ne repond pas : on n'attend pas
 const AUTO_WATCH_GAP = 60 * 60 * 1000;      // au plus une ouverture auto par jeu et par heure
 const POINTS_NOTIFY_STEP = 5000;            // notif points tous les 5000 pts cumules
 const HISTORY_MAX = 200;                    // nombre max d'evenements conserves
 const ERROR_THROTTLE_MS = 60 * 60 * 1000;   // 1 email max / erreur identique / heure
 const UPDATE_API = 'https://api.github.com/repos/Guyon-Informatique-Web/twitch-auto/releases/latest';
+
+// Passe de dessin de l'icone (voir updateBadge) : declaree ici, le premier appel est plus haut qu'elle.
+let badgePass = null;
+let badgeAgain = false;
+let tabsRead = null;                        // dernier releve des onglets { at, out }
+const TABS_READ_MS = 20 * 1000;             // les compteurs changent sans cesse : onglets relus au plus toutes les 20 s
+const TABS_READ_MIN_MS = 5 * 1000;
 
 // File de serialisation : toutes les ecritures storage passent ici -> pas de read-modify-write
 // concurrent (plusieurs onglets ecrivent stats/history via l'unique service worker).
@@ -64,12 +77,18 @@ function ensureAlarm() {
   chrome.alarms.get('inventory', (a) => {
     if (!a) chrome.alarms.create('inventory', { periodInMinutes: 5 });
   });
+  // Icone : l'etat des onglets (fige, hors ligne...) ne previent pas, on le relit chaque minute.
+  chrome.alarms.get('badge', (a) => {
+    if (!a) chrome.alarms.create('badge', { periodInMinutes: 1 });
+  });
 }
 
 // Garde l'onglet inventaire des drops en arriere-plan (option opt-in) : ouvert s'il manque, reveille
 // s'il a ete endormi par l'Economiseur de memoire de Chrome (un onglet endormi ne reclame plus rien,
 // reproduit le 23/12/2026). Rien si l'extension est coupee. Une seule passe a la fois : deux
 // evenements au demarrage ouvraient sinon deux onglets.
+// Les jeux suivis ont aussi besoin de l'inventaire : c'est lui qui dit si une campagne avance.
+function wantsInventory(s) { return !!s && s.enabled !== false && (!!s.autoInventory || farmWanted(s)); }
 let inventoryPass = null;
 function ensureInventoryTab() {
   if (!inventoryPass) inventoryPass = keepInventoryTab().catch(() => {}).then(() => { inventoryPass = null; });
@@ -77,7 +96,7 @@ function ensureInventoryTab() {
 }
 async function keepInventoryTab() {
   const { settings } = await chrome.storage.local.get('settings');
-  if (!settings || settings.enabled === false || !settings.autoInventory) return;
+  if (!wantsInventory(settings)) return;
   const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/drops/inventory*' });
   if (!tabs.length) {
     // Onglet ouvert par nous il y a moins d'une heure et toujours la, mais parti ailleurs (page de
@@ -91,7 +110,7 @@ async function keepInventoryTab() {
     if (tab && tab.id != null) await chrome.storage.local.set({ inventoryTab: { id: tab.id, at: Date.now() } });
     return;
   }
-  if (tabs.every((t) => t.discarded || t.status === 'unloaded')) await chrome.tabs.reload(tabs[0].id);
+  if (tabs.every((t) => t.discarded || t.frozen || t.status === 'unloaded')) await chrome.tabs.reload(tabs[0].id);
 }
 
 // Un onglet qui travaille pour nous (stream en lecture, inventaire) ne doit pas etre endormi.
@@ -231,33 +250,85 @@ chrome.notifications.onClicked.addListener((id) => {
 chrome.runtime.onStartup.addListener(async () => {
   ensureAlarm();
   checkUpdate();
+  farmTick();
   await chrome.storage.local.remove('inventoryTab');   // les numeros d'onglet changent a chaque demarrage
   ensureInventoryTab();
 });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'checkUpdate') checkUpdate(); if (a.name === 'inventory') ensureInventoryTab(); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'checkUpdate') checkUpdate(); if (a.name === 'inventory') ensureInventoryTab(); if (a.name === 'badge') { updateBadge(true); farmTick(); } });
 // A chaque reveil du service worker : Chrome oublie le badge quand il redemarre, et la doc de
 // chrome.alarms demande de verifier que l'alarme existe toujours.
 ensureAlarm();
 updateBadge();
 
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.stats && !changes.settings) updateBadge();
   if (area === 'local' && changes.settings) {
-    updateBadge();
+    updateBadge(true);
     // Si on vient d'activer "Inventaire auto" ou de rallumer l'extension, on ouvre l'onglet tout de suite.
     const cur = changes.settings.newValue || {};
     const prev = changes.settings.oldValue || {};
     if (cur.autoInventory && !prev.autoInventory) chrome.storage.local.remove('inventoryTab');   // rallumee a la main : on repart de zero
-    const wants = (s) => !!s.autoInventory && s.enabled !== false;
-    if (wants(cur) && !wants(prev)) ensureInventoryTab();
+    if (wantsInventory(cur) && !wantsInventory(prev)) ensureInventoryTab();
+    const order = (s) => JSON.stringify(TAFarm.sanitizeFarm(s));
+    if (order(cur) !== order(prev)) farmReordered();
+    else if ((cur.enabled !== false) !== (prev.enabled !== false) || cur.autoFarm !== prev.autoFarm) farmTick();
     if (cur.enabled === false && prev.enabled !== false) allowSleep();   // coupee : Chrome reprend la main
   }
 });
 
-async function updateBadge() {
-  const { settings } = await chrome.storage.local.get('settings');
+// Icone : prochain drop, alertes, "on" ou "off" (regles dans TAUtil.badgeState). Une seule passe a
+// la fois ; une demande arrivee pendant la passe en relance une, pour finir sur l'etat le plus recent.
+// fresh : relire les onglets, sauf si on vient de le faire (reveil par l'alarme : deux demandes).
+function updateBadge(fresh) {
+  if (fresh && tabsRead && Date.now() - tabsRead.at >= TABS_READ_MIN_MS) tabsRead = null;
+  if (badgePass) { badgeAgain = true; return badgePass; }
+  badgePass = (async () => {
+    do { badgeAgain = false; await drawBadge().catch(() => {}); } while (badgeAgain);
+    badgePass = null;
+  })();
+  return badgePass;
+}
+async function drawBadge() {
+  const { settings, stats } = await chrome.storage.local.get(['settings', 'stats']);
   const on = !settings || settings.enabled !== false;   // meme lecture que le popup et les onglets
-  chrome.action.setBadgeText({ text: on ? 'on' : 'off' });
-  chrome.action.setBadgeBackgroundColor({ color: on ? '#00b86b' : '#555555' });
+  const lang = TAi18n.resolveLang(settings);
+  const now = Date.now();
+  if (on && !(tabsRead && now - tabsRead.at < TABS_READ_MS)) tabsRead = { at: now, out: await readTabs() };
+  const tabs = on ? tabsRead.out : { alerts: 0, farming: 0, games: [] };
+  const b = TAUtil.badgeState({ on, stats, lang, ...tabs, alerts: tabs.alerts + TAUtil.stuckCampaigns(stats, now).length }, now);
+  chrome.action.setBadgeText({ text: b.text });
+  chrome.action.setBadgeBackgroundColor({ color: BADGE_COLORS[b.kind] });
+  if (chrome.action.setBadgeTextColor) chrome.action.setBadgeTextColor({ color: b.kind === 'on' ? '#06170f' : '#ffffff' });
+  const tip = b.kind === 'alert' ? TAi18n.t(lang, 'ui.pill.alerts', { n: b.n, s: b.n > 1 ? 's' : '' })
+    : b.kind === 'next' ? TAi18n.t(lang, 'badge.next', { name: b.name || TAi18n.t(lang, 'inprog.defaultName'), left: b.text })
+      : TAi18n.t(lang, 'badge.' + b.kind);
+  chrome.action.setTitle({ title: 'Twitch Auto\n' + tip });
+}
+
+// Memes etats que la vue "En direct" du popup (TAUtil.tabState) : l'icone et la pastille du popup
+// comptent les memes alertes. Un onglet qui ne repond pas a temps n'est pas juge.
+// Etat d'un onglet (liveState) : null s'il n'est plus suivi, undefined s'il ne repond pas a temps.
+function askTab(tab) {
+  return Promise.race([
+    chrome.tabs.sendMessage(tab.id, { type: 'liveState' }).then((r) => (r && !r.error ? r : null), () => null),
+    new Promise((r) => setTimeout(() => r(undefined), ASK_TAB_MS))
+  ]);
+}
+async function readTabs() {
+  const out = { alerts: 0, farming: 0, games: [] };
+  const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' }).catch(() => []);
+  await Promise.all(tabs.map(async (tab) => {
+    if (tab.id == null) return;
+    // Gele par Chrome : rien n'y tourne, meme etat qu'un onglet endormi.
+    const snap = tab.frozen ? null : await askTab(tab);
+    if (snap === undefined) return;
+    let path = '';
+    try { path = new URL(tab.url).pathname; } catch (e) { /* page en chargement */ }
+    const state = TAUtil.tabState(snap, tab.frozen ? 'unloaded' : tab.status, path);
+    if (TAUtil.isTabAlert(state)) out.alerts += 1;
+    if (state === 'live' && snap.enabled !== false) { out.farming += 1; if (snap.game) out.games.push(snap.game); }
+  }));
+  return out;
 }
 
 // Verifie la derniere release publiee sur GitHub et signale si une MAJ existe.
@@ -299,16 +370,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg.type === 'mute') {
     // Mute/unmute au niveau de l'onglet (n'interrompt pas la lecture, contrairement a v.muted).
-    if (sender.tab && sender.tab.id != null) queueMute(sender.tab.id, !!msg.hidden);
+    // Jeux suivis : l'onglet affiche quelques secondes garde le son coupe.
+    if (sender.tab && sender.tab.id != null && !(sender.tab.id === farmShowing && !msg.hidden)) queueMute(sender.tab.id, !!msg.hidden);
     return false;
   }
   if (msg.type === 'watch') { if (msg.seconds) keepAwake(sender.tab); handleWatch(msg, sender); return false; }
-  if (msg.type === 'inprogress') { keepAwake(sender.tab); if (msg.pageAge > 20000) inventorySettled(sender.tab).catch(() => {}); handleInProgress(msg); return false; }
+  if (msg.type === 'inprogress') { keepAwake(sender.tab); if (msg.pageAge > 20000) inventorySettled(sender.tab).catch(() => {}); noteInventoryRead(msg); handleInProgress(msg); return false; }
+  if (msg.type === 'campaigns') { handleCampaigns(msg, sender).catch(() => {}); return false; }
+  if (msg.type === 'earned') { handleEarned(msg).catch(() => {}); return false; }
+  if (msg.type === 'farmPick') { handleFarmPick(msg, sender).catch(() => {}); return false; }
   if (msg.type === 'inventoryReload') { reloadInventoryTabs(); return false; }
   if (msg.type === 'dropRefused') { notifyDropRefused(msg); return false; }
   if (msg.type === 'pruneHistory') { pruneHistoryNow(); return false; }
   // Reset et import des compteurs : demandes par le popup SEUL, et ecrites dans la meme file
   // que les claims (sinon un battement d'onglet concurrent pouvait ressusciter les compteurs).
+  // Onglet Jeux du popup.
+  if (msg.type === 'readCampaigns' || msg.type === 'farmSkip' || msg.type === 'farmResume') {
+    if (sender.url && sender.url.startsWith(chrome.runtime.getURL(''))) handleFarmCommand(msg).catch(() => {});
+    return false;
+  }
   // Bouton "Regarder une chaine participante" du popup.
   if (msg.type === 'watchCampaign') {
     if (!sender.url || !sender.url.startsWith(chrome.runtime.getURL(''))) return false;
@@ -479,11 +559,21 @@ function handleWatch(msg, sender) {
   });
 }
 
+// Date du dernier releve utilisable de l'inventaire, meme sans aucun drop en cours (une page fraiche,
+// finie de charger, compte connecte) : les jeux suivis s'en servent pour savoir qu'il n'y a plus rien.
+let inventoryNoted = 0;
+function noteInventoryRead(msg) {
+  const now = Date.now();
+  if (msg.signedOut || !(msg.pageAge > 20000 && msg.pageAge < 10 * 60 * 1000) || now - inventoryNoted < 60000) return;
+  inventoryNoted = now;
+  chrome.storage.local.set({ inventoryRead: now }).catch(() => {});
+}
+
 function handleInProgress(msg) {
   return enqueue(async () => {
     const { stats } = await chrome.storage.local.get('stats');
     const s = { ...DEFAULT_STATS, ...(stats || {}) };
-    const list = Array.isArray(msg.list) ? msg.list.slice(0, 12) : [];
+    const list = Array.isArray(msg.list) ? msg.list.slice(0, 200) : [];
     const now = Date.now();
     // Au reload de l'inventaire, la page renvoie brievement 0 drop : on ignore ce vidage
     // transitoire tant qu'on a eu une liste non vide il y a moins de 6 min.
@@ -510,7 +600,7 @@ function handleInProgress(msg) {
         }
         // Option : ouvrir une chaine participante, au plus une fois par jeu et par heure.
         s.autoWatchTs = { ...(s.autoWatchTs || {}) };
-        if (settings.autoWatch === true && x.gameSlug && now - (s.autoWatchTs[x.gameSlug] || 0) > AUTO_WATCH_GAP) {
+        if (settings.autoWatch === true && !farmHandles(settings, x) && x.gameSlug && now - (s.autoWatchTs[x.gameSlug] || 0) > AUTO_WATCH_GAP) {
           s.autoWatchTs[x.gameSlug] = now;
           openParticipating(x.gameSlug, false, {
             title: TAi18n.t(lang, 'notif.watch.title'),

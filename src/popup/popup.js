@@ -5,44 +5,25 @@
 const ICONS = {
   gem: '<path d="M6 3h12l4 6-10 13L2 9Z"/><path d="M11 3 8 9l4 13 4-13-3-6"/><path d="M2 9h20"/>',
   gift: '<polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/>',
-  reload: '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
-  quality: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
-  eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
-  mute: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>',
-  bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
-  shuffle: '<polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/>',
-  play: '<polygon points="5 3 19 12 5 21 5 3"/>',
   package: '<line x1="16.5" y1="9.4" x2="7.5" y2="4.21"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
   monitor: '<rect x="2" y="4" width="20" height="15" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="2" y1="9" x2="22" y2="9"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  warn: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
-  rotate: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
-  tv: '<rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/>'
+  warn: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>'
 };
 
-// [cle de reglage, icone] ; libelle et infobulle viennent du dictionnaire i18n (feat.<cle>).
-const FEATURES = [
-  ['points', ICONS.gem],
-  ['drops', ICONS.gift],
-  ['reload', ICONS.reload],
-  ['lowQuality', ICONS.quality],
-  ['antiAfk', ICONS.eye],
-  ['muteBackground', ICONS.mute],
-  ['keepAlive', ICONS.play],
-  ['autoInventory', ICONS.package],
-  ['notifications', ICONS.bell],
-  ['autoSwitch', ICONS.shuffle],
-  ['autoReloadTabs', ICONS.rotate],
-  ['autoWatch', ICONS.tv]
-];
+// Reglages par section (bloc #features-<section>) ; libelle et explication : i18n (feat.<cle>).
+const FEATURES = {
+  collect: ['points', 'drops', 'autoInventory', 'autoWatch'],
+  tabs: ['keepAlive', 'muteBackground', 'lowQuality', 'reload', 'antiAfk', 'autoReloadTabs'],
+  alerts: ['notifications', 'autoSwitch']
+};
 const MAX_FALLBACKS = 5;          // chaines de repli de l'auto-switch
 const RELEASES_URL = 'https://github.com/Guyon-Informatique-Web/twitch-auto/releases/latest';
 const DL_PREFIX = 'https://github.com/Guyon-Informatique-Web/twitch-auto/releases/download/';
 const HISTORY_SHOWN = 60;       // lignes d'historique affichees (200 au plus sont gardees)
 const LIVE_REFRESH_MS = 5000;   // rafraichissement de la vue "En direct" tant que le popup est ouvert
-// Au-dela, le releve des drops en cours est signale comme ancien (sans onglet inventaire ouvert,
-// ces chiffres ne bougent plus). Le service worker le rafraichit au moins toutes les 5 min.
-const STALE_MS = 15 * 60 * 1000;
+const STALE_MS = TAUtil.STALE_MS;   // au-dela, le releve des drops est signale comme ancien
+const ASK_TAB_MS = 3000;            // un onglet qui ne repond pas ne bloque pas la vue En direct
 const ERROR_SHOW_MS = 24 * 3600 * 1000;   // la derniere erreur n'est plus affichee apres 24 h
 // Ordre d'affichage des cartes : les anomalies en haut (c'est ce qu'on doit voir en premier).
 const STATE_ORDER = { inventoryAsleep: 0, stalled: 0, offline: 1, unreachable: 2, live: 3, paused: 4, inventory: 5, asleep: 6, other: 6, loading: 7 };
@@ -180,12 +161,11 @@ function qualityLabel(h) { return h <= 180 ? '160p' : `${h}p`; }
 
 // Les cases de reglage sont construites UNE fois, puis seulement mises a jour : les recreer a
 // chaque ecriture du storage (toutes les 30 a 60 s par onglet qui farme) faisait perdre le focus.
-const featureRows = new Map();   // cle -> { row, cb, span }
+const featureRows = new Map();   // cle -> { cb, name, hint }
 const OPT_IN = ['autoInventory', 'autoSwitch', 'autoWatch'];
 function renderFeatures(settings) {
-  const wrap = document.getElementById('features');
   const disabled = settings.enabled === false;
-  FEATURES.forEach(([key, icon]) => {
+  Object.keys(FEATURES).forEach((section) => FEATURES[section].forEach((key) => {
     let f = featureRows.get(key);
     if (!f) {
       const row = document.createElement('label');
@@ -193,22 +173,23 @@ function renderFeatures(settings) {
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.addEventListener('change', () => update(key, cb.checked));
-      const span = document.createElement('span');
-      row.append(cb, makeIcon(icon), span);
-      wrap.appendChild(row);
-      f = { row, cb, span };
+      const name = document.createElement('b');
+      const sw = document.createElement('span'); sw.className = 'mini';
+      sw.append(cb, document.createElement('i'));
+      const hint = document.createElement('small');
+      row.append(name, sw, hint);
+      document.getElementById('features-' + section).appendChild(row);
+      f = { cb, name, hint };
       featureRows.set(key, f);
     }
-    const label = t('feat.' + key);
-    const desc = t('feat.' + key + '.desc');
-    setText(f.span, label);
-    f.row.title = desc || '';
-    if (desc) f.cb.setAttribute('aria-label', `${label} : ${desc}`);
+    setText(f.name, t('feat.' + key));
+    setText(f.hint, t('feat.' + key + '.desc'));
     // Les fonctions "opt-in" (absentes = coupees) ne doivent pas apparaitre cochees par defaut.
-    f.cb.checked = OPT_IN.includes(key) ? settings[key] === true : settings[key] !== false;
+    f.cb.checked = featureOn(settings, key);
     f.cb.disabled = disabled; // vraiment desactive (clavier inclus) quand l'extension est off
-  });
+  }));
 }
+function featureOn(settings, key) { return OPT_IN.includes(key) ? settings[key] === true : settings[key] !== false; }
 
 // Ligne d'historique : nom + heure, puis jeu et campagne EN ENTIER sur une deuxieme ligne
 // (avant, la campagne etait tronquee a 96 px sur presque chaque ligne).
@@ -297,14 +278,7 @@ function stuckTitle(x, now) {
 // #stuck-live) ne parle qu'a l'apparition d'une alerte, pas a chaque releve.
 function renderStuck(stats, now) {
   const box = document.getElementById('stuck');
-  const fresh = stats.inProgressTs && now - stats.inProgressTs < STALE_MS;
-  const seen = new Set();
-  const items = [];
-  (fresh && Array.isArray(stats.stuck) ? stats.stuck : []).forEach((x) => {
-    if (!x || typeof x !== 'object' || !Number.isFinite(x.since)) return;
-    const k = (x.game || '') + '|' + (x.campaign || '');
-    if (!seen.has(k)) { seen.add(k); items.push(x); }
-  });
+  const items = TAUtil.stuckCampaigns(stats, now);   // le meme compte que l'icone
   stuckCount = items.length;
   renderPill();
   const shown = items.slice(0, 2);
@@ -561,8 +535,10 @@ function renderChannels(byChannel) {
 
 // Interroge un onglet. Forme callback volontaire : sans recepteur (script pas encore injecte),
 // la version promesse rejette et pollue la console ; ici on lit lastError et on renvoie null.
+// undefined : pas de reponse a temps, l'onglet n'est pas juge (meme regle que l'icone).
 function askTab(tabId) {
   return new Promise((resolve) => {
+    setTimeout(() => resolve(undefined), ASK_TAB_MS);
     try {
       chrome.tabs.sendMessage(tabId, { type: 'liveState' }, (r) => {
         void chrome.runtime.lastError; // pas de recepteur = cas normal (page en chargement)
@@ -577,9 +553,9 @@ function tabPath(tab) { try { return new URL(tab.url).pathname; } catch (e) { re
 async function collectTabs() {
   let tabs = [];
   try { tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' }); } catch (e) { return []; }
-  const snaps = await Promise.all(tabs.map((tab) => (tab.id != null ? askTab(tab.id) : Promise.resolve(null))));
+  const snaps = await Promise.all(tabs.map((tab) => (tab.id != null && !tab.frozen ? askTab(tab.id) : Promise.resolve(null))));
   return tabs
-    .map((tab, i) => ({ tab, snap: snaps[i], state: TAUtil.tabState(snaps[i], tab.status, tabPath(tab)) }))
+    .map((tab, i) => ({ tab, snap: snaps[i], state: TAUtil.tabState(snaps[i], tab.frozen ? 'unloaded' : snaps[i] === undefined ? 'loading' : tab.status, tabPath(tab)) }))
     .sort((a, b) => (STATE_ORDER[a.state] - STATE_ORDER[b.state]) || 0);
 }
 
@@ -764,7 +740,7 @@ async function load() {
   if (resetArmed) setText(resetBtn, t('ui.resetConfirm'));   // le libelle arme survit au re-rendu
   Object.keys(liveTexts).forEach((id) => setText(document.getElementById(id), liveTexts[id]()));
   if (importMsg) renderImportMsg();                            // message d'import dans la bonne langue
-  if (prevLang !== currentLang) loadLive(true);
+  if (prevLang !== currentLang) { loadLive(true); loadGames(); }
 
   // Banniere affichee seulement si la version dispo est STRICTEMENT plus recente que l'installee.
   const installed = chrome.runtime.getManifest().version;
@@ -780,6 +756,7 @@ async function load() {
 
   document.getElementById('master').checked = settings.enabled !== false;
   document.body.classList.toggle('off', settings.enabled === false);
+  document.getElementById('offbar').hidden = settings.enabled !== false;
 
   setText(document.getElementById('points-value'), TAUtil.formatCompact(stats.pointsValue || 0, currentLang));
   setText(document.getElementById('points-last'), TAUtil.formatRelativeTime(stats.lastPointsClaim, now, currentLang));
@@ -979,6 +956,376 @@ document.getElementById('diag-test-btn').addEventListener('click', async () => {
     say('diag.noResponse');
   }
 });
+// ---------------------------------------------------------------------------
+// Onglet Jeux : jeux suivis. Le choix est fait par TAFarm.plan, le meme que le service worker : la
+// liste affichee est exactement celle qu'il suit.
+// ---------------------------------------------------------------------------
+const GAME_SUGGESTIONS = 3;
+let gamesSig = '';
+let followed = [];
+let shown = [];          // les memes, dans l'ordre affiche
+let openGames = [];      // noms officiels des jeux qui ont une campagne ouverte
+let gameEnds = new Map(); // fin de la premiere campagne de chacun
+let knownGames = [];     // les memes, plus ceux deja vus sur la page Campagnes
+let listRead = false;    // campagnes deja lues au moins une fois
+let gameMsg = null;      // { key, vars } sous le champ d'ajout
+
+function farmSend(type, key) {
+  try {
+    const p = chrome.runtime.sendMessage({ type, key });
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch (e) { /* contexte invalide */ }
+}
+async function loadGames() {
+  const { settings = {}, campaigns, farm = {}, stats = {}, gamesSeen, earned } = await chrome.storage.local.get(['settings', 'campaigns', 'farm', 'stats', 'gamesSeen', 'earned']);
+  renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, gamesSeen, earned, Date.now());
+}
+function rowText(r, farming, firstOpen, now) {
+  const when = r.end ? TAUtil.formatRelativeFuture(r.end, now, currentLang) : '';
+  const left = r.left != null ? fmtDuration(r.left * 60) : '';
+  const at = (ts) => TAUtil.formatRelativeFuture(ts, now, currentLang);
+  if (r.status === 'current') return [t('games.st.current'), 'go'];
+  if (r.status === 'open') return [t(farming && r === firstOpen ? 'games.st.next' : 'games.st.open', { when, left }), ''];
+  if (r.status === 'offline') return [t('games.st.offline', { retry: at(r.retryAt) }), ''];
+  if (r.status === 'short') return [t('games.st.short', { when, left }), 'warn'];
+  if (r.status === 'aside') return [t(r.why === 'skip' ? 'games.st.skipped' : 'games.st.stuck', { until: at(r.until) }), r.why === 'skip' ? '' : 'warn'];
+  return [t('games.st.' + r.status), ''];
+}
+// Carte du haut : ce qui se passe maintenant, ou ce qu'on attend.
+function nowCard(settings, list, farm, p, now) {
+  if (settings.enabled === false || settings.autoFarm !== true || !followed.length) return null;
+  const cur = farm.cur;
+  const at = (ts) => TAUtil.formatRelativeFuture(ts, now, currentLang);
+  if (p.current && cur) {
+    const r = p.current;
+    const vars = { ch: cur.channel, when: at(r.end), left: fmtDuration(r.left * 60) };
+    return { eyebrow: 'games.now', title: r.game, lines: [r.campaign, t(cur.phase === 'farm' ? 'games.nowOn' : 'games.nowSearch', vars)], skip: r.key };
+  }
+  const wait = (title, line, vars) => ({ eyebrow: 'games.waiting', title: t(title), lines: [t(line, vars)] });
+  if (!list) return farm.readFail ? wait('games.w.readFail', readFailKey(farm)) : wait('games.w.reading', 'games.w.readingHint');
+  if (farm.waiting) return wait('games.w.watching', 'games.w.watchingHint');
+  if (farm.hold > now) return wait('games.w.closed', 'games.w.closedHint', { retry: at(farm.hold) });
+  if (p.next) return wait('games.w.soon', 'games.w.soonHint', { game: p.next.game });
+  const off = p.rows.filter((r) => r.status === 'offline').map((r) => r.retryAt);
+  if (off.length) return wait('games.w.offline', 'games.w.offlineHint', { retry: at(Math.min(...off)) });
+  return p.rows.every((r) => r.status === 'empty') ? wait('games.w.empty', 'games.w.emptyHint') : wait('games.w.nothing', 'games.w.nothingHint');
+}
+function readFailKey(farm) { return farm.readFail && farm.readFail.why === 'login' ? 'games.failLogin' : 'games.failRead'; }
+
+function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, now) {
+  const { games, gamesFirst, gamesOrder } = TAFarm.sanitizeFarm(settings);
+  const manual = gamesOrder === 'manual';
+  followed = games;
+  const list = campaigns ? campaigns.list : null;
+  const off = settings.enabled === false;
+  const auto = document.getElementById('auto-farm');
+  auto.checked = settings.autoFarm === true;
+  auto.disabled = off;
+
+  const p = TAFarm.plan({ settings, campaigns: list, farm, stats, earned }, now);
+  shown = p.rows.map((r) => r.game);
+  const card = nowCard(settings, list, farm, p, now);
+  const farming = !!card && !!p.current;
+  const rows = p.rows.map((r) => [r.game, r.key, r.sure ? 'sure' : r.status, r.first, ...(list ? rowText(r, farming, p.next, now) : [t('games.st.unknown'), ''])]);
+  const mine = new Set(followed.map(TAFarm.key));
+  const soon = (list || []).filter((c) => c.end > now && c.start <= now).sort((a, b) => a.end - b.end);
+  gameEnds = new Map([...soon].reverse().map((c) => [TAFarm.key(c.game), c.end]));
+  openGames = [...new Map(soon.map((c) => [TAFarm.key(c.game), c.game])).values()];
+  knownGames = TAFarm.rememberGames(gamesSeen, list).map((g) => openGames.find((x) => TAFarm.key(x) === TAFarm.key(g)) || g);
+  listRead = !!list;
+  const others = openGames.filter((g) => !mine.has(TAFarm.key(g)));
+  const fresh = !!campaigns && now - campaigns.ts < 2 * TAFarm.LIST_TTL_MS;
+  const read = farm.reading ? 'reading' : fresh ? '' : farm.readFail && farm.readFail.at > ((campaigns && campaigns.ts) || 0) ? readFailKey(farm) : campaigns ? 'games.old' : 'games.none';
+
+  // Rien de change a l'ecran : on ne touche a rien (focus, lecteur d'ecran, saisie en cours).
+  const ago = campaigns ? TAUtil.formatRelativeTime(campaigns.ts, now, currentLang) : '';
+  const sig = JSON.stringify([currentLang, off, manual, card, rows, others.slice(0, GAME_SUGGESTIONS), others.length, read, read ? ago : '', gameMsg]);
+  if (sig === gamesSig) return;
+  gamesSig = sig;
+  const root = document.getElementById('tab-games');
+  const focusKey = focusedKeyIn(root);
+
+  const box = document.getElementById('farm-now');
+  box.hidden = !card;
+  box.replaceChildren();
+  if (card) {
+    const eyebrow = document.createElement('span'); eyebrow.className = 'hero-eyebrow'; eyebrow.textContent = t(card.eyebrow);
+    const title = document.createElement('b'); title.textContent = card.title;
+    box.append(eyebrow, title, ...card.lines.filter(Boolean).map((l) => { const e = document.createElement('p'); e.textContent = l; return e; }));
+    if (card.skip) {
+      // Ces boutons disparaissent apres le clic : le focus passe d'abord sur un element qui reste.
+      const btn = makeButton(t('games.skip'), 'camp-act', () => { auto.focus(); farmSend('farmSkip', card.skip); });
+      btn.dataset.fk = 'skip';
+      box.appendChild(btn);
+    }
+  }
+
+  // Lecteur d'ecran : le changement de jeu ou d'etat seulement, pas les minutes qui defilent.
+  setText(document.getElementById('farm-say'), card ? t(card.eyebrow) + ' : ' + card.title : '');
+
+  document.getElementById('game-order').hidden = rows.length < 2;
+  document.querySelectorAll('#game-order [data-order]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.order === 'manual') === manual)));
+  document.getElementById('game-first').hidden = rows.length < 2;
+  const wrap = document.getElementById('games');
+  if (!rows.length) {
+    const e = document.createElement('p'); e.className = 'fine'; e.textContent = t('games.noGames');
+    wrap.replaceChildren(e);
+  } else {
+    const ul = document.createElement('ul'); ul.className = 'games';
+    rows.forEach(([game, key, status, first, txt, cls], i) => {
+      const li = document.createElement('li'); li.className = 'game';
+      const b = document.createElement('b'); b.textContent = game;
+      const s = document.createElement('small'); s.className = cls; s.textContent = txt;
+      const side = document.createElement('span'); side.className = 'side';
+      const rm = makeButton('×', 'ib', () => {
+        document.getElementById('game-input').focus();   // la ligne disparait, pas le focus
+        saveGames((s) => ({ games: s.games.filter((x) => TAFarm.key(x) !== key) }));
+      });
+      const star = makeButton(first ? '★' : '☆', 'ib star', () => saveGames((s) => ({
+        gamesFirst: s.gamesFirst.includes(game) ? s.gamesFirst.filter((x) => x !== game) : [...s.gamesFirst, game] })));
+      star.setAttribute('aria-pressed', String(first));
+      star.setAttribute('aria-label', t('games.first', { game }));
+      star.title = t('games.firstTip');
+      star.dataset.fk = 'first:' + key;
+      if ((status === 'aside' || status === 'done') && !off) {
+        const back = makeButton(t('games.resume'), 'add', () => { rm.focus(); farmSend('farmResume', key); });
+        back.dataset.fk = 'back:' + key;
+        back.setAttribute('aria-label', t('games.resumeAria', { game }));
+        side.appendChild(back);
+      }
+      // Fleches : parmi les jeux de meme priorite. aria-disabled garde le focus clavier en bout de liste.
+      if (manual) [[-1, '↑', 'games.up'], [1, '↓', 'games.down']].forEach(([step, sign, label]) => {
+        const end = !rows[i + step] || rows[i + step][3] !== first;
+        const mv = makeButton(sign, 'ib', () => { if (!end) saveGames((s) => ({ games: TAFarm.moveGame(s, key, step) })); });
+        mv.setAttribute('aria-label', t(label, { game }));
+        mv.setAttribute('aria-disabled', String(end));
+        mv.dataset.fk = label + ':' + key;
+        side.appendChild(mv);
+      });
+      rm.setAttribute('aria-label', t('games.remove', { game }));
+      rm.dataset.fk = 'rm:' + key;
+      side.appendChild(rm);
+      li.append(star, b, s, side);
+      ul.appendChild(li);
+    });
+    wrap.replaceChildren(ul);
+  }
+  setText(document.getElementById('game-msg'), gameMsg ? t(gameMsg.key, gameMsg.vars) : '');
+
+  if (finder.open) renderFinder();
+  const sug = document.getElementById('game-sug');
+  sug.replaceChildren();
+  if (others.length) {
+    const e = document.createElement('p'); e.className = 'fine'; e.textContent = t('games.others');
+    const chips = document.createElement('div'); chips.className = 'sug';
+    others.slice(0, GAME_SUGGESTIONS).forEach((g) => {
+      const btn = makeButton('+ ' + g, 'add', () => { document.getElementById('game-input').focus(); addGame(g); });
+      btn.setAttribute('aria-label', t('games.addAria', { game: g }));
+      btn.dataset.fk = 'add:' + g;
+      chips.appendChild(btn);
+    });
+    sug.append(e, chips);
+    if (others.length > GAME_SUGGESTIONS) {
+      const more = document.createElement('p'); more.className = 'fine'; more.textContent = t('games.othersMore', { n: others.length - GAME_SUGGESTIONS });
+      sug.appendChild(more);
+    }
+  }
+
+  // Lecture de la page Campagnes : a la demande tant que le farm est coupe.
+  const rd = document.getElementById('game-read');
+  rd.replaceChildren();
+  if (read && !off) {
+    const e = document.createElement('p'); e.className = 'fine'; e.textContent = t(read === 'reading' ? 'games.reading' : read, { ago });
+    rd.appendChild(e);
+    if (read !== 'reading') {
+      const btn = makeButton(t(read === 'games.failLogin' ? 'games.openCampaigns' : 'games.read'), 'add', () => {
+        if (read === 'games.failLogin') chrome.tabs.create({ url: 'https://www.twitch.tv/drops/campaigns' });
+        else { document.getElementById('game-input').focus(); farmSend('readCampaigns'); }
+      });
+      btn.dataset.fk = 'read';
+      const line = document.createElement('div'); line.className = 'sug'; line.appendChild(btn);
+      rd.appendChild(line);
+    }
+  }
+  restoreFocus(root, focusKey);
+}
+// Modification de la liste, des priorites ou de l'ordre, en file comme les autres reglages.
+function saveGames(change) {
+  gameMsg = null;
+  settingsChain = settingsChain.then(async () => {
+    const { settings = {} } = await chrome.storage.local.get('settings');
+    const farm = TAFarm.sanitizeFarm(settings);
+    const next = change(farm, settings);
+    await chrome.storage.local.set({ settings: { ...settings, ...next, ...TAFarm.sanitizeFarm({ ...farm, ...next }) } });
+  }).catch(() => {});
+}
+function addGame(name) {
+  const k = TAFarm.key(name);
+  if (!k) return false;
+  const known = knownGames.find((x) => TAFarm.key(x) === k);
+  if (followed.some((g) => TAFarm.key(g) === k)) { gameMsg = { key: 'games.dup', vars: { game: name.slice(0, 60) } }; loadGames(); return true; }
+  if (followed.length >= TAFarm.MAX_GAMES) { gameMsg = { key: 'games.full', vars: { n: TAFarm.MAX_GAMES } }; loadGames(); return false; }
+  saveGames((s) => ({ games: [...s.games, known || name] }));   // nom officiel si connu
+  if (listRead && !gameEnds.has(k)) gameMsg = { key: known ? 'games.noneOpen' : 'games.unknownName', vars: { game: (known || name).slice(0, 60) } };
+  farmSend('farmResume', k);   // un jeu passe puis rajoute repart de zero
+  return true;
+}
+// Recherche : la liste sous le champ, jamais un choix fait a la place de l'utilisateur. Entree
+// n'ajoute directement que le nom exact, ou un nom que rien ne rappelle.
+const finder = { open: false, at: -1, items: [] };
+const gameInput = document.getElementById('game-input');
+const gameList = document.getElementById('game-list');
+function closeFinder() { finder.open = false; finder.at = -1; renderFinder(); }
+function openFinder() { finder.open = true; finder.at = -1; renderFinder(); }
+function pickGame(name) { if (addGame(name)) gameInput.value = ''; gameInput.focus(); closeFinder(); }
+function renderFinder() {
+  const typed = gameInput.value.trim();
+  const mine = new Set(followed.map(TAFarm.key));
+  const was = finder.items[finder.at];   // la liste peut changer pendant la saisie : on suit le nom, pas la ligne
+  const found = finder.open ? TAFarm.searchGames(typed, typed ? knownGames : openGames, currentLang).filter((x) => !mine.has(TAFarm.key(x.name))) : [];
+  finder.items = found.map((x) => ({ ...x, end: gameEnds.get(TAFarm.key(x.name)) }));
+  // Rien d'exact : on peut quand meme suivre ce qui est tape, pour un jeu que l'extension n'a jamais vu.
+  if (found.length && TAFarm.key(typed) && !mine.has(TAFarm.key(typed)) && found[0].rank > 0) finder.items.push({ name: typed, raw: true });
+  finder.at = was ? finder.items.findIndex((x) => x.name === was.name && !x.raw === !was.raw) : -1;
+  gameList.hidden = !finder.items.length;
+  gameInput.setAttribute('aria-expanded', String(!gameList.hidden));
+  const now = Date.now();
+  gameList.replaceChildren(...finder.items.map((x, i) => {
+    const li = document.createElement('li');
+    li.id = 'game-opt-' + i;
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', String(i === finder.at));
+    li.textContent = x.raw ? t('games.asTyped', { game: x.name }) : x.name;
+    if (!x.raw) {
+      const s = document.createElement('small');
+      s.textContent = x.end ? t('games.ends', { when: TAUtil.formatRelativeFuture(x.end, now, currentLang) }) : t('games.st.empty');
+      li.append(s);
+    }
+    li.addEventListener('mousedown', (e) => e.preventDefault());   // le champ garde le focus
+    li.addEventListener('click', () => pickGame(x.name));
+    return li;
+  }));
+  const on = gameList.children[finder.at];
+  if (on) { gameInput.setAttribute('aria-activedescendant', on.id); on.scrollIntoView({ block: 'nearest' }); }
+  else gameInput.removeAttribute('aria-activedescendant');
+}
+gameInput.addEventListener('input', () => { gameMsg = null; setText(document.getElementById('game-msg'), ''); openFinder(); });
+gameInput.addEventListener('click', openFinder);
+gameInput.addEventListener('blur', closeFinder);
+gameInput.addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!finder.open) openFinder();
+    const n = finder.items.length;
+    if (n) finder.at = e.key === 'ArrowDown' ? (finder.at + 1) % n : (finder.at <= 0 ? n : finder.at) - 1;
+    renderFinder();
+  } else if (e.key === 'Escape' && !gameList.hidden) {
+    e.preventDefault();   // ferme la liste, pas le popup
+    closeFinder();
+  }
+});
+document.getElementById('game-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const typed = gameInput.value.trim();
+  if (finder.at >= 0) { pickGame(finder.items[finder.at].name); return; }
+  if (!TAFarm.key(typed)) return;
+  if (followed.some((g) => TAFarm.key(g) === TAFarm.key(typed))) { pickGame(typed); return; }   // deja suivi : le dire
+  if (!finder.open) openFinder();
+  if (finder.items.length && finder.items[0].rank > 0) {
+    gameMsg = { key: 'games.which', vars: { game: typed.slice(0, 60) } };
+    setText(document.getElementById('game-msg'), t(gameMsg.key, gameMsg.vars));
+    gameInput.focus();
+    openFinder();
+    return;
+  }
+  pickGame(typed);
+});
+document.querySelectorAll('#game-order [data-order]').forEach((b) => {
+  // Premier passage a la main : la liste part de l'ordre affiche, pas de celui des ajouts. Ensuite,
+  // l'ordre range a la main est retrouve tel quel (gamesSorted).
+  b.addEventListener('click', () => saveGames((s, all) => {
+    if (b.dataset.order === s.gamesOrder) return {};
+    if (b.dataset.order === 'end') return { gamesOrder: 'end', gamesSorted: true };
+    if (all.gamesSorted) return { gamesOrder: 'manual' };
+    return { gamesOrder: 'manual', games: [...shown.filter((g) => s.games.includes(g)), ...s.games.filter((g) => !shown.includes(g))] };
+  }));
+});
+document.getElementById('auto-farm').addEventListener('change', (e) => update('autoFarm', e.target.checked));
+
+// ---------------------------------------------------------------------------
+// Diagnostic a copier : version, reglages, etat des onglets, derniere erreur. Rien n'est envoye, et
+// les noms de chaines sont remplaces (chaine 1, chaine 2...), y compris dans le texte de l'erreur.
+// ---------------------------------------------------------------------------
+async function buildReport() {
+  const { settings = {}, stats = {}, lastError, dropsRefused = {}, campaigns, farm = {} } =
+    await chrome.storage.local.get(['settings', 'stats', 'lastError', 'dropsRefused', 'campaigns', 'farm']);
+  const list = await collectTabs();
+  const now = Date.now();
+  const ago = (ts) => TAUtil.formatRelativeTime(ts, now, currentLang);
+
+  const ids = new Map();   // meme chaine dans deux onglets = meme numero
+  const tabs = list.map(({ tab, snap, state }) => {
+    const ch = snap && snap.channel;
+    if (ch && !ids.has(ch)) ids.set(ch, ids.size + 1);
+    const frozen = state === 'paused' && snap.frozen;
+    const bits = [(ch ? t('rep.channel', { n: ids.get(ch) }) + ' ' : '') + t('live.state.' + (frozen ? 'stalled' : state)).toLowerCase()];
+    if (state === 'stalled' && snap.stalledMin != null) bits.push(t('rep.stalledMin', { n: snap.stalledMin }));
+    if (snap && snap.reloads) bits.push(t('live.reloadsN', { n: snap.reloads, s: plural(snap.reloads) }));
+    if (snap && snap.quality) bits.push(qualityLabel(snap.quality));
+    if (tab.mutedInfo && tab.mutedInfo.muted) bits.push(t('live.chip.muted'));
+    return bits.join(', ');
+  });
+
+  const off = Object.values(FEATURES).flat().filter((k) => !featureOn(settings, k)).map((k) => t('feat.' + k));
+  const retry = TAUtil.dropRetryMin(settings);
+  // Un drop refuse est note sous deux cles (campagne et jeu) a la meme date : compte une fois.
+  const failed = new Set(Object.values(dropsRefused || {}).filter((x) => x && now - x.at < retry * 60000).map((x) => x.at)).size;
+  const stuck = TAUtil.stuckCampaigns(stats, now).length;
+  const known = [...ids.keys(), ...Object.keys(stats.byChannel || {}), ...fallbackList(settings),
+    farm.cur && farm.cur.channel, ...((farm.cur && farm.cur.tries) || []), farm.last && farm.last.channel];
+  const ua = navigator.userAgent;
+  const chromeV = (/Chrome\/(\d+)/.exec(ua) || [])[1] || '?';
+  const os = /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'macOS' : /CrOS/.test(ua) ? 'ChromeOS' : 'Linux';
+  const err = lastError && lastError.ts && now - lastError.ts < ERROR_SHOW_MS;
+  return [
+    t('rep.head', { v: chrome.runtime.getManifest().version, chrome: chromeV, os }),
+    t('rep.at', { date: new Date(now).toLocaleString(currentLang === 'en' ? 'en-US' : 'fr-FR', { dateStyle: 'short', timeStyle: 'short' }) }),
+    t(settings.enabled === false ? 'rep.off' : 'rep.on'),
+    t('rep.offSettings', { list: off.join(', ') || t('rep.none') }),
+    t('rep.more', { n: retry, m: fallbackList(settings).length }),
+    t('rep.tabs', { list: tabs.join(' ; ') || t('rep.none') }),
+    t('rep.drops', { n: (stats.inProgress || []).length, stuck, err: failed, read: stats.inProgressTs ? t('rep.readAgo', { ago: ago(stats.inProgressTs) }) : t('rep.notRead') }),
+    t('rep.farm', {
+      state: t(settings.autoFarm !== true ? 'rep.farmOff' : farm.cur ? 'rep.farmOn' : 'rep.farmWait'), n: TAFarm.sanitizeGames(settings.games).length,
+      list: campaigns ? t('rep.farmRead', { n: (campaigns.list || []).length, ago: ago(campaigns.ts) }) : t('rep.none'),
+      fail: farm.readFail ? t('rep.farmFail', { why: farm.readFail.why }) : ''
+    }),
+    err ? t('rep.err', { module: lastError.module, ago: ago(lastError.ts), message: TAUtil.maskNames(lastError.message, known, { link: t('rep.link'), mail: t('rep.mail'), channel: t('rep.anyChannel') }) }) : t('rep.noErr')
+  ].join('\n');
+}
+const repText = document.getElementById('rep-text');
+const repSee = document.getElementById('rep-see');
+function showReport(text) {
+  repText.hidden = !text;
+  repText.textContent = text || '';
+  repSee.setAttribute('aria-expanded', text ? 'true' : 'false');
+  setLiveText('rep-see', () => t(text ? 'rep.hide' : 'rep.see'));
+}
+showReport('');
+repSee.addEventListener('click', async () => {
+  const wasHidden = repText.hidden;
+  showReport(wasHidden ? await buildReport() : '');
+  if (wasHidden) repText.scrollIntoView({ block: 'nearest' });
+});
+document.getElementById('rep-copy').addEventListener('click', async () => {
+  const text = await buildReport();
+  let ok = true;
+  try { await navigator.clipboard.writeText(text); } catch (e) { ok = false; }
+  if (!ok || !repText.hidden) showReport(text);   // le texte affiche est toujours celui qui est copie
+  setLiveText('rep-status', () => t(ok ? 'rep.copied' : 'rep.copyFail'));
+});
+
 document.getElementById('master').addEventListener('change', (e) => update('enabled', e.target.checked));
 document.getElementById('open-inventory').addEventListener('click', openInventory);
 
@@ -1026,6 +1373,11 @@ async function applyImport(data) {
   let n = 0;
   if (data.settings && typeof data.settings === 'object') {
     const clean = TAUtil.sanitizeSettings(data.settings, reserved());
+    // Une liste abimee n'efface pas celle d'ici ; une liste vide est un choix.
+    if (Array.isArray(data.settings.games)) {
+      const g = TAFarm.sanitizeGames(data.settings.games);
+      if (g.length || !data.settings.games.length) Object.assign(clean, TAFarm.sanitizeFarm(data.settings));
+    }
     n = Object.keys(clean).length;
     if (n) await patchSettings(clean);
   }
@@ -1105,9 +1457,9 @@ resetBtn.addEventListener('click', async () => {
 
 document.getElementById('version').textContent = 'v' + chrome.runtime.getManifest().version;
 
-// Onglets : Stats / En direct / Historique / Reglages. Clavier : fleches, Debut, Fin
+// Onglets : Stats / En direct / Jeux / Historique / Reglages. Clavier : fleches, Debut, Fin
 // (motif ARIA "tabs" : un seul onglet dans l'ordre de tabulation, celui qui est actif).
-const TAB_NAMES = ['stats', 'live', 'history', 'settings'];
+const TAB_NAMES = ['stats', 'live', 'games', 'history', 'settings'];
 function showTab(name) {
   document.querySelectorAll('.tab').forEach((tab) => {
     const on = tab.dataset.tab === name;
@@ -1118,6 +1470,7 @@ function showTab(name) {
   TAB_NAMES.forEach((n) => {
     document.getElementById('tab-' + n).hidden = (n !== name);
   });
+  document.getElementById('scroll').scrollTop = 0;   // chaque onglet s'ouvre en haut
   if (name === 'live') loadLive(true); // etat frais des l'affichage, sans attendre le prochain tick
 }
 document.querySelectorAll('.tab').forEach((tab) => tab.addEventListener('click', () => showTab(tab.dataset.tab)));
@@ -1139,6 +1492,7 @@ showTab('stats');
 // Rafraichit le popup en direct quand compteurs/reglages/historique/MAJ changent.
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.stats || changes.settings || changes.history || changes.lastError || changes.update)) load();
+  if (area === 'local' && (changes.settings || changes.campaigns || changes.farm || changes.stats || changes.earned)) loadGames();
 });
 
 // Premier rendu : libelles dans la langue auto avant meme le retour du storage (anti-flash),
@@ -1148,6 +1502,8 @@ applyStaticI18n();
 setLangButtons(currentLang);
 load();
 loadLive();
+loadGames();
 // Le minuteur meurt avec le popup : pas besoin de le liberer (et l'evenement 'unload',
 // deprecie par Chrome, n'est plus utilise).
 setInterval(loadLive, LIVE_REFRESH_MS);
+setInterval(loadGames, 30000);   // "dans 14 min" avance sans attendre un changement

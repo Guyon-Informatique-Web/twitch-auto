@@ -26,9 +26,15 @@
   <nav class="tabs" role="tablist">
     <button class="tab active" id="tabbtn-stats" data-tab="stats" role="tab" aria-selected="true" aria-controls="tab-stats" data-i18n="ui.tab.stats">Stats</button>
     <button class="tab" id="tabbtn-live" data-tab="live" role="tab" aria-selected="false" aria-controls="tab-live" tabindex="-1" data-i18n="ui.tab.live">En direct</button>
+    <button class="tab" id="tabbtn-games" data-tab="games" role="tab" aria-selected="false" aria-controls="tab-games" tabindex="-1" data-i18n="ui.tab.games">Jeux</button>
     <button class="tab" id="tabbtn-history" data-tab="history" role="tab" aria-selected="false" aria-controls="tab-history" tabindex="-1" data-i18n="ui.tab.history">Historique</button>
     <button class="tab" id="tabbtn-settings" data-tab="settings" role="tab" aria-selected="false" aria-controls="tab-settings" tabindex="-1" data-i18n="ui.tab.settings">Réglages</button>
   </nav>
+
+  <p id="offbar" class="offbar" hidden><b data-i18n="ui.offTitle">Extension coupée.</b> <span data-i18n="ui.offText"></span></p>
+
+  <!-- Seule cette zone defile : l'en-tete et les onglets restent en haut, la hauteur ne change pas. -->
+  <main id="scroll" class="scroll">
 
   <!-- Onglet STATS : le prochain drop d'abord, les totaux en bandeau. -->
   <!-- Icones : jeu Lucide (https://lucide.dev), licence ISC -->
@@ -82,6 +88,35 @@
     <div id="live" class="live"></div>
   </div>
 
+  <!-- Onglet JEUX : jeux suivis, farmes tout seuls (regles dans shared/farm.js). -->
+  <div class="panel" id="tab-games" role="tabpanel" aria-labelledby="tabbtn-games" hidden>
+    <label class="feature farm-switch">
+      <b data-i18n="games.auto">Farmer mes jeux tout seul</b>
+      <span class="mini"><input type="checkbox" id="auto-farm"><i></i></span>
+      <small data-i18n="games.autoDesc"></small>
+    </label>
+    <div id="farm-now" class="now" hidden></div>
+    <p id="farm-say" class="sr-only" role="status"></p>
+    <section>
+      <h2 data-i18n="games.mine">Mes jeux</h2>
+      <div id="game-order" class="order" role="group" data-i18n-aria="games.order" hidden>
+        <span class="fine" data-i18n="games.order">Ordre de passage</span>
+        <button class="add" type="button" data-order="end" data-i18n="games.orderEnd">Finit le plus tôt</button>
+        <button class="add" type="button" data-order="manual" data-i18n="games.orderManual">À la main</button>
+      </div>
+      <div id="games"></div>
+      <p id="game-first" class="fine" data-i18n="games.firstHint" hidden></p>
+      <form id="game-form" class="addrow">
+        <input type="text" id="game-input" maxlength="80" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="game-list" aria-autocomplete="list" data-i18n-aria="games.add" data-i18n-ph="games.add" aria-describedby="game-msg">
+        <button class="add" type="submit" data-i18n="games.addBtn">Ajouter</button>
+      </form>
+      <ul id="game-list" class="found" role="listbox" data-i18n-aria="games.found" hidden></ul>
+      <p id="game-msg" class="fine err" role="status"></p>
+      <div id="game-sug"></div>
+      <div id="game-read"></div>
+    </section>
+  </div>
+
   <!-- Onglet HISTORIQUE -->
   <div class="panel" id="tab-history" role="tabpanel" aria-labelledby="tabbtn-history" hidden>
     <div id="history" class="history"></div>
@@ -124,9 +159,18 @@
       </div>
     </div>
 
+    <!-- Interrupteurs construits en JS (renderFeatures), un bloc par section. -->
     <section>
-      <div id="features" class="features"></div>
+      <h2 data-i18n="ui.sec.collect">Collecte</h2>
+      <div id="features-collect" class="features"></div>
     </section>
+    <section>
+      <h2 data-i18n="ui.sec.tabs">Onglets en arrière-plan</h2>
+      <div id="features-tabs" class="features"></div>
+    </section>
+    <section>
+      <h2 data-i18n="ui.sec.alerts">Alertes et bascule</h2>
+      <div id="features-alerts" class="features"></div>
 
     <!-- Chaines de repli de l'auto-switch : liste ordonnee (5 au plus), une saisie pour ajouter. -->
     <div id="autoswitch-row" class="as-row" hidden>
@@ -135,6 +179,10 @@
       <p id="autoswitch-err" class="field-err" role="alert" hidden></p>
       <p class="as-hint" data-i18n="ui.autoswitchHint"></p>
     </div>
+    </section>
+
+    <section class="stack">
+      <h2 data-i18n="ui.sec.delays">Délais</h2>
 
     <div class="as-row hist-ttl-row">
       <label for="history-ttl" data-i18n="ui.historyTtl">Vider l’historique après (min)</label>
@@ -147,10 +195,23 @@
       <input id="drop-retry" type="number" min="1" max="1440" step="1" inputmode="numeric" data-i18n-ph="ui.dropRetryPh" placeholder="60">
     </div>
 
+    </section>
+
+    <section class="stack">
+      <h2 data-i18n="ui.sec.help">Dépannage</h2>
     <div class="diag-test">
       <button id="diag-test-btn" class="btn-sec" data-i18n="ui.diagTest">Tester les sélecteurs (sur une page Twitch)</button>
       <p id="diag-result" class="diag-result"></p>
     </div>
+
+    <!-- Resume a coller sur Discord : rien n'est envoye, les noms de chaines sont masques. -->
+    <div>
+      <button id="rep-copy" class="btn-sec" type="button" data-i18n="rep.copy">Copier le diagnostic</button>
+      <p id="rep-status" class="diag-result" role="status"></p>
+      <button id="rep-see" class="link rep-see" type="button" aria-expanded="false" aria-controls="rep-text"></button>
+      <pre id="rep-text" class="rep-text" tabindex="0" hidden></pre>
+    </div>
+    </section>
 
     <!-- Sauvegarde : un seul fichier JSON pour reglages + compteurs + historique. -->
     <section class="backup">
@@ -183,8 +244,11 @@
     <a class="donate" href="https://ko-fi.com/vguyondev" target="_blank" rel="noopener">&#10084; <span data-i18n="ui.donate">Faire un don</span></a>
   </div>
 
+  </main>
+
   <script src="../shared/util.js"></script>
   <script src="../shared/i18n.js"></script>
+  <script src="../shared/farm.js"></script>
   <!-- Selecteurs Twitch (liste des chemins qui ne sont pas des chaines, pour l'auto-switch). -->
   <script src="../content/selectors.js"></script>
   <script src="popup.js"></script>

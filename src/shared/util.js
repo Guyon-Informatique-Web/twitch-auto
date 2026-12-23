@@ -216,6 +216,65 @@
     return state === 'offline' || state === 'stalled' || state === 'unreachable' || state === 'inventoryAsleep';
   }
 
+  // Au-dela, le releve des drops en cours est ancien : sans onglet inventaire ouvert, ces chiffres
+  // ne bougent plus. Le service worker le rafraichit au moins toutes les 5 min.
+  const STALE_MS = 15 * 60 * 1000;
+
+  // Campagnes bloquees a signaler (une par jeu et campagne), seulement sur un releve frais. Lu par
+  // le popup et par l'icone : les deux annoncent le meme nombre d'alertes.
+  function stuckCampaigns(stats, now) {
+    const s = stats || {};
+    if (!s.inProgressTs || now - s.inProgressTs >= STALE_MS || !Array.isArray(s.stuck)) return [];
+    const seen = new Set();
+    return s.stuck.filter((x) => {
+      if (!x || typeof x !== 'object' || !Number.isFinite(x.since)) return false;
+      const k = (x.game || '') + '|' + (x.campaign || '');
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }
+
+  // Duree en 4 caracteres au plus, la place du badge de l'icone : "17m", "1h18", "12h", "4j".
+  function shortDuration(min, lang) {
+    const m = Math.max(0, Math.round(min));
+    if (m < 60) return m + 'm';
+    const h = Math.floor(m / 60);
+    if (h < 10) return h + 'h' + String(m % 60).padStart(2, '0');
+    if (h < 100) return h + 'h';
+    return Math.min(99, Math.floor(h / 24)) + (String(lang || '').startsWith('en') ? 'd' : 'j');
+  }
+
+  // Badge de l'icone. Ordre : extension coupee, alertes, prochain drop, "on".
+  // Le temps restant n'est affiche que s'il avance vraiment : un stream joue, le releve est frais, et
+  // le drop est celui d'un jeu regarde (games : jeux des streams en lecture ; vide = jeux illisibles,
+  // on ne filtre pas). Sinon "on", jamais un chiffre qui ne bougera pas.
+  function badgeState({ on, alerts, farming, games, stats, lang }, now) {
+    if (!on) return { kind: 'off', text: 'off' };
+    if (alerts > 0) return { kind: 'alert', text: alerts > 99 ? '99+' : String(alerts), n: alerts };
+    const s = stats || {};
+    if (farming > 0 && s.inProgressTs && now - s.inProgressTs < STALE_MS) {
+      const watched = (games || []).filter(Boolean);
+      const list = (Array.isArray(s.inProgress) ? s.inProgress : []).filter((d) => d && typeof d === 'object' &&
+        (!watched.length || !d.gameSlug || watched.includes(d.gameSlug)));
+      const d = sortDropsByEta(list)[0];
+      if (d && typeof d.remainingMin === 'number') return { kind: 'next', text: shortDuration(d.remainingMin, lang), min: d.remainingMin, name: d.name || '' };
+      if (d && Number.isFinite(d.percent)) return { kind: 'next', text: Math.round(d.percent) + '%', min: null, name: d.name || '' };
+    }
+    return { kind: 'on', text: 'on' };
+  }
+
+  // Texte a coller en public : adresses, e-mails et noms de chaines connus remplaces, PUIS coupe (l'inverse
+  // laissait passer un nom tranche en deux). Un nom entier seulement ("max" ne touche pas "maximum").
+  function maskNames(text, names, w) {
+    let s = String(text == null ? '' : text).slice(0, 5000)
+      .replace(/https?:\/\/\S+/gi, w.link).replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, w.mail).replace(/\b(?:[\w-]+\.)*twitch\.tv\/\S+/gi, w.link);
+    [...new Set(names)].filter((n) => typeof n === 'string' && n).sort((a, b) => b.length - a.length).forEach((n) => {
+      s = s.replace(new RegExp('(?<![\\w])' + n.replace(/[^\w]/g, '\\$&') + '(?![\\w])', 'gi'), () => w.channel);
+    });
+    return s.length > 300 ? s.slice(0, 300).replace(/\S*$/, '') + '…' : s;
+  }
+
   // Page inventaire des drops ? Segment EXACT : une chaine nommee "dropsquad" commence aussi
   // par "/drops" et ne doit ni etre rechargee toutes les 3 min ni cliquee par sous-chaine.
   function isInventoryPath(pathname) {
@@ -307,6 +366,12 @@
 
   // Slug BRUT (tel qu'ecrit dans l'URL) du jeu porte par un lien vers l'annuaire :
   // "/directory/category/escape-from-tarkov?filter=drops" -> "escape-from-tarkov".
+  // Nom de jeu normalise : seule facon de comparer deux ecritures d'un meme jeu.
+  function gameKey(name) {
+    let s = String(name == null ? '' : name);
+    try { s = decodeURIComponent(s); } catch (e) { /* un "%" dans un nom de jeu */ }
+    return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  }
   function gameSlugFromHref(href) {
     const m = String(href || '').match(/\/directory\/(?:category|game)\/([^/?#]+)/);
     return m && /^[\w%.-]+$/.test(m[1]) ? m[1] : '';
@@ -500,7 +565,7 @@
   // (errorEndpoint n'est jamais importable), pas de type inattendu qui casserait le rendu.
   const BOOL_SETTINGS = ['enabled', 'points', 'drops', 'reload', 'lowQuality', 'antiAfk',
     'muteBackground', 'keepAlive', 'autoInventory', 'notifications', 'autoSwitch', 'tracker',
-    'autoReloadTabs', 'autoWatch'];
+    'autoReloadTabs', 'autoWatch', 'autoFarm'];
   const TTL_MAX_MIN = 525600;   // un an : au-dela, la valeur n'a pas de sens
   function sanitizeSettings(input, reserved) {
     const out = {};
@@ -585,7 +650,8 @@
   const api = {
     formatRelativeTime, formatRelativeFuture, formatCompact, compareVersions, shouldReload, makeThrottle,
     cleanDropName, claimRefusalCounts, claimRefusal, dropRetryMin, DROP_RETRY_DEFAULT_MIN, DROP_RETRY_MAX_MIN, pruneHistory, sortDropsByEta, tabState, isTabAlert,
-    groupDropsByGame, gameNameFromHref, gameSlugFromHref, participateUrl,
+    STALE_MS, maskNames, stuckCampaigns, shortDuration, badgeState,
+    groupDropsByGame, gameNameFromHref, gameSlugFromHref, gameKey, participateUrl,
     dayKey, groupHistoryByDay, parseEndDate, campaignRemainingMin, nextFallback,
     dropKey, trackProgress, STUCK_MS,
     isInventoryPath, isClaimPage, videoPlaying, playingVideo, durationMin, isProgressText, progressTotalMin, own, channelSlug, parseCount, sanitizeSettings, sanitizeStats, sanitizeHistory
