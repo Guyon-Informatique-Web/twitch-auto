@@ -28,7 +28,7 @@ function boot({ store = {}, tabs = [], remote = null } = {}) {
     },
     alarms: { onAlarm: evt('alarm'), get: (n, cb) => cb(undefined), create: (n) => { calls.alarms.push(n); } },
     notifications: { onClicked: evt('click'), create: (...a) => { calls.notifs.push(a[a.length - 1]); }, clear() {} },
-    action: { setBadgeText: (o) => { calls.badge.push(o.text); }, setBadgeBackgroundColor() {} },
+    action: { setBadgeText: (o) => { calls.badge.push(o.text); }, setBadgeBackgroundColor() {}, setTitle: (o) => { calls.title = o.title; } },
     windows: { update: async () => {}, get: async (id) => ({ state: id === 9 ? 'minimized' : 'normal' }) },
     tabs: {
       query: async ({ url }) => tabs.filter((t) => t.url.startsWith(url.replace(/\*$/, ''))),
@@ -36,12 +36,12 @@ function boot({ store = {}, tabs = [], remote = null } = {}) {
       reload: async (id) => { calls.reloaded.push(id); },
       get: async (id) => { const t = tabs.find((x) => x.id === id); if (!t) throw new Error('no tab'); return t; },
       update: async (id, o) => { calls.updated.push([id, o]); return tabs.find((t) => t.id === id); },
-      sendMessage: async (id, m) => { calls.sent.push([id, m.type]); const t = tabs.find((x) => x.id === id); if (!t.answers) throw new Error('no receiver'); return { ok: true }; }
+      sendMessage: async (id, m) => { if (m.type !== 'liveState') calls.sent.push([id, m.type]); const t = tabs.find((x) => x.id === id); if (!t.answers) throw new Error('no receiver'); return m.type === 'liveState' ? t.live || null : { ok: true }; }
     }
   };
   class FakeDate extends Date { static now() { return clock; } }
   const ctx = vm.createContext({
-    chrome, console, URL, Date: FakeDate, setTimeout: (fn) => { fn(); }, clearTimeout() {},
+    chrome, console, URL, Date: FakeDate, setTimeout: (fn, ms) => { if (ms !== 3000) fn(); }, clearTimeout() {},
     fetch: async () => ({ ok: !!remote, json: async () => ({ tag_name: remote, assets: [] }) })
   });
   ctx.self = ctx;
@@ -61,7 +61,34 @@ const names = (o) => Object.keys(o);
 {
   const d = boot({ store: { settings: { enabled: false } } }); await flush();
   assert.deepStrictEqual(d.calls.badge, ['off']);
-  assert.deepStrictEqual(d.calls.alarms, ['checkUpdate', 'inventory']);
+  assert.deepStrictEqual(d.calls.alarms, ['checkUpdate', 'inventory', 'badge']);
+}
+// Icone : prochain drop du jeu regarde, alertes devant, et "on" quand rien n'avance.
+{
+  const at = 1.8e12;
+  const stats = { inProgressTs: at, inProgress: [
+    { name: 'Pioche', percent: 90, remainingMin: 5, gameSlug: 'fortnite' }, { name: 'Casque', percent: 72, remainingMin: 78, gameSlug: 'rust' }] };
+  const stream = (id, live) => ({ id, url: 'https://www.twitch.tv/c' + id, status: 'complete', answers: true, live: { channel: 'c' + id, enabled: true, ...live } });
+  const text = async (o) => { const d = boot(o); await flush(); return d.calls.badge.pop(); };
+  const live = stream(1, { playing: true, game: 'rust' });
+  assert.strictEqual(await text({ store: { stats }, tabs: [live] }), '1h18', 'le drop de Fortnite, non regarde, n est pas annonce');
+  assert.strictEqual(await text({ store: { stats }, tabs: [stream(1, { playing: true, game: '' })] }), '5m', 'jeu illisible : pas de filtre');
+  assert.strictEqual(await text({ store: { stats }, tabs: [stream(1, { playing: false, game: '' })] }), 'on', 'rien ne joue : aucun chiffre');
+  assert.strictEqual(await text({ store: { stats }, tabs: [stream(1, { playing: true, game: 'eve' })] }), 'on', 'jeu sans drop en cours');
+  assert.strictEqual(await text({ store: { stats: { ...stats, inProgressTs: at - 16 * 60000 } }, tabs: [live] }), 'on', 'releve ancien');
+  const stuck = [{ key: 'k', name: 'x', game: 'Rust', campaign: 'R', since: at - 1 }, { key: 'l', name: 'y', game: 'Rust', campaign: 'R', since: at - 1 }];
+  assert.strictEqual(await text({ store: { stats: { ...stats, stuck } }, tabs: [live, stream(2, { stalled: true })] }), '2', 'un onglet fige et UNE campagne bloquee');
+  assert.strictEqual(await text({ store: {}, tabs: [{ id: 1, url: INV, status: 'complete', frozen: true }] }), '1', 'inventaire gele');
+  assert.strictEqual(await text({ store: { settings: { enabled: false }, stats }, tabs: [live] }), 'off');
+  // Relu chaque minute, et des que les compteurs changent.
+  const d = boot({ store: { stats }, tabs: [live] }); await flush();
+  assert.ok(/Casque/.test(d.calls.title), d.calls.title);
+  live.live = { channel: 'c1', enabled: true, stalled: true };
+  d.on.alarm({ name: 'badge' }); await flush();
+  assert.strictEqual(d.calls.badge.pop(), '1');
+  live.live = { channel: 'c1', enabled: true, playing: true, game: 'rust' };
+  d.on.changed({ stats: {} }, 'local'); d.on.changed({ stats: {} }, 'local'); await flush();
+  assert.strictEqual(d.calls.badge.pop(), '1h18');
 }
 // Inventaire auto : endormi -> reveille ; ferme -> rouvert ; present -> laisse ; extension coupee -> rien.
 {

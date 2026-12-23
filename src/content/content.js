@@ -96,6 +96,7 @@ window.TA = window.TA || {};
       channel,
       inventory: TAUtil.isInventoryPath(location.pathname),
       playing,
+      game: playing ? TA.dom.currentGameSlug() : '',   // l'icone n'annonce que les drops d'un jeu regarde
       frozen: !playing && videos.some((v) => !v.paused && !v.ended),   // image arretee sans etre en pause
       autoReload: !!wd,   // null = watchdog a l'arret (Reload auto ou extension coupes)
       userPaused: videos.some((v) => TA.dom.isUserPaused(v)),

@@ -5,44 +5,25 @@
 const ICONS = {
   gem: '<path d="M6 3h12l4 6-10 13L2 9Z"/><path d="M11 3 8 9l4 13 4-13-3-6"/><path d="M2 9h20"/>',
   gift: '<polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/>',
-  reload: '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
-  quality: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
-  eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
-  mute: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>',
-  bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
-  shuffle: '<polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/>',
-  play: '<polygon points="5 3 19 12 5 21 5 3"/>',
   package: '<line x1="16.5" y1="9.4" x2="7.5" y2="4.21"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
   monitor: '<rect x="2" y="4" width="20" height="15" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="2" y1="9" x2="22" y2="9"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  warn: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
-  rotate: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
-  tv: '<rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/>'
+  warn: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>'
 };
 
-// [cle de reglage, icone] ; libelle et infobulle viennent du dictionnaire i18n (feat.<cle>).
-const FEATURES = [
-  ['points', ICONS.gem],
-  ['drops', ICONS.gift],
-  ['reload', ICONS.reload],
-  ['lowQuality', ICONS.quality],
-  ['antiAfk', ICONS.eye],
-  ['muteBackground', ICONS.mute],
-  ['keepAlive', ICONS.play],
-  ['autoInventory', ICONS.package],
-  ['notifications', ICONS.bell],
-  ['autoSwitch', ICONS.shuffle],
-  ['autoReloadTabs', ICONS.rotate],
-  ['autoWatch', ICONS.tv]
-];
+// Reglages par section (bloc #features-<section>) ; libelle et explication : i18n (feat.<cle>).
+const FEATURES = {
+  collect: ['points', 'drops', 'autoInventory', 'autoWatch'],
+  tabs: ['keepAlive', 'muteBackground', 'lowQuality', 'reload', 'antiAfk', 'autoReloadTabs'],
+  alerts: ['notifications', 'autoSwitch']
+};
 const MAX_FALLBACKS = 5;          // chaines de repli de l'auto-switch
 const RELEASES_URL = 'https://github.com/Guyon-Informatique-Web/twitch-auto/releases/latest';
 const DL_PREFIX = 'https://github.com/Guyon-Informatique-Web/twitch-auto/releases/download/';
 const HISTORY_SHOWN = 60;       // lignes d'historique affichees (200 au plus sont gardees)
 const LIVE_REFRESH_MS = 5000;   // rafraichissement de la vue "En direct" tant que le popup est ouvert
-// Au-dela, le releve des drops en cours est signale comme ancien (sans onglet inventaire ouvert,
-// ces chiffres ne bougent plus). Le service worker le rafraichit au moins toutes les 5 min.
-const STALE_MS = 15 * 60 * 1000;
+const STALE_MS = TAUtil.STALE_MS;   // au-dela, le releve des drops est signale comme ancien
+const ASK_TAB_MS = 3000;            // un onglet qui ne repond pas ne bloque pas la vue En direct
 const ERROR_SHOW_MS = 24 * 3600 * 1000;   // la derniere erreur n'est plus affichee apres 24 h
 // Ordre d'affichage des cartes : les anomalies en haut (c'est ce qu'on doit voir en premier).
 const STATE_ORDER = { inventoryAsleep: 0, stalled: 0, offline: 1, unreachable: 2, live: 3, paused: 4, inventory: 5, asleep: 6, other: 6, loading: 7 };
@@ -180,12 +161,11 @@ function qualityLabel(h) { return h <= 180 ? '160p' : `${h}p`; }
 
 // Les cases de reglage sont construites UNE fois, puis seulement mises a jour : les recreer a
 // chaque ecriture du storage (toutes les 30 a 60 s par onglet qui farme) faisait perdre le focus.
-const featureRows = new Map();   // cle -> { row, cb, span }
+const featureRows = new Map();   // cle -> { cb, name, hint }
 const OPT_IN = ['autoInventory', 'autoSwitch', 'autoWatch'];
 function renderFeatures(settings) {
-  const wrap = document.getElementById('features');
   const disabled = settings.enabled === false;
-  FEATURES.forEach(([key, icon]) => {
+  Object.keys(FEATURES).forEach((section) => FEATURES[section].forEach((key) => {
     let f = featureRows.get(key);
     if (!f) {
       const row = document.createElement('label');
@@ -193,22 +173,23 @@ function renderFeatures(settings) {
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.addEventListener('change', () => update(key, cb.checked));
-      const span = document.createElement('span');
-      row.append(cb, makeIcon(icon), span);
-      wrap.appendChild(row);
-      f = { row, cb, span };
+      const name = document.createElement('b');
+      const sw = document.createElement('span'); sw.className = 'mini';
+      sw.append(cb, document.createElement('i'));
+      const hint = document.createElement('small');
+      row.append(name, sw, hint);
+      document.getElementById('features-' + section).appendChild(row);
+      f = { cb, name, hint };
       featureRows.set(key, f);
     }
-    const label = t('feat.' + key);
-    const desc = t('feat.' + key + '.desc');
-    setText(f.span, label);
-    f.row.title = desc || '';
-    if (desc) f.cb.setAttribute('aria-label', `${label} : ${desc}`);
+    setText(f.name, t('feat.' + key));
+    setText(f.hint, t('feat.' + key + '.desc'));
     // Les fonctions "opt-in" (absentes = coupees) ne doivent pas apparaitre cochees par defaut.
-    f.cb.checked = OPT_IN.includes(key) ? settings[key] === true : settings[key] !== false;
+    f.cb.checked = featureOn(settings, key);
     f.cb.disabled = disabled; // vraiment desactive (clavier inclus) quand l'extension est off
-  });
+  }));
 }
+function featureOn(settings, key) { return OPT_IN.includes(key) ? settings[key] === true : settings[key] !== false; }
 
 // Ligne d'historique : nom + heure, puis jeu et campagne EN ENTIER sur une deuxieme ligne
 // (avant, la campagne etait tronquee a 96 px sur presque chaque ligne).
@@ -297,14 +278,7 @@ function stuckTitle(x, now) {
 // #stuck-live) ne parle qu'a l'apparition d'une alerte, pas a chaque releve.
 function renderStuck(stats, now) {
   const box = document.getElementById('stuck');
-  const fresh = stats.inProgressTs && now - stats.inProgressTs < STALE_MS;
-  const seen = new Set();
-  const items = [];
-  (fresh && Array.isArray(stats.stuck) ? stats.stuck : []).forEach((x) => {
-    if (!x || typeof x !== 'object' || !Number.isFinite(x.since)) return;
-    const k = (x.game || '') + '|' + (x.campaign || '');
-    if (!seen.has(k)) { seen.add(k); items.push(x); }
-  });
+  const items = TAUtil.stuckCampaigns(stats, now);   // le meme compte que l'icone
   stuckCount = items.length;
   renderPill();
   const shown = items.slice(0, 2);
@@ -563,6 +537,7 @@ function renderChannels(byChannel) {
 // la version promesse rejette et pollue la console ; ici on lit lastError et on renvoie null.
 function askTab(tabId) {
   return new Promise((resolve) => {
+    setTimeout(() => resolve(null), ASK_TAB_MS);
     try {
       chrome.tabs.sendMessage(tabId, { type: 'liveState' }, (r) => {
         void chrome.runtime.lastError; // pas de recepteur = cas normal (page en chargement)
@@ -577,9 +552,9 @@ function tabPath(tab) { try { return new URL(tab.url).pathname; } catch (e) { re
 async function collectTabs() {
   let tabs = [];
   try { tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' }); } catch (e) { return []; }
-  const snaps = await Promise.all(tabs.map((tab) => (tab.id != null ? askTab(tab.id) : Promise.resolve(null))));
+  const snaps = await Promise.all(tabs.map((tab) => (tab.id != null && !tab.frozen ? askTab(tab.id) : Promise.resolve(null))));
   return tabs
-    .map((tab, i) => ({ tab, snap: snaps[i], state: TAUtil.tabState(snaps[i], tab.status, tabPath(tab)) }))
+    .map((tab, i) => ({ tab, snap: snaps[i], state: TAUtil.tabState(snaps[i], tab.frozen ? 'unloaded' : tab.status, tabPath(tab)) }))
     .sort((a, b) => (STATE_ORDER[a.state] - STATE_ORDER[b.state]) || 0);
 }
 
@@ -780,6 +755,7 @@ async function load() {
 
   document.getElementById('master').checked = settings.enabled !== false;
   document.body.classList.toggle('off', settings.enabled === false);
+  document.getElementById('offbar').hidden = settings.enabled !== false;
 
   setText(document.getElementById('points-value'), TAUtil.formatCompact(stats.pointsValue || 0, currentLang));
   setText(document.getElementById('points-last'), TAUtil.formatRelativeTime(stats.lastPointsClaim, now, currentLang));
@@ -979,6 +955,81 @@ document.getElementById('diag-test-btn').addEventListener('click', async () => {
     say('diag.noResponse');
   }
 });
+// ---------------------------------------------------------------------------
+// Diagnostic a copier : version, reglages, etat des onglets, derniere erreur. Rien n'est envoye, et
+// les noms de chaines sont remplaces (chaine 1, chaine 2...), y compris dans le texte de l'erreur.
+// ---------------------------------------------------------------------------
+async function buildReport() {
+  const { settings = {}, stats = {}, lastError, dropsRefused = {} } =
+    await chrome.storage.local.get(['settings', 'stats', 'lastError', 'dropsRefused']);
+  const list = await collectTabs();
+  const now = Date.now();
+  const ago = (ts) => TAUtil.formatRelativeTime(ts, now, currentLang);
+
+  const ids = new Map();   // meme chaine dans deux onglets = meme numero
+  const tabs = list.map(({ tab, snap, state }) => {
+    const ch = snap && snap.channel;
+    if (ch && !ids.has(ch)) ids.set(ch, ids.size + 1);
+    const frozen = state === 'paused' && snap.frozen;
+    const bits = [(ch ? t('rep.channel', { n: ids.get(ch) }) + ' ' : '') + t('live.state.' + (frozen ? 'stalled' : state)).toLowerCase()];
+    if (state === 'stalled' && snap.stalledMin != null) bits.push(t('rep.stalledMin', { n: snap.stalledMin }));
+    if (snap && snap.reloads) bits.push(t('live.reloadsN', { n: snap.reloads, s: plural(snap.reloads) }));
+    if (snap && snap.quality) bits.push(qualityLabel(snap.quality));
+    if (tab.mutedInfo && tab.mutedInfo.muted) bits.push(t('live.chip.muted'));
+    return bits.join(', ');
+  });
+
+  const off = Object.values(FEATURES).flat().filter((k) => !featureOn(settings, k)).map((k) => t('feat.' + k));
+  const retry = TAUtil.dropRetryMin(settings);
+  // Un drop refuse est note sous deux cles (campagne et jeu) a la meme date : compte une fois.
+  const failed = new Set(Object.values(dropsRefused || {}).filter((x) => x && now - x.at < retry * 60000).map((x) => x.at)).size;
+  const stuck = TAUtil.stuckCampaigns(stats, now).length;
+  const known = [...ids.keys(), ...Object.keys(stats.byChannel || {}), ...fallbackList(settings)];
+  const ua = navigator.userAgent;
+  const chromeV = (/Chrome\/(\d+)/.exec(ua) || [])[1] || '?';
+  const os = /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'macOS' : /CrOS/.test(ua) ? 'ChromeOS' : 'Linux';
+  const err = lastError && lastError.ts && now - lastError.ts < ERROR_SHOW_MS;
+  return [
+    t('rep.head', { v: chrome.runtime.getManifest().version, chrome: chromeV, os }),
+    t('rep.at', { date: new Date(now).toLocaleString(currentLang === 'en' ? 'en-US' : 'fr-FR', { dateStyle: 'short', timeStyle: 'short' }) }),
+    t(settings.enabled === false ? 'rep.off' : 'rep.on'),
+    t('rep.offSettings', { list: off.join(', ') || t('rep.none') }),
+    t('rep.more', { n: retry, m: fallbackList(settings).length }),
+    t('rep.tabs', { list: tabs.join(' ; ') || t('rep.none') }),
+    t('rep.drops', { n: (stats.inProgress || []).length, stuck, err: failed, ago: ago(stats.inProgressTs) }),
+    err ? t('rep.err', { module: lastError.module, ago: ago(lastError.ts), message: maskNames(lastError.message, known) }) : t('rep.noErr')
+  ].join('\n');
+}
+function maskNames(text, names) {
+  let s = String(text || '').slice(0, 300).replace(/https?:\/\/\S+/gi, t('rep.link'));
+  // Les plus longs d'abord ; un nom entier seulement ("max" ne touche pas "maximum").
+  [...new Set(names)].filter(Boolean).sort((a, b) => b.length - a.length).forEach((n) => {
+    s = s.replace(new RegExp('(?<![\\w])' + n.replace(/[^\w]/g, '\\$&') + '(?![\\w])', 'gi'), t('rep.anyChannel'));
+  });
+  return s;
+}
+const repText = document.getElementById('rep-text');
+const repSee = document.getElementById('rep-see');
+function showReport(text) {
+  repText.hidden = !text;
+  repText.textContent = text || '';
+  repSee.setAttribute('aria-expanded', text ? 'true' : 'false');
+  setLiveText('rep-see', () => t(text ? 'rep.hide' : 'rep.see'));
+}
+showReport('');
+repSee.addEventListener('click', async () => {
+  const wasHidden = repText.hidden;
+  showReport(wasHidden ? await buildReport() : '');
+  if (wasHidden) repText.scrollIntoView({ block: 'nearest' });
+});
+document.getElementById('rep-copy').addEventListener('click', async () => {
+  const text = await buildReport();
+  let ok = true;
+  try { await navigator.clipboard.writeText(text); } catch (e) { ok = false; }
+  if (!ok || !repText.hidden) showReport(text);   // le texte affiche est toujours celui qui est copie
+  setLiveText('rep-status', () => t(ok ? 'rep.copied' : 'rep.copyFail'));
+});
+
 document.getElementById('master').addEventListener('change', (e) => update('enabled', e.target.checked));
 document.getElementById('open-inventory').addEventListener('click', openInventory);
 
@@ -1118,6 +1169,7 @@ function showTab(name) {
   TAB_NAMES.forEach((n) => {
     document.getElementById('tab-' + n).hidden = (n !== name);
   });
+  document.getElementById('scroll').scrollTop = 0;   // chaque onglet s'ouvre en haut
   if (name === 'live') loadLive(true); // etat frais des l'affichage, sans attendre le prochain tick
 }
 document.querySelectorAll('.tab').forEach((tab) => tab.addEventListener('click', () => showTab(tab.dataset.tab)));

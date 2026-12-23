@@ -30,6 +30,11 @@
     <button class="tab" id="tabbtn-settings" data-tab="settings" role="tab" aria-selected="false" aria-controls="tab-settings" tabindex="-1" data-i18n="ui.tab.settings">Réglages</button>
   </nav>
 
+  <p id="offbar" class="offbar" hidden><b data-i18n="ui.offTitle">Extension coupée.</b> <span data-i18n="ui.offText"></span></p>
+
+  <!-- Seule cette zone defile : l'en-tete et les onglets restent en haut, la hauteur ne change pas. -->
+  <main id="scroll" class="scroll">
+
   <!-- Onglet STATS : le prochain drop d'abord, les totaux en bandeau. -->
   <!-- Icones : jeu Lucide (https://lucide.dev), licence ISC -->
   <div class="panel" id="tab-stats" role="tabpanel" aria-labelledby="tabbtn-stats">
@@ -124,9 +129,18 @@
       </div>
     </div>
 
+    <!-- Interrupteurs construits en JS (renderFeatures), un bloc par section. -->
     <section>
-      <div id="features" class="features"></div>
+      <h2 data-i18n="ui.sec.collect">Collecte</h2>
+      <div id="features-collect" class="features"></div>
     </section>
+    <section>
+      <h2 data-i18n="ui.sec.tabs">Onglets en arrière-plan</h2>
+      <div id="features-tabs" class="features"></div>
+    </section>
+    <section>
+      <h2 data-i18n="ui.sec.alerts">Alertes et bascule</h2>
+      <div id="features-alerts" class="features"></div>
 
     <!-- Chaines de repli de l'auto-switch : liste ordonnee (5 au plus), une saisie pour ajouter. -->
     <div id="autoswitch-row" class="as-row" hidden>
@@ -135,6 +149,10 @@
       <p id="autoswitch-err" class="field-err" role="alert" hidden></p>
       <p class="as-hint" data-i18n="ui.autoswitchHint"></p>
     </div>
+    </section>
+
+    <section class="stack">
+      <h2 data-i18n="ui.sec.delays">Délais</h2>
 
     <div class="as-row hist-ttl-row">
       <label for="history-ttl" data-i18n="ui.historyTtl">Vider l’historique après (min)</label>
@@ -147,10 +165,23 @@
       <input id="drop-retry" type="number" min="1" max="1440" step="1" inputmode="numeric" data-i18n-ph="ui.dropRetryPh" placeholder="60">
     </div>
 
+    </section>
+
+    <section class="stack">
+      <h2 data-i18n="ui.sec.help">Dépannage</h2>
     <div class="diag-test">
       <button id="diag-test-btn" class="btn-sec" data-i18n="ui.diagTest">Tester les sélecteurs (sur une page Twitch)</button>
       <p id="diag-result" class="diag-result"></p>
     </div>
+
+    <!-- Resume a coller sur Discord : rien n'est envoye, les noms de chaines sont masques. -->
+    <div>
+      <button id="rep-copy" class="btn-sec" type="button" data-i18n="rep.copy">Copier le diagnostic</button>
+      <p id="rep-status" class="diag-result" role="status"></p>
+      <button id="rep-see" class="link rep-see" type="button" aria-expanded="false" aria-controls="rep-text"></button>
+      <pre id="rep-text" class="rep-text" tabindex="0" hidden></pre>
+    </div>
+    </section>
 
     <!-- Sauvegarde : un seul fichier JSON pour reglages + compteurs + historique. -->
     <section class="backup">
@@ -182,6 +213,8 @@
     <!-- Lien de don Ko-fi -->
     <a class="donate" href="https://ko-fi.com/vguyondev" target="_blank" rel="noopener">&#10084; <span data-i18n="ui.donate">Faire un don</span></a>
   </div>
+
+  </main>
 
   <script src="../shared/util.js"></script>
   <script src="../shared/i18n.js"></script>

@@ -17,13 +17,20 @@
 /* Boutons et champs prennent la police du popup (sinon Arial sous Windows). Les boutons
    passent en graisse 700 : rendus jusqu'ici en Arial gras, ils gardent ainsi leur aspect. */
 button, input { font-family: inherit; }
+/* Hauteur fixe (le maximum de Chrome) et une seule zone qui defile : le popup ne change plus de
+   taille d'un onglet a l'autre, et Chrome ne l'elargit plus pour loger sa barre de defilement. */
 body {
   width: 360px;
+  height: 600px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   margin: 0;
   font-family: system-ui, "Segoe UI", sans-serif;
   background: var(--bg);
   color: var(--text);
 }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #4a4a52 transparent; }
 .head { display: flex; align-items: center; gap: 9px; padding: 13px 14px 11px; }
 .head h1 { font-size: 15px; margin: 0; flex: 1; }
 
@@ -63,6 +70,9 @@ body {
 .tab.active { color: var(--text); border-bottom-color: var(--purple); }
 .tab:hover { color: var(--text); }
 .tab:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
+.offbar { margin: 0; padding: 9px 14px; background: #2b2b32; color: #d5d5dc; font-size: 11.5px; line-height: 1.45; }
+.offbar[hidden] { display: none; }
+.offbar b { color: var(--text); }
 .panel { padding: 13px 14px 14px; display: flex; flex-direction: column; gap: 14px; }
 .panel[hidden] { display: none; }
 
@@ -186,10 +196,22 @@ section h2::after { content: ""; flex: 1; height: 1px; background: var(--line); 
 .act:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
 
 /* ---- Reglages ---- */
-.features { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
-.feature { display: flex; align-items: center; gap: 7px; font-size: 12px; cursor: pointer; white-space: nowrap; }
-.feature input { accent-color: var(--purple); width: 15px; height: 15px; flex: 0 0 auto; }
-.feature .fic { color: #8d8d97; flex: 0 0 auto; }
+/* Une ligne par fonction : nom, explication toujours visible, interrupteur a droite. */
+.feature { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 14px; padding: 9px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.features > .feature:first-child { padding-top: 2px; }
+.features > .feature:last-child { border-bottom: 0; }
+.feature b { font-size: 12.5px; font-weight: 600; }
+.feature small { grid-column: 1; font-size: 11px; line-height: 1.4; color: #a3a3ae; }
+.mini { grid-column: 2; grid-row: 1 / span 2; align-self: center; position: relative; width: 34px; height: 20px; }
+/* La case reste la, invisible : clic, clavier et lecteurs d'ecran la voient normalement. */
+.mini input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.mini i { position: absolute; inset: 0; border-radius: 20px; background: #55555e; pointer-events: none; }
+.mini i::before { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
+.mini input:checked + i { background: var(--purple); }
+.mini input:checked + i::before { transform: translateX(14px); }
+.mini input:focus-visible + i { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.stack > * + * { margin-top: 10px; }
+.stack > h2 + * { margin-top: 0; }
 
 .as-row input { width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid #3a3a3d; background: var(--surface); color: var(--text); font-size: 11px; }
 .as-row input::placeholder { color: var(--dim); }
@@ -208,7 +230,12 @@ section h2::after { content: ""; flex: 1; height: 1px; background: var(--line); 
 
 .btn-sec { width: 100%; padding: 8px; border: 1px solid #3a3a3d; border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; cursor: pointer; }
 .btn-sec:hover { border-color: var(--purple); }
-.diag-result { font-size: 11px; color: #8d8d97; margin: 6px 0 0; white-space: pre-wrap; }
+.diag-result { font-size: 11px; color: #a3a3ae; margin: 6px 0 0; white-space: pre-wrap; }
+.diag-result:empty { display: none; }
+.rep-see { display: block; min-height: 24px; margin-top: 4px; padding: 4px 0; color: var(--muted); }
+.rep-text { margin: 6px 0 0; padding: 9px 10px; border-radius: 8px; background: #101013; color: #d5d5dc; font: 11px/1.55 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.rep-text[hidden] { display: none; }
+.rep-text:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
 /* Bloc Sauvegarde : exporter et importer ont le meme poids visuel (meme operation, deux sens). */
 .bk-row { display: flex; gap: 8px; }
@@ -229,10 +256,7 @@ section h2::after { content: ""; flex: 1; height: 1px; background: var(--line); 
 .bk-note { font-size: 10.5px; color: var(--dim); margin: 8px 0 0; line-height: 1.5; }
 
 /* ---- Historique ---- */
-.history { max-height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
-/* Sans ca, les intitules de groupe (overflow: hidden) se laissaient ecraser par le flex
-   des que la liste depassait la hauteur max : texte coupe en haut de chaque groupe. */
-.history > * { flex-shrink: 0; }
+.history { display: flex; flex-direction: column; gap: 6px; }
 /* Ligne d'historique sur deux lignes : nom + heure, puis jeu et campagne en entier (plus de
    campagne tronquee a 96 px sur chaque ligne). */
 .hist-row { display: grid; grid-template-columns: 15px minmax(0, 1fr) auto; column-gap: 8px; row-gap: 1px; align-items: center; font-size: 12px; padding: 2px 0; }
@@ -295,11 +319,11 @@ section h2::after { content: ""; flex: 1; height: 1px; background: var(--line); 
 .donate { display: block; text-align: center; padding: 9px; border-radius: 8px; background: var(--surface); color: #ff6b9d; font-size: 12px; font-weight: 600; text-decoration: none; }
 .donate:hover { background: #2a2a2e; }
 
-body.off .features { opacity: .4; }
-.feature input:disabled { cursor: not-allowed; }
+body.off .mini { opacity: .5; }
+.feature:has(input:disabled), .feature input:disabled { cursor: not-allowed; }
 
 /* Anneau de focus visible et contraste sur tous les controles. */
 .btn:focus-visible, .update-dl:focus-visible, .link:focus-visible,
-.feature input:focus-visible, .btn-sec:focus-visible, .donate:focus-visible {
+.btn-sec:focus-visible, .donate:focus-visible {
   outline: 2px solid var(--cyan); outline-offset: 2px;
 }

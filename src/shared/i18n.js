@@ -17,6 +17,11 @@
       'ui.pill.tabs': '{n} onglet{s}',
       'ui.pill.alerts': '{n} alerte{s}',
 
+      // Icone de l'extension (infobulle)
+      'badge.on': 'Active, aucun drop n’avance pour l’instant',
+      'badge.off': 'Extension coupée',
+      'badge.next': 'Prochain drop : {name} ({left})',
+
       // Onglet Stats
       'ui.stat.points': 'Points',
       'ui.stat.drops': 'Drops',
@@ -137,6 +142,37 @@
       'ui.donate': 'Faire un don',
       'ui.langLabel': 'Langue',
 
+      // Reglages : titres des sections, bandeau "extension coupee"
+      'ui.sec.collect': 'Collecte',
+      'ui.sec.tabs': 'Onglets en arrière-plan',
+      'ui.sec.alerts': 'Alertes et bascule',
+      'ui.sec.delays': 'Délais',
+      'ui.sec.help': 'Dépannage',
+      'ui.offTitle': 'Extension coupée.',
+      'ui.offText': 'Rien n’est réclamé ni compté. Rallume-la avec l’interrupteur en haut.',
+
+      // Diagnostic a copier
+      'rep.copy': 'Copier le diagnostic',
+      'rep.see': 'Voir ce qui est copié',
+      'rep.hide': 'Masquer le texte copié',
+      'rep.copied': 'Copié. Colle-le dans Discord. Les noms de chaînes sont masqués.',
+      'rep.copyFail': 'Copie refusée par Chrome : sélectionne le texte ci-dessous.',
+      'rep.head': 'Twitch Auto {v}, Chrome {chrome}, {os}, français',
+      'rep.at': 'Relevé le {date}',
+      'rep.on': 'Extension : active',
+      'rep.off': 'Extension : coupée',
+      'rep.offSettings': 'Réglages coupés : {list}',
+      'rep.more': 'Nouvel essai après {n} min, chaînes de repli : {m}',
+      'rep.tabs': 'Onglets : {list}',
+      'rep.none': 'aucun',
+      'rep.channel': 'chaîne {n}',
+      'rep.anyChannel': '[chaîne]',
+      'rep.link': '[lien]',
+      'rep.stalledMin': '{n} min',
+      'rep.drops': 'Drops en cours : {n}, bloqués : {stuck}, en erreur : {err}, relevé {ago}',
+      'rep.err': 'Dernière erreur : {module}, {ago}, {message}',
+      'rep.noErr': 'Dernière erreur : aucune depuis 24 h',
+
       // Diagnostic des selecteurs
       'diag.running': 'Test en cours…',
       'diag.needTwitch': 'Ouvre une page Twitch (onglet actif) et relance le test.',
@@ -208,6 +244,11 @@
       // Header status pill ({n} + plural {s} passed from JS)
       'ui.pill.tabs': '{n} tab{s}',
       'ui.pill.alerts': '{n} alert{s}',
+
+      // Extension icon (tooltip)
+      'badge.on': 'On, no drop is progressing right now',
+      'badge.off': 'Extension off',
+      'badge.next': 'Next drop: {name} ({left})',
 
       // Stats tab
       'ui.stat.points': 'Points',
@@ -328,6 +369,37 @@
       'ui.resetConfirm': 'Confirm? (erases counters and history)',
       'ui.donate': 'Donate',
       'ui.langLabel': 'Language',
+
+      // Settings: section titles, "extension off" bar
+      'ui.sec.collect': 'Claiming',
+      'ui.sec.tabs': 'Background tabs',
+      'ui.sec.alerts': 'Alerts and switching',
+      'ui.sec.delays': 'Delays',
+      'ui.sec.help': 'Troubleshooting',
+      'ui.offTitle': 'Extension off.',
+      'ui.offText': 'Nothing is claimed or counted. Turn it back on with the switch above.',
+
+      // Diagnostic report to copy
+      'rep.copy': 'Copy the diagnostic report',
+      'rep.see': 'See what gets copied',
+      'rep.hide': 'Hide the copied text',
+      'rep.copied': 'Copied. Paste it into Discord. Channel names are hidden.',
+      'rep.copyFail': 'Chrome refused the copy: select the text below.',
+      'rep.head': 'Twitch Auto {v}, Chrome {chrome}, {os}, English',
+      'rep.at': 'Taken on {date}',
+      'rep.on': 'Extension: on',
+      'rep.off': 'Extension: off',
+      'rep.offSettings': 'Settings turned off: {list}',
+      'rep.more': 'Retry after {n} min, fallback channels: {m}',
+      'rep.tabs': 'Tabs: {list}',
+      'rep.none': 'none',
+      'rep.channel': 'channel {n}',
+      'rep.anyChannel': '[channel]',
+      'rep.link': '[link]',
+      'rep.stalledMin': '{n} min',
+      'rep.drops': 'Drops in progress: {n}, stuck: {stuck}, failed: {err}, read {ago}',
+      'rep.err': 'Last error: {module}, {ago}, {message}',
+      'rep.noErr': 'Last error: none in the last 24 h',
 
       // Selector diagnostics
       'diag.running': 'Testing…',

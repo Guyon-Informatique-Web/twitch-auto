@@ -39,11 +39,17 @@ const DEFAULT_STATS = {
   stuck: [],              // drops bloques au dernier releve (lus par le popup)
   autoWatchTs: {}         // { slug de jeu: date } -> ouverture auto d'une chaine participante
 };
+const BADGE_COLORS = { off: '#5a5a62', on: '#00b86b', next: '#0b7a4b', alert: '#c2410c' };
+const ASK_TAB_MS = 3000;                    // un onglet gele par Chrome ne repond pas : on n'attend pas
 const AUTO_WATCH_GAP = 60 * 60 * 1000;      // au plus une ouverture auto par jeu et par heure
 const POINTS_NOTIFY_STEP = 5000;            // notif points tous les 5000 pts cumules
 const HISTORY_MAX = 200;                    // nombre max d'evenements conserves
 const ERROR_THROTTLE_MS = 60 * 60 * 1000;   // 1 email max / erreur identique / heure
 const UPDATE_API = 'https://api.github.com/repos/Guyon-Informatique-Web/twitch-auto/releases/latest';
+
+// Passe de dessin de l'icone (voir updateBadge) : declaree ici, le premier appel est plus haut qu'elle.
+let badgePass = null;
+let badgeAgain = false;
 
 // File de serialisation : toutes les ecritures storage passent ici -> pas de read-modify-write
 // concurrent (plusieurs onglets ecrivent stats/history via l'unique service worker).
@@ -63,6 +69,10 @@ function ensureAlarm() {
   // "Inventaire auto" : l'onglet est verifie regulierement (ferme, ou endormi par Chrome).
   chrome.alarms.get('inventory', (a) => {
     if (!a) chrome.alarms.create('inventory', { periodInMinutes: 5 });
+  });
+  // Icone : l'etat des onglets (fige, hors ligne...) ne previent pas, on le relit chaque minute.
+  chrome.alarms.get('badge', (a) => {
+    if (!a) chrome.alarms.create('badge', { periodInMinutes: 1 });
   });
 }
 
@@ -234,13 +244,14 @@ chrome.runtime.onStartup.addListener(async () => {
   await chrome.storage.local.remove('inventoryTab');   // les numeros d'onglet changent a chaque demarrage
   ensureInventoryTab();
 });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'checkUpdate') checkUpdate(); if (a.name === 'inventory') ensureInventoryTab(); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'checkUpdate') checkUpdate(); if (a.name === 'inventory') ensureInventoryTab(); if (a.name === 'badge') updateBadge(); });
 // A chaque reveil du service worker : Chrome oublie le badge quand il redemarre, et la doc de
 // chrome.alarms demande de verifier que l'alarme existe toujours.
 ensureAlarm();
 updateBadge();
 
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.stats && !changes.settings) updateBadge();
   if (area === 'local' && changes.settings) {
     updateBadge();
     // Si on vient d'activer "Inventaire auto" ou de rallumer l'extension, on ouvre l'onglet tout de suite.
@@ -253,11 +264,52 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 
-async function updateBadge() {
-  const { settings } = await chrome.storage.local.get('settings');
+// Icone : prochain drop, alertes, "on" ou "off" (regles dans TAUtil.badgeState). Une seule passe a
+// la fois ; une demande arrivee pendant la passe en relance une, pour finir sur l'etat le plus recent.
+function updateBadge() {
+  if (badgePass) { badgeAgain = true; return badgePass; }
+  badgePass = (async () => {
+    do { badgeAgain = false; await drawBadge().catch(() => {}); } while (badgeAgain);
+    badgePass = null;
+  })();
+  return badgePass;
+}
+async function drawBadge() {
+  const { settings, stats } = await chrome.storage.local.get(['settings', 'stats']);
   const on = !settings || settings.enabled !== false;   // meme lecture que le popup et les onglets
-  chrome.action.setBadgeText({ text: on ? 'on' : 'off' });
-  chrome.action.setBadgeBackgroundColor({ color: on ? '#00b86b' : '#555555' });
+  const lang = TAi18n.resolveLang(settings);
+  const now = Date.now();
+  const tabs = on ? await readTabs() : { alerts: 0, farming: 0, games: [] };
+  const b = TAUtil.badgeState({ on, stats, lang, ...tabs, alerts: tabs.alerts + TAUtil.stuckCampaigns(stats, now).length }, now);
+  chrome.action.setBadgeText({ text: b.text });
+  chrome.action.setBadgeBackgroundColor({ color: BADGE_COLORS[b.kind] });
+  if (chrome.action.setBadgeTextColor) chrome.action.setBadgeTextColor({ color: b.kind === 'on' ? '#06170f' : '#ffffff' });
+  const tip = b.kind === 'alert' ? TAi18n.t(lang, 'ui.pill.alerts', { n: b.n, s: b.n > 1 ? 's' : '' })
+    : b.kind === 'next' ? TAi18n.t(lang, 'badge.next', { name: b.name || TAi18n.t(lang, 'inprog.defaultName'), left: b.text })
+      : TAi18n.t(lang, 'badge.' + b.kind);
+  chrome.action.setTitle({ title: 'Twitch Auto\n' + tip });
+}
+
+// Memes etats que la vue "En direct" du popup (TAUtil.tabState) : l'icone et la pastille du popup
+// comptent les memes alertes. Un onglet qui ne repond pas a temps n'est pas juge.
+async function readTabs() {
+  const out = { alerts: 0, farming: 0, games: [] };
+  const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' }).catch(() => []);
+  await Promise.all(tabs.map(async (tab) => {
+    if (tab.id == null) return;
+    // Gele par Chrome : rien n'y tourne, meme etat qu'un onglet endormi.
+    const snap = tab.frozen ? null : await Promise.race([
+      chrome.tabs.sendMessage(tab.id, { type: 'liveState' }).then((r) => (r && !r.error ? r : null), () => null),
+      new Promise((r) => setTimeout(() => r(undefined), ASK_TAB_MS))
+    ]);
+    if (snap === undefined) return;
+    let path = '';
+    try { path = new URL(tab.url).pathname; } catch (e) { /* page en chargement */ }
+    const state = TAUtil.tabState(snap, tab.frozen ? 'unloaded' : tab.status, path);
+    if (TAUtil.isTabAlert(state)) out.alerts += 1;
+    if (state === 'live' && snap.enabled !== false) { out.farming += 1; if (snap.game) out.games.push(snap.game); }
+  }));
+  return out;
 }
 
 // Verifie la derniere release publiee sur GitHub et signale si une MAJ existe.

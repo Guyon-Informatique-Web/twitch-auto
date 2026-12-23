@@ -216,6 +216,54 @@
     return state === 'offline' || state === 'stalled' || state === 'unreachable' || state === 'inventoryAsleep';
   }
 
+  // Au-dela, le releve des drops en cours est ancien : sans onglet inventaire ouvert, ces chiffres
+  // ne bougent plus. Le service worker le rafraichit au moins toutes les 5 min.
+  const STALE_MS = 15 * 60 * 1000;
+
+  // Campagnes bloquees a signaler (une par jeu et campagne), seulement sur un releve frais. Lu par
+  // le popup et par l'icone : les deux annoncent le meme nombre d'alertes.
+  function stuckCampaigns(stats, now) {
+    const s = stats || {};
+    if (!s.inProgressTs || now - s.inProgressTs >= STALE_MS || !Array.isArray(s.stuck)) return [];
+    const seen = new Set();
+    return s.stuck.filter((x) => {
+      if (!x || typeof x !== 'object' || !Number.isFinite(x.since)) return false;
+      const k = (x.game || '') + '|' + (x.campaign || '');
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }
+
+  // Duree en 4 caracteres au plus, la place du badge de l'icone : "17m", "1h18", "12h", "4j".
+  function shortDuration(min, lang) {
+    const m = Math.max(0, Math.round(min));
+    if (m < 60) return m + 'm';
+    const h = Math.floor(m / 60);
+    if (h < 10) return h + 'h' + String(m % 60).padStart(2, '0');
+    if (h < 100) return h + 'h';
+    return Math.min(99, Math.floor(h / 24)) + (String(lang || '').startsWith('en') ? 'd' : 'j');
+  }
+
+  // Badge de l'icone. Ordre : extension coupee, alertes, prochain drop, "on".
+  // Le temps restant n'est affiche que s'il avance vraiment : un stream joue, le releve est frais, et
+  // le drop est celui d'un jeu regarde (games : jeux des streams en lecture ; vide = jeux illisibles,
+  // on ne filtre pas). Sinon "on", jamais un chiffre qui ne bougera pas.
+  function badgeState({ on, alerts, farming, games, stats, lang }, now) {
+    if (!on) return { kind: 'off', text: 'off' };
+    if (alerts > 0) return { kind: 'alert', text: alerts > 99 ? '99+' : String(alerts), n: alerts };
+    const s = stats || {};
+    if (farming > 0 && s.inProgressTs && now - s.inProgressTs < STALE_MS) {
+      const watched = (games || []).filter(Boolean);
+      const list = (Array.isArray(s.inProgress) ? s.inProgress : []).filter((d) => d && typeof d === 'object' &&
+        (!watched.length || !d.gameSlug || watched.includes(d.gameSlug)));
+      const d = sortDropsByEta(list)[0];
+      if (d && typeof d.remainingMin === 'number') return { kind: 'next', text: shortDuration(d.remainingMin, lang), min: d.remainingMin, name: d.name || '' };
+      if (d && Number.isFinite(d.percent)) return { kind: 'next', text: Math.round(d.percent) + '%', min: null, name: d.name || '' };
+    }
+    return { kind: 'on', text: 'on' };
+  }
+
   // Page inventaire des drops ? Segment EXACT : une chaine nommee "dropsquad" commence aussi
   // par "/drops" et ne doit ni etre rechargee toutes les 3 min ni cliquee par sous-chaine.
   function isInventoryPath(pathname) {
@@ -585,6 +633,7 @@
   const api = {
     formatRelativeTime, formatRelativeFuture, formatCompact, compareVersions, shouldReload, makeThrottle,
     cleanDropName, claimRefusalCounts, claimRefusal, dropRetryMin, DROP_RETRY_DEFAULT_MIN, DROP_RETRY_MAX_MIN, pruneHistory, sortDropsByEta, tabState, isTabAlert,
+    STALE_MS, stuckCampaigns, shortDuration, badgeState,
     groupDropsByGame, gameNameFromHref, gameSlugFromHref, participateUrl,
     dayKey, groupHistoryByDay, parseEndDate, campaignRemainingMin, nextFallback,
     dropKey, trackProgress, STUCK_MS,
