@@ -12,6 +12,7 @@ function boot({ store = {}, session = {}, tabs = [], remote = null, windowState 
   const evt = (name) => ({ addListener: (fn) => { on[name] = fn; } });
   const calls = { created: [], reloaded: [], updated: [], notifs: [], badge: [], alarms: [], sent: [], removed: [], shown: [] };
   let clock = 1.8e12;
+  const seen = (t) => (/^https:\/\/www\.twitch\.tv\//.test(t.url) ? t : { ...t, url: undefined });
   const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
   const chrome = {
     runtime: {
@@ -33,11 +34,12 @@ function boot({ store = {}, session = {}, tabs = [], remote = null, windowState 
     windows: { update: async () => {}, get: async (id) => ({ state: id === 9 ? 'minimized' : windowState }) },
     tabs: {
       onActivated: evt('activated'),
-      query: async ({ url, active }) => tabs.filter((t) => (active ? t.active : t.url.startsWith(url.replace(/\*$/, '')))),
+      // Comme Chrome sans la permission "tabs" : l'adresse des pages hors Twitch n'est pas donnee.
+      query: async ({ url, active }) => tabs.filter((t) => (active ? t.active : t.url.startsWith(url.replace(/\*$/, '')))).map(seen),
       remove: async (id) => { calls.removed.push(id); const i = tabs.findIndex((t) => t.id === id); if (i >= 0) tabs.splice(i, 1); },
       create: async (o) => { calls.created.push(o.url); const t = { id: 900 + tabs.length, status: 'loading', ...o }; tabs.push(t); return t; },
       reload: async (id) => { calls.reloaded.push(id); },
-      get: async (id) => { const t = tabs.find((x) => x.id === id); if (!t) throw new Error('no tab'); return t; },
+      get: async (id) => { const t = tabs.find((x) => x.id === id); if (!t) throw new Error('no tab'); return seen(t); },
       update: async (id, o) => {
         calls.updated.push([id, o]); const t = tabs.find((x) => x.id === id);
         if (t && o.url) t.url = o.url;
@@ -192,7 +194,7 @@ const names = (o) => Object.keys(o);
   d = await start(); t = d.farmTab(); Object.assign(t, { url: 'https://www.twitch.tv/ami', lastAccessed: T0 + 60e3 }); await d.minute(3);
   assert.strictEqual(t.url, 'https://www.twitch.tv/ami'); assert.deepStrictEqual(d.calls.removed, []); assert.strictEqual(d.store.farm.tab, null);
   d = await start(); t = d.farmTab(); const tok = d.store.farm.cur.tok; Object.assign(t, { url: 'https://www.twitch.tv/ami', lastAccessed: T0 + 60e3 });
-  await d.pick('', TK, { tok }); assert.strictEqual(t.url, 'https://www.twitch.tv/ami'); assert.strictEqual(d.calls.created.length, 2);
+  await d.pick('', TK, { tok }); assert.strictEqual(t.url, 'https://www.twitch.tv/ami'); assert.strictEqual(d.calls.created.length, 1, '15 min sans rien ouvrir');
 
   // Reponse tardive de la recherche precedente : ignoree, l'adresse du nouveau jeu n'est pas faussee.
   d = await start(); d.popup({ type: 'farmSkip', key: 'escapefromtarkov' }); await flush(); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
@@ -210,15 +212,19 @@ const names = (o) => Object.keys(o);
   // Chrome redemarre : l'onglet rouvert est repris, la page Campagnes restee ouverte est fermee.
   d = await start({ tabs: [{ id: 50, url: 'https://www.twitch.tv/chaine1', status: 'unloaded' }, { id: 51, url: 'https://www.twitch.tv/drops/campaigns', status: 'complete' }],
     store: { farm: { tab: 7, last: { key: 'escapefromtarkov', channel: 'chaine1' }, cur: null, reading: { id: 8, at: T0 }, hold: T0 + H } } });
+  await d.minute(); assert.deepStrictEqual(d.calls.reloaded, [50], 'page pas rechargee par Chrome'); assert.deepStrictEqual(d.calls.created, []);
+  Object.assign(d.tabs.find((x) => x.id === 50), { status: 'complete', answers: true, live: { channel: 'chaine1', enabled: true, farm: true } });
   await d.minute(); assert.strictEqual(d.store.farm.tab, 50); assert.deepStrictEqual(d.calls.created, []); assert.deepStrictEqual(d.calls.removed, [51]);
 
   // Onglet epingle de l'utilisateur sur la meme chaine, ou farm sans onglet avant l'arret : pas touche.
-  for (const [tab, extra] of [[7, { pinned: true }], [null, {}]]) {
+  for (const [tab, extra] of [[7, { pinned: true }], [null, {}], [7, { answers: true, live: { channel: 'chaine1', enabled: true, playing: true } }], [7, { lastAccessed: T0 + H }]]) {
     d = await start({ tabs: [{ id: 50, url: 'https://www.twitch.tv/chaine1', status: 'complete', ...extra }], store: { farm: { tab, last: { key: 'escapefromtarkov', channel: 'chaine1' } } } });
-    await d.minute(2); assert.strictEqual(d.tabs.find((x) => x.id === 50).url, 'https://www.twitch.tv/chaine1');
+    await d.minute(5); assert.strictEqual(d.tabs.find((x) => x.id === 50).url, 'https://www.twitch.tv/chaine1'); assert.notStrictEqual(d.store.farm.tab, 50);
   }
+  // Deux pages Campagnes : on ne sait pas laquelle est la notre, aucune n'est fermee.
+  d = await start({ tabs: [51, 52].map((id) => ({ id, url: 'https://www.twitch.tv/drops/campaigns', status: 'complete' })), store: { farm: { reading: { id: 8, at: T0 } } } }); await d.minute(2); assert.deepStrictEqual(d.calls.removed, []);
   // L'onglet du farm rouvert au premier plan est repris tel quel : pas de deuxieme chaine.
-  d = await start({ tabs: [{ id: 50, url: 'https://www.twitch.tv/chaine1', status: 'complete', active: true, answers: true, live: { channel: 'chaine1', enabled: true, playing: true, game: TK } }],
+  d = await start({ tabs: [{ id: 50, url: 'https://www.twitch.tv/chaine1', status: 'complete', active: true, answers: true, live: { channel: 'chaine1', enabled: true, playing: true, game: TK, farm: true } }],
     store: { farm: { tab: 7, slugs: { escapefromtarkov: TK }, last: { key: 'escapefromtarkov', channel: 'chaine1' } } } });
   await d.minute(2); assert.strictEqual(d.store.farm.tab, 50); assert.strictEqual(d.store.farm.cur.phase, 'farm'); assert.deepStrictEqual(d.calls.created, []);
 
@@ -226,6 +232,18 @@ const names = (o) => Object.keys(o);
   d = await start(); await d.pick('', TK); await d.pick('c1', 'fortnite'); await d.watch(16, 'fortnite'); assert.strictEqual(d.store.farm.cur.fails, 1);
   await d.pick('c2', 'fortnite'); await d.minute(); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.pick('', TK);
   assert.strictEqual(d.store.farm.cur.fails, 1); await d.pick('c2', 'fortnite'); await d.watch(16, 'fortnite'); assert.strictEqual(d.store.farm.aside.fortnite.why, 'stuck');
+  // Mais un vieil echec ne transforme pas un "personne en direct" en mise de cote, et finit oublie.
+  d = await start(); await d.pick('', TK); await d.pick('c1', 'fortnite'); await d.watch(16, 'fortnite'); await d.pick('c2', 'fortnite'); await d.minute(); d.farmTab().live = null; await d.pick('', TK); await d.pick('', 'fortnite');
+  assert.deepStrictEqual(d.store.farm.aside, {}); assert.ok(d.store.farm.none.fortnite); assert.ok(d.store.farm.tried.f); await d.minute(361); assert.ok(!d.store.farm.tried.f);
+  // Ordre change dans le popup : applique tout de suite, meme juste apres une bascule.
+  const list = async (o) => { const old = JSON.parse(JSON.stringify(d.store.settings)); Object.assign(d.store.settings, o); d.on.changed({ settings: { oldValue: old, newValue: d.store.settings } }, 'local'); await flush(); };
+  d = await start({ settings: { gamesOrder: 'manual', games: ['Fortnite', 'Escape from Tarkov'] } }); await d.pick('c1', 'fortnite');
+  await list({ games: ['Escape from Tarkov', 'Fortnite'] }); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.pick('c2', TK);
+  await list({ games: ['Fortnite', 'Escape from Tarkov'] }); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
+  // Deux jeux prioritaires : celui qui attend son prochain essai ne retient pas l'autre.
+  d = await start({ settings: { games: ['Escape from Tarkov', 'Fortnite', 'Palia'], gamesFirst: ['Escape from Tarkov', 'Fortnite'] }, store: { campaigns: { ts: T0, list: [LIST[0], camp('p', 'Palia', 200)] }, farm: { none: { escapefromtarkov: T0 } } } });
+  assert.strictEqual(d.store.farm.cur.key, 'palia'); await d.pick('c1', 'palia'); await d.minute(16); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.pick('', TK); await d.pick('c1', 'palia');
+  await d.minute(16); assert.strictEqual(d.store.farm.cur.key, 'palia'); d.store.campaigns.list.push(LIST[1]); await d.minute(); assert.strictEqual(d.store.farm.cur.key, 'fortnite');
   // Chaine mise en pause par l'utilisateur : la bascule la laisse tranquille.
   d = await start(); await d.pick('', TK); await d.pick('c1', 'fortnite'); Object.assign(d.farmTab().live, { playing: false, userPaused: true }); await d.minute(40);
   assert.strictEqual(d.farmTab().url, 'https://www.twitch.tv/c1');

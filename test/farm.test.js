@@ -45,12 +45,12 @@ assert.strictEqual(names(by({ gamesFirst: ['constructor'] })), 'constructor,Pali
 assert.strictEqual(names(by({ gamesOrder: 'manual' })), 'Rust,Palia,constructor'); assert.strictEqual(by({ gamesOrder: 'manual' }).next.game, 'Rust');
 assert.strictEqual(names(by({ gamesOrder: 'manual', gamesFirst: ['PALIA'] })), 'Palia,Rust,constructor');
 const on = (key, id) => ({ cur: { key, id } });
-assert.strictEqual(by({}, on('rust', 'a')).urgent, true, 'Palia finit avant');
-assert.strictEqual(by({}, on('palia', 'b')).urgent, false);
-assert.strictEqual(by({ gamesFirst: ['Rust'] }, on('rust', 'a')).urgent, false);
-assert.strictEqual(by({ gamesFirst: ['constructor'] }, on('palia', 'b')).urgent, true);
-assert.strictEqual(by({ gamesOrder: 'manual' }, on('rust', 'a')).urgent, false);
-assert.strictEqual(by({ gamesOrder: 'manual' }, on('palia', 'b')).urgent, true);
+assert.strictEqual(by({}, on('rust', 'a')).urgent.length > 0, true, 'Palia finit avant');
+assert.strictEqual(by({}, on('palia', 'b')).urgent.length > 0, false);
+assert.strictEqual(by({ gamesFirst: ['Rust'] }, on('rust', 'a')).urgent.length > 0, false);
+assert.strictEqual(by({ gamesFirst: ['constructor'] }, on('palia', 'b')).urgent.length > 0, true);
+assert.strictEqual(by({ gamesOrder: 'manual' }, on('rust', 'a')).urgent.length > 0, false);
+assert.strictEqual(by({ gamesOrder: 'manual' }, on('palia', 'b')).urgent.length > 0, true);
 // Reglages abimes, et priorite d'un jeu retire de la liste.
 assert.deepStrictEqual(F.sanitizeFarm({ games: ['Rust'], gamesFirst: ['Palia', 'rust'], gamesOrder: 'x' }), { games: ['Rust'], gamesFirst: ['Rust'], gamesOrder: 'end' });
 assert.deepStrictEqual(F.sanitizeFarm(null), { games: [], gamesFirst: [], gamesOrder: 'end' });

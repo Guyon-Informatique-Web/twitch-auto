@@ -8,7 +8,7 @@
 //  seen     { campagne: date } ses drops ont ete vus en cours ; slugs { jeu: slug Twitch }
 //  hold     pas d'ouverture avant cette date ; reading { id, at } onglet de lecture des campagnes
 //  readFail { at, why } derniere lecture ratee ; lost { at, had, reading } Chrome vient de redemarrer
-//  tried    { campagne: { tries, fails } } garde quand on quitte un jeu puis qu'on y revient
+//  tried    { campagne: { tries, fails, at } } garde quand on quitte un jeu puis qu'on y revient
 //  waiting  l'utilisateur regarde l'onglet du farm : la suite attend qu'il le quitte
 //  askedAt  debut de l'attente de la premiere lecture de l'inventaire
 //  urgentAt derniere bascule vers une campagne qui passe devant ; firstAt { campagne: date } idem pour
@@ -31,6 +31,8 @@ const FARM_URGENT_MS = 60 * 60 * 1000;       // au plus une bascule par heure ve
 const FARM_FIRST_MS = 30 * 60 * 1000;        // jeu prioritaire : tout de suite, puis un essai par demi-heure
 const FARM_EARNED_MS = 90 * 1000;            // premiere lecture de l'inventaire : 20 a 40 s en arriere-plan
 const FARM_RESTORE_MS = 30 * 1000;           // au demarrage, le temps que Chrome rouvre ses onglets
+const FARM_RESTORE_MAX_MS = 3 * 60 * 1000;   // et que le notre reponde
+const FARM_TRIED_MS = 6 * 60 * 60 * 1000;    // une chaine qui n'avancait pas est oubliee au-dela
 
 let farmChain = Promise.resolve();
 let farmBusy = null;                         // onglet que farmShow prepare ou affiche
@@ -69,6 +71,8 @@ async function checkRestart({ farm: f, now }) {
   f.cur = null; f.tab = null; f.reading = null; f.hold = 0;
 }
 function farmWanted(s) { return !!s && s.enabled !== false && s.autoFarm === true && TAFarm.sanitizeGames(s.games).length > 0; }
+// Liste, priorites ou ordre changes dans le popup : sa demande passe sans attendre.
+function farmReordered() { return farmQueue((ctx) => { ctx.farm.urgentAt = 0; ctx.farm.firstAt = {}; return farmStep(ctx); }).catch(() => {}); }
 function farmTick() { return farmQueue(farmStep).catch(() => {}); }
 
 async function farmStep(ctx) {
@@ -78,7 +82,7 @@ async function farmStep(ctx) {
   if (!ctx.on) { f.cur = null; f.hold = 0; f.lost = null; return; }
   if (f.lost) {
     if (now - f.lost.at < FARM_RESTORE_MS) return;
-    await recoverTabs(f, now);
+    if (!(await recoverTabs(f, now))) return;
   }
   const ttl = TAFarm.sanitizeFarm(ctx.settings).gamesFirst.length ? TAFarm.LIST_FIRST_TTL_MS : TAFarm.LIST_TTL_MS;
   if (!f.reading && now - ctx.listAt > ttl && !(f.readFail && now - f.readFail.at < FARM_READ_RETRY_MS)) await startReading(f, now);
@@ -96,6 +100,7 @@ async function farmStep(ctx) {
   }
   const curCamp = f.cur && ctx.list.find((c) => c.id === f.cur.id);
   if (curCamp && (TAFarm.toEarn(curCamp, ctx.earned) || [0]).length === 0) f.cur = null;   // tout est obtenu
+  for (const k in f.tried) if (now - (f.tried[k].at || 0) > FARM_TRIED_MS) delete f.tried[k];
   for (const k in f.aside) if (f.aside[k].until <= now) delete f.aside[k];
   for (const k in f.none) if (now - f.none[k] > TAFarm.OFFLINE_RETRY_MS) delete f.none[k];
   if (f.cur && !ctx.games.some((g) => TAFarm.key(g) === f.cur.key)) f.cur = null;   // jeu retire de la liste
@@ -140,25 +145,42 @@ async function handleEarned(msg) {
 async function switchToUrgent(ctx) {
   const { farm: f, now } = ctx;
   if (farmBusy != null || f.cur.paused) return;
-  const { next, current, urgent } = ctx.plan();
-  if (!urgent) return;
-  const first = next.first && !current.first;
-  if (first ? now - (f.firstAt[next.id] || 0) < FARM_FIRST_MS : now - (f.urgentAt || 0) < FARM_URGENT_MS) return;
+  const { current, urgent } = ctx.plan();
+  const isFirst = (r) => r.first && !current.first;
+  // Le premier qui n'attend pas deja son prochain essai.
+  const next = urgent.find((r) => (isFirst(r) ? now - (f.firstAt[r.id] || 0) >= FARM_FIRST_MS : now - (f.urgentAt || 0) >= FARM_URGENT_MS));
+  if (!next) return;
   const tab = await chrome.tabs.get(f.tab).catch(() => null);
   if (!tab || !isOurs(tab, f)) return;                                              // l'utilisateur regarde
-  if (first) f.firstAt[next.id] = now;
+  if (isFirst(next)) f.firstAt[next.id] = now;
   else f.urgentAt = now;
   await openGame(ctx, next);
 }
 // Chrome redemarre et rouvre ses onglets sous d'autres numeros : on reprend le notre au lieu d'en
 // ouvrir un de plus a chaque demarrage, et on ferme la page Campagnes restee ouverte.
 async function recoverTabs(f, now) {
-  const { reading, had } = f.lost;
-  f.lost = null;
+  const { at, reading, had } = f.lost;
   const tabs = (await chrome.tabs.query({ url: 'https://www.twitch.tv/*' }).catch(() => [])).filter((t) => !t.pinned);
-  if (reading) for (const t of tabs) if (!t.active && /^\/drops\/campaigns/.test(pathOf(t))) await chrome.tabs.remove(t.id).catch(() => {});
-  const mine = had && f.tab == null && tabs.find((t) => (f.last && isOnChannel(t, f.last.channel)) || /[?&]tawatch=1(&|$)/.test(t.url || ''));
+  const visited = (t) => !t.active && (t.lastAccessed || 0) > at;                   // l'utilisateur y est alle depuis
+  const pages = tabs.filter((t) => /^\/drops\/campaigns/.test(pathOf(t)));
+  if (reading && pages.length === 1 && !pages[0].active && !visited(pages[0])) await chrome.tabs.remove(pages[0].id).catch(() => {});
+  let mine = null; let silent = false;
+  for (const t of had && f.tab == null ? tabs : []) {
+    if (visited(t)) continue;
+    if (/[?&]tawatch=1(&|$)/.test(t.url || '')) { mine = t; break; }
+    if (!f.last || !isOnChannel(t, f.last.channel)) continue;
+    // Le module participate a marque notre onglet : l'utilisateur peut avoir le sien sur la meme chaine.
+    const snap = await askTab(t);
+    if (snap && snap.farm) { mine = t; break; }
+    if (snap) continue;
+    silent = true;
+    // Chrome ne recharge pas toujours les onglets de fond : sans page, pas de marque a lire.
+    if ((t.discarded || t.status === 'unloaded') && !f.lost.woken) { f.lost.woken = true; await chrome.tabs.reload(t.id).catch(() => {}); }
+  }
+  if (!mine && silent && now - at < FARM_RESTORE_MAX_MS) { f.lost.reading = false; return false; }   // pas encore charge
+  f.lost = null;
   if (mine) { f.tab = mine.id; f.shown = !!mine.active; f.backAt = Math.max(now, mine.lastAccessed || 0); }
+  return true;
 }
 
 // ---- Lecture de la page Campagnes, dans un onglet de fond referme aussitot.
@@ -192,12 +214,13 @@ async function handleCampaigns(msg, sender) {
 }
 
 // ---- Ouverture d'une chaine.
-// other : une AUTRE chaine pour la meme campagne.
+// other : une AUTRE chaine pour la meme campagne, et pourquoi (voir changeChannel).
 async function openGame(ctx, row, other) {
   const { farm: f, now } = ctx;
   const slug = TAUtil.own(f.slugs, row.key) || '';
   const last = f.last;
-  const cur = { key: row.key, game: row.game, id: row.id, at: now, slug, channel: '', tries: [], fails: 0, ...TAUtil.own(f.tried, row.id), phase: 'search' };
+  const { tries = [], fails = 0 } = TAUtil.own(f.tried, row.id) || {};
+  const cur = { key: row.key, game: row.game, id: row.id, at: now, slug, channel: '', tries, fails, stuck: other === 'stuck', phase: 'search' };
   let tab = f.tab != null ? await chrome.tabs.get(f.tab).catch(() => null) : null;
   // Autre campagne du MEME jeu, chaine toujours en direct : on reste dessus.
   if (tab && !other && last && last.key === row.key) {
@@ -215,8 +238,8 @@ async function openGame(ctx, row, other) {
     else letGo(f, now);
     return;
   }
-  // L'onglet du farm est reutilise, sauf si l'utilisateur l'a emmene ailleurs.
-  if (tab && !here && !isOurs(tab, f)) tab = null;
+  // L'onglet du farm est reutilise, sauf si l'utilisateur l'a emmene ailleurs : il le garde.
+  if (tab && !here && !isOurs(tab, f)) { letGo(f, now); return; }
   f.seq = (f.seq || 0) + 1;
   cur.tok = String(f.seq);
   const url = TAFarm.searchUrl(row.game, slug, cur.tries, cur.tok);
@@ -244,7 +267,7 @@ function handleFarmPick(msg, sender) {
     if (slug) f.slugs[f.cur.key] = slug;
     if (!channel) {
       // Rien n'avancait sur la chaine precedente, et pas d'autre : le jeu est mis de cote.
-      if (f.cur.fails) putAside(f, f.cur, now);
+      if (f.cur.stuck) putAside(f, f.cur, now);
       else f.none[f.cur.key] = now;
       f.cur = null;
       await farmStep(ctx);
@@ -332,6 +355,8 @@ async function followCurrent(ctx) {
   const cur = f.cur;
   const tab = await chrome.tabs.get(f.tab).catch(() => null);
   if (!tab) { letGo(f, now); return; }                                              // ferme a la main
+  // Chrome ne donne l'adresse que des pages Twitch : sans adresse, l'utilisateur l'a emmene ailleurs.
+  if (!tab.url && !tab.pendingUrl && touchedByUser(tab, f)) { letGo(f, now); return; }
   if (cur.phase === 'search') {
     const path = pathOf(tab);
     if (path && !isOurs(tab, f) && !onSearch(tab, cur)) { letGo(f, now); return; }
@@ -420,8 +445,8 @@ async function changeChannel(ctx, tab, why) {
     f.cur = null;
     return;
   }
-  f.tried[cur.id] = { tries, fails };
-  await openGame(ctx, { key: cur.key, game: cur.game, id: cur.id }, true);
+  f.tried[cur.id] = { tries, fails, at: now };
+  await openGame(ctx, { key: cur.key, game: cur.game, id: cur.id }, why);
 }
 
 // Boutons du popup : passer un jeu, le reprendre, lire les campagnes.

@@ -1155,7 +1155,8 @@ function saveGames(change) {
   settingsChain = settingsChain.then(async () => {
     const { settings = {} } = await chrome.storage.local.get('settings');
     const farm = TAFarm.sanitizeFarm(settings);
-    await chrome.storage.local.set({ settings: { ...settings, ...TAFarm.sanitizeFarm({ ...farm, ...change(farm) }) } });
+    const next = change(farm, settings);
+    await chrome.storage.local.set({ settings: { ...settings, ...next, ...TAFarm.sanitizeFarm({ ...farm, ...next }) } });
   }).catch(() => {});
 }
 function addGame(name) {
@@ -1180,11 +1181,12 @@ function pickGame(name) { if (addGame(name)) gameInput.value = ''; gameInput.foc
 function renderFinder() {
   const typed = gameInput.value.trim();
   const mine = new Set(followed.map(TAFarm.key));
+  const was = finder.items[finder.at];   // la liste peut changer pendant la saisie : on suit le nom, pas la ligne
   const found = finder.open ? TAFarm.searchGames(typed, typed ? knownGames : openGames, currentLang).filter((x) => !mine.has(TAFarm.key(x.name))) : [];
   finder.items = found.map((x) => ({ ...x, end: gameEnds.get(TAFarm.key(x.name)) }));
   // Rien d'exact : on peut quand meme suivre ce qui est tape, pour un jeu que l'extension n'a jamais vu.
   if (found.length && TAFarm.key(typed) && !mine.has(TAFarm.key(typed)) && found[0].rank > 0) finder.items.push({ name: typed, raw: true });
-  if (finder.at >= finder.items.length) finder.at = -1;
+  finder.at = was ? finder.items.findIndex((x) => x.name === was.name && !x.raw === !was.raw) : -1;
   gameList.hidden = !finder.items.length;
   gameInput.setAttribute('aria-expanded', String(!gameList.hidden));
   const now = Date.now();
@@ -1228,6 +1230,7 @@ document.getElementById('game-form').addEventListener('submit', (e) => {
   const typed = gameInput.value.trim();
   if (finder.at >= 0) { pickGame(finder.items[finder.at].name); return; }
   if (!TAFarm.key(typed)) return;
+  if (followed.some((g) => TAFarm.key(g) === TAFarm.key(typed))) { pickGame(typed); return; }   // deja suivi : le dire
   if (!finder.open) openFinder();
   if (finder.items.length && finder.items[0].rank > 0) {
     gameMsg = { key: 'games.which', vars: { game: typed.slice(0, 60) } };
@@ -1239,9 +1242,14 @@ document.getElementById('game-form').addEventListener('submit', (e) => {
   pickGame(typed);
 });
 document.querySelectorAll('#game-order [data-order]').forEach((b) => {
-  // Passage a la main : la liste part de l'ordre affiche, pas de celui des ajouts.
-  b.addEventListener('click', () => saveGames((s) => (b.dataset.order === s.gamesOrder ? {} : b.dataset.order === 'end' ? { gamesOrder: 'end' } :
-    { gamesOrder: 'manual', games: [...shown.filter((g) => s.games.includes(g)), ...s.games.filter((g) => !shown.includes(g))] })));
+  // Premier passage a la main : la liste part de l'ordre affiche, pas de celui des ajouts. Ensuite,
+  // l'ordre range a la main est retrouve tel quel (gamesSorted).
+  b.addEventListener('click', () => saveGames((s, all) => {
+    if (b.dataset.order === s.gamesOrder) return {};
+    if (b.dataset.order === 'end') return { gamesOrder: 'end', gamesSorted: true };
+    if (all.gamesSorted) return { gamesOrder: 'manual' };
+    return { gamesOrder: 'manual', games: [...shown.filter((g) => s.games.includes(g)), ...s.games.filter((g) => !shown.includes(g))] };
+  }));
 });
 document.getElementById('auto-farm').addEventListener('change', (e) => update('autoFarm', e.target.checked));
 

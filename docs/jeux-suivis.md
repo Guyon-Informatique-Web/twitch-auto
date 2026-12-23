@@ -8,7 +8,7 @@ Choix de Valentin le 23 décembre 2026 sur maquette interactive (privée) : http
 - **Campagne trop courte** : étant donné une campagne qui finit dans 3 h et demande 5 h, alors le jeu est affiché « Sautée » et le suivant est pris.
 - **Personne en direct** : alors rien n'est affiché à l'écran, le jeu suivant est essayé, et un nouvel essai a lieu 15 min après.
 - **Jeu prioritaire** (étoile) : étant donné un farm en cours sur un autre jeu, quand la campagne d'un jeu prioritaire s'ouvre, alors il passe devant tout de suite, même si elle finit plus tard ; si personne ne la diffuse, le jeu quitté reprend et un nouvel essai a lieu une demi-heure après. Avec au moins un jeu prioritaire, la liste des campagnes est relue toutes les heures au lieu de trois, pour ne pas rater une campagne d'une nuit.
-- **Ordre à la main** : quand « À la main » est choisi, alors le premier jeu farmable de la liste est pris, et des flèches déplacent chaque jeu parmi ceux de même priorité.
+- **Ordre à la main** : quand « À la main » est choisi, alors le premier jeu farmable de la liste est pris, et des flèches déplacent chaque jeu parmi ceux de même priorité. Un changement d'ordre s'applique tout de suite, et l'ordre rangé à la main est retrouvé après un passage en automatique.
 - **Campagne plus pressée** : quand une campagne qui finit plus tôt redevient possible, elle passe devant, au plus une fois par heure ; si personne ne la diffuse, le jeu quitté reprend.
 - **Onglet repris par l'utilisateur** : jamais détourné ni fermé, même pendant la recherche ; rien d'autre ne s'ouvre avant 15 min.
 - **Tout est obtenu** (demande du 23/12/2026) : étant donné une campagne dont toutes les récompenses sont déjà obtenues, y compris avant l'installation de la 1.14, alors aucun stream n'est ouvert pour elle, et le stream du farm est fermé s'il n'y a plus rien d'autre à gagner (après le départ de l'utilisateur s'il est dessus). Les récompenses contre abonnement ne comptent pas.
@@ -23,7 +23,8 @@ Choix de Valentin le 23 décembre 2026 sur maquette interactive (privée) : http
 
 - `src/shared/farm.js` : règles pures (choix du jeu, états affichés). Le popup et le service worker appellent la même fonction `plan`.
 - `src/background/farm.js` : onglets et suivi, une passe par minute. État dans `chrome.storage.local`, clé `farm` ; liste des campagnes dans `campaigns`.
-- Redémarrage de Chrome (reconnu à la mémoire de session vide) : 30 s après, l'onglet rouvert par Chrome est repris (dernière chaîne, ou adresse avec `tawatch=1`) au lieu d'en ouvrir un de plus.
+- Redémarrage de Chrome (reconnu à la mémoire de session vide) : 30 s après, l'onglet rouvert par Chrome est repris (marque `ta_farm` dans la mémoire de l'onglet et dernière chaîne, ou adresse avec `tawatch=1`) au lieu d'en ouvrir un de plus. Un onglet de l'utilisateur sur la même chaîne n'a pas la marque : il n'est pas touché.
+- Chrome ne donne l'adresse que des pages Twitch (l'extension n'a pas la permission « tabs ») : un onglet du farm sans adresse et visité par l'utilisateur est considéré comme repris.
 - Chaque recherche porte un numéro (`tatok`), rendu avec la réponse : une page qui répond en retard n'est pas crue pour le jeu suivant.
 - `src/content/campaigns.js` : lecture de la page Campagnes, dans la prop React `campaigns`. Mesure du 23/12/2026 sur un compte connecté : 176 campagnes sur 132 jeux, avec date de fin exacte et minutes à regarder. Le DOM seul ne donne que le jeu et deux dates.
 - Recherche : `searchGames` dans `shared/farm.js`. Les noms viennent des campagnes ouvertes, plus ceux déjà vus sur la page Campagnes (clé `gamesSeen`, 600 au plus) : un jeu sans campagne ce jour-là se retrouve quand même.

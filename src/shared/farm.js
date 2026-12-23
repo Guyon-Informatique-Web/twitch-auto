@@ -137,6 +137,7 @@
     return Number(b.first) - Number(a.first) || (manual ? a.rank - b.rank : (a.end || 0) - (b.end || 0));
   }
 
+  // urgent : les jeux a farmer qui passent devant celui en cours, dans l'ordre.
   // Etat de chaque jeu suivi, dans l'ordre ou il sera farme : les prioritaires, puis la campagne qui
   // finit le plus tot, ou l'ordre de la liste (settings : sanitizeFarm). farm : { cur, none, aside, done } ecrit par le service worker ; earned : { ts, ids }
   // recompenses obtenues lues sur l'inventaire. status :
@@ -173,7 +174,7 @@
     rows.sort((a, b) => (manual ? 0 : ORDER[a.status] - ORDER[b.status]) || ahead(a, b, manual));
     const current = rows.find((r) => r.status === 'current') || null;
     const next = rows.find((r) => r.status === 'open') || null;
-    return { rows, current, next, urgent: !!current && !!next && ahead(next, current, manual) < 0 };
+    return { rows, current, next, urgent: current ? rows.filter((r) => r.status === 'open' && ahead(r, current, manual) < 0) : [] };
   }
 
   // Annuaire du jeu, filtre sur les drops. Slug inconnu (la page Campagnes ne le donne pas) : l'adresse

@@ -269,8 +269,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
     const prev = changes.settings.oldValue || {};
     if (cur.autoInventory && !prev.autoInventory) chrome.storage.local.remove('inventoryTab');   // rallumee a la main : on repart de zero
     if (wantsInventory(cur) && !wantsInventory(prev)) ensureInventoryTab();
-    const farm = (s) => JSON.stringify([s.enabled !== false, s.autoFarm, TAFarm.sanitizeFarm(s)]);
-    if (farm(cur) !== farm(prev)) farmTick();
+    const order = (s) => JSON.stringify(TAFarm.sanitizeFarm(s));
+    if (order(cur) !== order(prev)) farmReordered();
+    else if ((cur.enabled !== false) !== (prev.enabled !== false) || cur.autoFarm !== prev.autoFarm) farmTick();
     if (cur.enabled === false && prev.enabled !== false) allowSleep();   // coupee : Chrome reprend la main
   }
 });

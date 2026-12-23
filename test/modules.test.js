@@ -162,7 +162,7 @@ const flush = () => new Promise((r) => setImmediate(r));
   const picks = () => e.sent.map((m) => [m.type, m.channel, m.slug]);
   go({ pathname: '/directory/category/rust', search: '?filter=drops&tawatch=1&taskip=un,deux&tatok=7', cards: [link('/un'), link('/deux'), link('/trois')] });
   assert.strictEqual(e.replaced, 'https://www.twitch.tv/trois'); assert.deepStrictEqual(picks(), [['farmPick', 'trois', 'rust']]); assert.strictEqual(e.sent[0].tok, '7');
-  assert.deepStrictEqual(e.session, {}, 'une seule bascule par demande');
+  assert.deepStrictEqual(e.session, { ta_farm: '1' }, 'une seule bascule par demande ; onglet du farm marque');
   // Titre du jeu affiche et aucune carte pendant 60 s : personne en direct.
   go({ pathname: '/directory/category/rust', search: '?filter=drops&tawatch=1' });
   e.advance(59000); assert.deepStrictEqual(picks(), []); e.advance(2000); assert.deepStrictEqual(picks(), [['farmPick', '', 'rust']]);

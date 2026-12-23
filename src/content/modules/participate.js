@@ -98,6 +98,8 @@ TA.modules.participate = (function () {
       stopWatching();
       TA.log.info('participate', `chaine participante ouverte : ${slug}`);
       report(slug, id);
+      // Rendu par Chrome avec l'onglet apres un redemarrage (lu par liveState).
+      try { if (id) sessionStorage.setItem('ta_farm', '1'); } catch (e) { /* */ }
       // replace et non assign : l'annuaire ne reste pas dans l'historique, donc le bouton
       // Precedent ne rouvre pas l'annuaire (qui reposerait le drapeau et repartirait ici).
       location.replace('https://www.twitch.tv/' + slug);
