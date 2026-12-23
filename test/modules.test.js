@@ -213,24 +213,24 @@ const flush = () => new Promise((r) => setImmediate(r));
   const page = (o) => {
     const p = env({ pathname: '/drops/campaigns', hidden: o.hidden !== false }); p.settings = { autoFarm: true, games: o.games || ['rust'] }; p.g.CustomEvent = e.g.CustomEvent; p.g.TA.dom.isSignedOut = () => false;
     let ticks = []; p.g.setInterval = (fn) => ticks.push(fn); p.g.clearInterval = (i) => { ticks[i - 1] = null; }; p.poll = async (n) => { for (let i = 0; i < n; i++) { ticks.forEach((f) => f && f()); p.advance(o.slow || 0); await flush(); } };
-    const at = { startAt: '1970-01-02T00:00:00Z' }; const camps = [camp(at), camp({ ...at, id: 'b' }), camp({ ...at, id: 'z', game: { displayName: 'Palia' } })]; p.clicks = [];
+    const at = { startAt: '1970-01-02T00:00:00Z' }; const camps = [camp(at), camp({ ...at, id: 'b' }), camp({ ...at, id: 'z', game: { displayName: 'Palia' } }), ...(o.more ? [camp({ ...at, id: 'y', game: { displayName: 'Zelda' } })] : [])]; p.clicks = [];
     const make = (game, ids) => {
       const b = { ...card(camps), open: false, click() { b.open = !b.open; p.clicks.push(game); }, querySelectorAll: () => [{ textContent: game }] };
       const row = (id) => ({ __reactFiber$x: { memoizedProps: { channels: o.chans[id], timeBasedDrops: [] }, return: { memoizedProps: {}, return: { memoizedProps: { dropID: id } } } } });
       b.parentElement = { parentElement: null, querySelectorAll: (s) => (s === '*' ? (b.open && !o.mute ? ids.map(row) : []) : [b]) };
       return b;
     };
-    const all = [make('Rust', ['a', 'b']), make('Palia', ['z'])];
+    const all = [make('Rust', ['a', 'b']), make('Palia', ['z']), make('Zelda', ['y'])];
     p.document.querySelectorAll = (s) => (s.includes('"false"') ? all.filter((b) => !b.open) : all);
     p.load('campaigns.js'); p.load('modules/campaigns.js').campaigns.start(); return p;
   };
-  const chans = { a: [], b: [{ name: 'un' }, { name: 'Deux' }], z: [] };
+  const chans = { a: [], b: [{ name: 'un' }, { name: 'Deux' }], z: [], y: [] };
   const got = (p) => p.sent.map((x) => x.list.map((y) => `${y.id} ${y.chans && y.chans.join()}`).join(' ; '));
   let p = page({ chans }); await p.poll(6);
   assert.deepStrictEqual(got(p), ['a  ; b un,Deux ; z undefined']); assert.deepStrictEqual(p.clicks, ['Rust', 'Rust'], 'jeu suivi seulement, refermee');
   p = page({ chans, hidden: false }); await p.poll(6); assert.deepStrictEqual(p.clicks, [], 'jamais sous les yeux de l utilisateur'); assert.strictEqual(p.sent.length, 1);
   p = page({ chans, mute: true }); await p.poll(20); assert.deepStrictEqual(got(p), ['a undefined ; b undefined ; z undefined'], 'detail illisible : la liste part quand meme');
-  p = page({ chans, slow: 26000, games: ['Rust', 'Palia'] }); await p.poll(6); assert.deepStrictEqual(got(p), ['a  ; b un,Deux ; z undefined'], 'trop lent : ce qui est lu part quand meme');
+  p = page({ chans, slow: 26000, more: true, games: ['Rust', 'Palia', 'Zelda'] }); await p.poll(6); assert.deepStrictEqual(got(p), ['a  ; b un,Deux ; z  ; y undefined'], 'trop lent : ce qui est lu part quand meme');
   // Sans compte connecte.
   const f = env({ pathname: '/drops/campaigns' }); f.g.TA.dom.isSignedOut = () => true;
   f.load('modules/campaigns.js').campaigns.start(); f.advance(21000);

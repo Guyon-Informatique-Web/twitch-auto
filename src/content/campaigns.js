@@ -101,13 +101,21 @@
     var tries = 0;
     var step = setInterval(function () {
       try {
-        if (!games.length || Date.now() > end) { clearInterval(step); if (card) card.click(); done(out); return; }
-        if (!card) { card = cardOf(games[0][0]); tries = 0; if (card) card.click(); else games.shift(); return; }
-        readChannels(card, out);
-        if (!games[0][1].every(function (id) { return out[id]; }) && ++tries < 12) return;
-        card.click();
-        card = null;
-        games.shift();
+        if (card) {
+          readChannels(card, out);
+          var late = Date.now() > end;
+          if (!late && !games[0][1].every(function (id) { return out[id]; }) && ++tries < 12) return;
+          card.click();
+          card = null;
+          games.shift();
+          if (late) games = [];
+        }
+        // La carte suivante est depliee dans la foulee : un seul reveil par jeu.
+        for (tries = 0; games.length && !card; ) {
+          card = cardOf(games[0][0]);
+          if (card) card.click(); else games.shift();
+        }
+        if (!games.length) { clearInterval(step); done(out); }
       } catch (e) { clearInterval(step); done(out); }
     }, 400);
   }
