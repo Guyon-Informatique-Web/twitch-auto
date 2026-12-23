@@ -147,6 +147,13 @@ const names = (o) => Object.keys(o);
   assert.deepStrictEqual(d.calls.updated.map((x) => [x[0], x[1].muted]), [[1, false]]);
   assert.deepStrictEqual(d.calls.reloaded, [3], 'fenetre reduite : onglet recharge, il gere de nouveau son son');
 }
+// Rechargement apres MAJ coupe : un onglet de fond reste muet, il ne se met pas a sonner.
+{
+  const d = boot({ store: { settings: { autoReloadTabs: false } }, tabs: [
+    { id: 1, url: 'https://www.twitch.tv/a', active: false, status: 'complete', mutedInfo: { muted: true, reason: 'extension', extensionId: 'ext' } }] });
+  await d.on.installed({ reason: 'update' }); await flush();
+  assert.strictEqual(d.calls.updated.length + d.calls.reloaded.length, 0);
+}
 // Rechargement de l'inventaire : confie a l'onglet, force d'ici s'il ne repond pas.
 {
   const d = boot({ tabs: [{ id: 1, url: INV, answers: true }, { id: 2, url: INV }] });

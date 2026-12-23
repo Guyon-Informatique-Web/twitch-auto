@@ -165,7 +165,7 @@ async function unmuteLeftTabs(reloaded) {
   try {
     const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' });
     for (const tab of tabs) {
-      if (tab.id != null && !reloaded.has(tab.id)) await setTabMuted(tab.id, false);
+      if (tab.id != null && tab.active && !reloaded.has(tab.id)) await setTabMuted(tab.id, false);
     }
   } catch (e) { /* ignore */ }
 }
