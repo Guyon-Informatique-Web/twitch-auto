@@ -39,6 +39,14 @@ const two = [c('x', 'Rust', 9, [60], 'Noel'), c('y', 'Rust', 99, [300], 'Hiver')
   let x = r({ none: { r1: now, r2: now - 60000, rust: now } }); assert.deepStrictEqual([x.status, x.retryAt, x.own], ['offline', now - 60000 + F.OFFLINE_RETRY_MS, false]);
   assert.strictEqual(r({ none: { r1: now, r2: now } }, L.slice(0, 2)).own, true);
   x = r({ aside: { r1: { until: now + 2 * H }, r2: { until: now + H } } }, L.slice(0, 2)); assert.deepStrictEqual([x.status, x.until, x.why], ['aside', now + H, 'stuck']);
+  // L'ordre entre les jeux suit la campagne la plus pressee de chacun, pas celle qui passe devant.
+  {
+    const G = [c('g', 'Rust', 20, [60]), { ...c('x', 'Rust', 200, [60]), chans: ['un'] }, c('p', 'Palia', 50, [60])]; const q = (farm) => F.plan({ settings: { games: ['Rust', 'Palia'] }, campaigns: G, farm }, now);
+    assert.strictEqual(q({}).next.id, 'x'); assert.strictEqual(q({ none: { x: now } }).next.id, 'g'); assert.strictEqual(q({ firstAt: { x: now }, sideAt: now }).next.id, 'g');
+    assert.deepStrictEqual(q({ cur: { key: 'rust', id: 'x' } }).urgent, []); assert.deepStrictEqual(q({ cur: { key: 'palia', id: 'p' } }).urgent.map((v) => v.id), ['x']);
+    const late = F.plan({ settings: { games: ['Rust'] }, campaigns: G, farm: { aside: { rust: { until: now + H, why: 'stuck' } }, none: { x: now } } }, now).rows[0]; assert.deepStrictEqual([late.status, late.own, late.resume], ['offline', false, true]);
+    assert.strictEqual(F.plan({ settings: { games: ['Rust'] }, campaigns: [c('g', 'Rust', 8.05, [240]), { ...c('x', 'Rust', 200, [240]), chans: ['un'] }] }, now).next.id, 'g', 'marge');
+  }
   // Reservee d'abord, sauf si la campagne ouverte a tous n'aurait plus le temps apres.
   const all = c('g', 'Rust', 10, [60]); const one = (o) => ({ ...c('s', 'Rust', 90, [120]), chans: ['un'], ...o });
   assert.strictEqual(r({}, [all, one()]).id, 's'); assert.strictEqual(r({}, [{ ...all, end: now + 2.5 * H }, one()]).id, 'g'); assert.strictEqual(r({ none: { s: now } }, [all, one()]).id, 'g');

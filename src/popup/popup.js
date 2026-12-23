@@ -1026,7 +1026,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, now) {
   shown = p.rows.map((r) => r.game);
   const card = nowCard(settings, list, farm, p, now);
   const farming = !!card && !!p.current;
-  const rows = p.rows.map((r) => [r.game, r.key, r.sure ? 'sure' : r.status, r.first, ...(list ? rowText(r, farming, p.next, now) : [t('games.st.unknown'), ''])]);
+  const rows = p.rows.map((r) => [r.game, r.key, r.sure ? 'sure' : r.status, r.first, ...(list ? rowText(r, farming, p.next, now) : [t('games.st.unknown'), '']), !!r.resume]);
   const mine = new Set(followed.map(TAFarm.key));
   const soon = (list || []).filter((c) => c.end > now && c.start <= now).sort((a, b) => a.end - b.end);
   gameEnds = new Map([...soon].reverse().map((c) => [TAFarm.key(c.game), c.end]));
@@ -1072,7 +1072,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, now) {
     wrap.replaceChildren(e);
   } else {
     const ul = document.createElement('ul'); ul.className = 'games';
-    rows.forEach(([game, key, status, first, txt, cls], i) => {
+    rows.forEach(([game, key, status, first, txt, cls, resume], i) => {
       const li = document.createElement('li'); li.className = 'game';
       const b = document.createElement('b'); b.textContent = game;
       const s = document.createElement('small'); s.className = cls; s.textContent = txt;
@@ -1087,7 +1087,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, now) {
       star.setAttribute('aria-label', t('games.first', { game }));
       star.title = t('games.firstTip');
       star.dataset.fk = 'first:' + key;
-      if ((status === 'aside' || status === 'done') && !off) {
+      if ((status === 'aside' || status === 'done' || resume) && !off) {
         const back = makeButton(t('games.resume'), 'add', () => { rm.focus(); farmSend('farmResume', key); });
         back.dataset.fk = 'back:' + key;
         back.setAttribute('aria-label', t('games.resumeAria', { game }));

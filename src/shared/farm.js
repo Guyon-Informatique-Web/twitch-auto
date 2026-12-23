@@ -9,6 +9,10 @@
   const MAX_SEEN = 600;
   const MAX_CHANS = 300;
   const OFFLINE_RETRY_MS = 15 * 60 * 1000;     // aucune chaine en direct : nouvel essai
+  // Campagne reservee qui passe devant une campagne ouverte a toutes les chaines du meme jeu.
+  const SIDE_MS = 15 * 60 * 1000;              // au plus un essai par quart d'heure, toutes confondues
+  const SIDE_EACH_MS = 30 * 60 * 1000;         // et un par demi-heure pour chacune
+  const SIDE_SPARE_MS = 45 * 60 * 1000;        // marge laissee a l'autre : chargements, releves, coupures
   const LIST_TTL_MS = 3 * 60 * 60 * 1000;      // la liste des campagnes est relue au-dela
   const LIST_FIRST_TTL_MS = 60 * 60 * 1000;    // idem avec un jeu prioritaire : sa campagne peut ne durer qu'une nuit
 
@@ -144,7 +148,7 @@
 
   // a passe avant b : jeu prioritaire d'abord, puis l'ordre choisi.
   function ahead(a, b, manual) {
-    return Number(b.first) - Number(a.first) || (manual ? a.rank - b.rank : (a.end || 0) - (b.end || 0));
+    return Number(b.first) - Number(a.first) || (manual ? a.rank - b.rank : (a.due || 0) - (b.due || 0));
   }
 
   // urgent : ce qui passe devant la campagne en cours, dans l'ordre : d'autres jeux, puis les campagnes
@@ -183,21 +187,27 @@
       const ready = free.filter((x) => !retryOf(x));
       // Une campagne reservee passe avant celles ouvertes a toutes les chaines du jeu, tant qu'elles ont le
       // temps d'etre finies apres elle : son streamer n'est en direct que quelques heures.
-      const side = ready.find((r) => reserved(r) && fit.every((x) => reserved(x) || x.left * 60000 + r.left * 60000 <= x.end - now));
+      // Les essais sont espaces, et la moins recemment essayee passe la premiere.
       const cur = isCur && fit.find((x) => x.id === f.cur.id);
-      const c = cur || side || ready[0] || free[0] || fit[0] || todo[0];
+      const everyone = cur && !reserved(cur) ? [cur] : ready.filter((x) => !reserved(x));
+      const triedAt = (x) => Number(U.own(f.firstAt, x.id)) || 0;
+      const sides = !everyone.length || now - (f.sideAt || 0) < SIDE_MS ? [] : ready
+        .filter((r) => reserved(r) && now - triedAt(r) >= SIDE_EACH_MS && everyone.every((x) => (x.left + r.left) * 60000 + SIDE_SPARE_MS <= x.end - now))
+        .sort((a, b) => triedAt(a) - triedAt(b));
+      const c = cur || sides[0] || everyone[0] || ready[0] || free[0] || fit[0] || todo[0];
+      // Le rang du jeu parmi les autres suit sa campagne la plus pressee, pas celle qui passe devant.
+      row.due = Math.min(c.end, ...ready.map((x) => x.end));
+      row.side = !cur && c === sides[0];
       Object.assign(row, { id: c.id, campaign: c.name, end: c.end, left: c.left, chans: c.chans });
       if (isCur) {
         // Celles qui peuvent interrompre la campagne en cours du meme jeu.
-        const sides = cur && !reserved(cur) && side ? ready.filter((r) => reserved(r) && r.left * 60000 + cur.left * 60000 <= cur.end - now)
-          .map((r) => ({ ...row, id: r.id, campaign: r.name, end: r.end, left: r.left, chans: r.chans, status: 'open', side: true })) : [];
-        return { ...row, status: 'current', sides };
+        return { ...row, status: 'current', sides: cur && !reserved(cur) ? sides.map((r) => ({ ...row, id: r.id, campaign: r.name, end: r.end, left: r.left, chans: r.chans, status: 'open', side: true })) : [] };
       }
       const skip = U.own(f.aside, k);
       if (skip && skip.why === 'skip' && skip.until > now) return { ...row, status: 'aside', until: skip.until, why: 'skip' };
       if (fit.length ? !free.length : todo.every(asideOf)) return { ...row, status: 'aside', until: Math.min(...(fit.length ? fit : todo).map((x) => asideOf(x).until)), why: 'stuck' };
       if (!fit.length) return { ...row, status: 'short' };
-      if (retryOf(c)) return { ...row, status: 'offline', retryAt: Math.min(...free.map(retryOf)), own: free.every(reserved) };
+      if (retryOf(c)) return { ...row, status: 'offline', retryAt: Math.min(...free.map(retryOf)), own: todo.every(reserved), resume: free.length < fit.length };
       return { ...row, status: 'open' };
     });
     // A la main, la liste affichee garde l'ordre choisi ; sinon les jeux a farmer remontent.

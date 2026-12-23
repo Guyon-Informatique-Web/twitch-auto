@@ -32,7 +32,6 @@ const FARM_DEAF_MIN = 3;                     // minutes sans reponse (onglet gel
 const FARM_DONE_MS = 12 * 60 * 60 * 1000;    // "termine" est une deduction : reverifie ensuite
 const FARM_URGENT_MS = 60 * 60 * 1000;       // au plus une bascule par heure vers une campagne plus pressee
 const FARM_FIRST_MS = 30 * 60 * 1000;        // jeu prioritaire : tout de suite, puis un essai par demi-heure
-const FARM_SIDE_MS = 15 * 60 * 1000;         // campagne reservee du meme jeu : au plus une bascule par quart d'heure
 const FARM_EARNED_MS = 90 * 1000;            // premiere lecture de l'inventaire : 20 a 40 s en arriere-plan
 const FARM_RESTORE_MS = 30 * 1000;           // au demarrage, le temps que Chrome rouvre ses onglets
 const FARM_RESTORE_MAX_MS = 3 * 60 * 1000;   // et que le notre reponde
@@ -195,13 +194,12 @@ async function switchToUrgent(ctx) {
   if (farmBusy != null || f.cur.paused) return;
   const isFirst = (r) => r.first && !ctx.plan().current.first;
   // Le premier qui n'attend pas deja son prochain essai.
-  const next = await firstLive(ctx, () => ctx.plan().urgent.find((r) => (r.side ? now - (f.sideAt || 0) >= FARM_SIDE_MS && now - (f.firstAt[r.id] || 0) >= FARM_FIRST_MS : isFirst(r) ? now - (f.firstAt[r.id] || 0) >= FARM_FIRST_MS : now - (f.urgentAt || 0) >= FARM_URGENT_MS)));
+  const next = await firstLive(ctx, () => ctx.plan().urgent.find((r) => (r.side && r.key === f.cur.key ? true : isFirst(r) ? now - (f.firstAt[r.id] || 0) >= FARM_FIRST_MS : now - (f.urgentAt || 0) >= FARM_URGENT_MS)));
   if (!next || await needsChannels(ctx, next)) return;
   const tab = await chrome.tabs.get(f.tab).catch(() => null);
   if (!tab || !isOurs(tab, f)) return;                                              // l'utilisateur regarde
-  if (next.side) f.sideAt = now;
-  if (next.side || isFirst(next)) f.firstAt[next.id] = now;
-  else f.urgentAt = now;
+  if (isFirst(next)) f.firstAt[next.id] = now;
+  else if (next.key !== f.cur.key) f.urgentAt = now;
   await openGame(ctx, next);
 }
 // Chrome redemarre et rouvre ses onglets sous d'autres numeros : on reprend le notre au lieu d'en
@@ -292,6 +290,7 @@ async function openGame(ctx, row, other) {
   }
   // L'onglet du farm est reutilise, sauf si l'utilisateur l'a emmene ailleurs : il le garde.
   if (tab && !here && !isOurs(tab, f)) { letGo(f, now); return; }
+  if (row.side) { f.sideAt = now; f.firstAt[row.id] = now; }                        // essai note, reussi ou non
   f.seq = (f.seq || 0) + 1;
   cur.tok = String(f.seq);
   const url = TAFarm.searchUrl(row.game, slug, cur.tries, cur.tok, row.live);
@@ -459,7 +458,10 @@ async function followCurrent(ctx) {
     cur.bad = 0;
     cur.paused = false;
     // Raid, ou chaine ouverte avant de connaitre la liste : cette campagne ne s'y gagne peut-etre pas.
-    if (snap.channel !== cur.channel) { cur.channel = snap.channel; f.last = { key: cur.key, channel: snap.channel }; }   // raid
+    const moved = snap.channel !== cur.channel;
+    // Autre chaine qui ne compte pas, choisie par l'utilisateur ou arrivee sous ses yeux : il garde l'onglet.
+    if (moved && cur.own && !camp.chans.includes(snap.channel) && touchedByUser(tab, f)) { letGo(f, now); return; }
+    if (moved) { cur.channel = snap.channel; f.last = { key: cur.key, channel: snap.channel }; }   // raid
     if (cur.own && !camp.chans.includes(snap.channel)) { await changeChannel(ctx, tab, 'gone'); return; }
     cur.left = 0;
     return checkProgress(ctx, camp, tab);
