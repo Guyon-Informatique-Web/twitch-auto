@@ -254,7 +254,22 @@ chrome.runtime.onStartup.addListener(async () => {
   await chrome.storage.local.remove('inventoryTab');   // les numeros d'onglet changent a chaque demarrage
   ensureInventoryTab();
 });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'checkUpdate') checkUpdate(); if (a.name === 'inventory') ensureInventoryTab(); if (a.name === 'badge') { updateBadge(true); farmTick(); } });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'checkUpdate') checkUpdate(); if (a.name === 'inventory') ensureInventoryTab(); if (a.name === 'badge') { updateBadge(true); farmTick().then(checkFiles).catch(() => {}); } });
+// Dossier de l'extension remplace par une autre version : elle se relance seule, comme avec le bouton
+// "Recharger" de chrome://extensions (verifie dans Chrome le 23/12/2026 : le manifest est relu sur le
+// disque, et runtime.reload prend les nouveaux fichiers). Deux passes de suite avec la meme version,
+// pour laisser finir la copie ; une seule relance par version, pour ne jamais tourner en boucle.
+async function checkFiles() {
+  const r = await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' });
+  const { version } = await r.json();                       // fichier a moitie copie : illisible, passe suivante
+  if (!version || version === chrome.runtime.getManifest().version || farmBusy != null) return;
+  const { newFiles } = await chrome.storage.session.get('newFiles');
+  if (newFiles !== version) { await chrome.storage.session.set({ newFiles: version }); return; }
+  const { reloadedFor } = await chrome.storage.local.get('reloadedFor');
+  if (reloadedFor === version) return;
+  await enqueue(async () => { await chrome.storage.local.set({ reloadedFor: version }); });
+  chrome.runtime.reload();
+}
 // A chaque reveil du service worker : Chrome oublie le badge quand il redemarre, et la doc de
 // chrome.alarms demande de verifier que l'alarme existe toujours.
 ensureAlarm();

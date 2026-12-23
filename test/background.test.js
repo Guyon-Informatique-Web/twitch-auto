@@ -7,7 +7,7 @@ const vm = require('vm');
 const SW = path.join(__dirname, '../src/background');
 const INV = 'https://www.twitch.tv/drops/inventory';
 
-function boot({ store = {}, session = {}, tabs = [], remote = null, windowState = 'normal', live = [] } = {}) {
+function boot({ store = {}, session = {}, tabs = [], remote = null, windowState = 'normal', live = [], disk = { version: '1.0.0' } } = {}) {
   const on = {};
   const evt = (name) => ({ addListener: (fn) => { on[name] = fn; } });
   const calls = { created: [], reloaded: [], updated: [], notifs: [], badge: [], alarms: [], sent: [], removed: [], shown: [] };
@@ -17,7 +17,7 @@ function boot({ store = {}, session = {}, tabs = [], remote = null, windowState 
   const chrome = {
     runtime: {
       id: 'ext', onInstalled: evt('installed'), onStartup: evt('startup'), onMessage: evt('message'),
-      getURL: (p) => 'chrome-extension://ext/' + p, getManifest: () => ({ version: '1.0.0' })
+      getURL: (p) => 'chrome-extension://ext/' + p, getManifest: () => ({ version: '1.0.0' }), reload: () => { calls.restarts = (calls.restarts || 0) + 1; }
     },
     storage: {
       onChanged: evt('changed'),
@@ -52,7 +52,7 @@ function boot({ store = {}, session = {}, tabs = [], remote = null, windowState 
   class FakeDate extends Date { static now() { return clock; } }
   const ctx = vm.createContext({
     chrome, console, URL, AbortSignal, Date: FakeDate, setTimeout: (fn, ms) => { if (ms !== 3000) fn(); }, clearTimeout() {},
-    fetch: async (u) => /previews-ttv/.test(u) ? (calls.probed = (calls.probed || 0) + 1, { ok: live.includes(/live_user_(\w+)-80x45/.exec(u)[1]) }) : ({ ok: !!remote, json: async () => ({ tag_name: remote, assets: [] }) })
+    fetch: async (u) => /manifest\.json$/.test(u) ? { json: async () => { if (!disk.version) throw new Error('copie en cours'); return disk; } } : /previews-ttv/.test(u) ? (calls.probed = (calls.probed || 0) + 1, { ok: live.includes(/live_user_(\w+)-80x45/.exec(u)[1]) }) : ({ ok: !!remote, json: async () => ({ tag_name: remote, assets: [] }) })
   });
   ctx.self = ctx;
   ctx.importScripts = (...f) => f.forEach((x) => vm.runInContext(fs.readFileSync(path.join(SW, x), 'utf8'), ctx));
@@ -351,6 +351,14 @@ const names = (o) => Object.keys(o);
   // L'inventaire est garde ouvert pour les jeux suivis, meme sans "Inventaire auto".
   d = boot({ store: { settings: { enabled: true, autoFarm: true, games: ['Rust'] }, campaigns: { ts: T0, list: [] } } }); d.on.alarm({ name: 'inventory' }); await flush();
   assert.deepStrictEqual(d.calls.created, [INV]);
+}
+// Dossier remplace par une autre version : relancee seule, une fois, et pas pendant la copie.
+{
+  const disk = { version: '1.0.0' }; const d = boot({ disk }); await d.minute(5); assert.strictEqual(d.calls.restarts, undefined);
+  disk.version = ''; await d.minute(3); assert.strictEqual(d.calls.restarts, undefined, 'manifest illisible');
+  disk.version = '1.1.0'; await d.minute(); assert.strictEqual(d.calls.restarts, undefined, 'une minute de marge'); await d.minute(); assert.strictEqual(d.calls.restarts, 1);
+  await d.minute(10); assert.strictEqual(d.calls.restarts, 1, 'jamais en boucle');
+  disk.version = '1.0.0'; await d.minute(3); assert.strictEqual(d.calls.restarts, 1);
 }
 // Reveil du service worker : badge et alarmes remis.
 {
