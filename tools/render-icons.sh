@@ -15,4 +15,6 @@ HTML
     --window-size=$size,$size \
     --screenshot=icons/icon-$size.png "file://$tmp/icon.html"
 done
+# Chrome compte sa barre dans --window-size : la 128 est deja sortie coupee. Le test le dit.
+node test/util.test.js
 echo "icones generees"

@@ -1,5 +1,7 @@
 # Changelog
 
+- v1.16.2 : **icone des notifications entiere**. La grande icone (128 px), affichee dans les notifications, etait coupee : il en manquait les deux tiers du bas.
+
 - v1.16.1 : **plus de deuxieme stream apres une mise a jour** (vu par Valentin). En se relancant, l'extension oubliait l'onglet des jeux suivis ; si on allait le voir a ce moment-la, elle le laissait et en ouvrait un autre. Elle reprend maintenant le meme onglet, au meme endroit, et recharge sa page si elle ne repond plus. Idem apres un raid, pendant une recherche de chaine ou la lecture des campagnes ; et la pause de 15 min apres un onglet ferme ou repris est gardee. Les onglets Twitch en cours de rechargement ne sont plus comptes comme des alertes sur l'icone.
 
 - v1.16.0 : **se relance seule apres une mise a jour** (demande de Valentin). Quand le contenu du dossier est remplace par une autre version, l'extension le voit en deux minutes environ et se relance, sans passer par `chrome://extensions`. Une seule relance par version ; jamais pendant la copie des fichiers ni pendant l'affichage d'une chaine des jeux suivis. Pour passer a cette version-ci, il faut encore cliquer une fois sur "Recharger".

@@ -376,3 +376,26 @@ console.log('OK util + i18n');
   const long = m('y'.repeat(294) + ' chaine1 est'); assert.ok(!/chai?n?e?1|chain/.test(long.replace('[chaine]', '')), long);
   assert.ok(m('mot '.repeat(200)).length <= 301); assert.strictEqual(m(null), '');
 }
+
+// Icones : dessin entier, du premier au dernier rang (la 128 a longtemps ete coupee au tiers).
+{
+  const fs = require('fs'); const path = require('path'); const zlib = require('zlib');
+  for (const size of [16, 32, 48, 128]) {
+    const png = fs.readFileSync(path.join(__dirname, `../icons/icon-${size}.png`));
+    assert.deepStrictEqual([png.readUInt32BE(16), png.readUInt32BE(20), png[24], png[25]], [size, size, 8, 6], 'RGBA 8 bits');
+    const parts = [];
+    for (let i = 8; i < png.length;) { const n = png.readUInt32BE(i); if (png.toString('latin1', i + 4, i + 8) === 'IDAT') parts.push(png.subarray(i + 8, i + 8 + n)); i += n + 12; }
+    const raw = zlib.inflateSync(Buffer.concat(parts)); const line = size * 4; let prev = Buffer.alloc(line); let last = -1;
+    for (let y = 0; y < size; y++) {
+      const type = raw[y * (line + 1)]; const cur = Buffer.from(raw.subarray(y * (line + 1) + 1, (y + 1) * (line + 1)));
+      for (let x = 0; x < line; x++) {
+        const a = x > 3 ? cur[x - 4] : 0; const b = prev[x]; const c = x > 3 ? prev[x - 4] : 0; const p = a + b - c;
+        const pa = Math.abs(p - a); const pb = Math.abs(p - b); const pc = Math.abs(p - c);
+        cur[x] += [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][type];
+      }
+      if (cur[size / 2 * 4 + 3] > 0) last = y;
+      prev = cur;
+    }
+    assert.ok(last >= size - 3, `icon-${size}.png coupee au rang ${last}`);
+  }
+}
