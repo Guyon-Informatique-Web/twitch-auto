@@ -69,4 +69,13 @@ assert.deepStrictEqual(look('cs2'), ['Carrot Slime 2', 'Counter-Strike 2'], 'amb
 assert.deepStrictEqual(look('pokemon'), ['Pokémon GO']); assert.deepStrictEqual(look('原'), ['原神']); assert.deepStrictEqual(look('zzz'), []);
 assert.deepStrictEqual(look(''), ['原神', 'Age of Wonders 4', 'Call of Duty: Warzone', 'Carrot Slime 2', 'Counter-Strike 2', 'Grand Theft Auto V', 'Pokémon GO', 'Rust', 'Rustler', "Tom Clancy's The Division: Resurgence", 'Trust'].sort((a, b) => a.localeCompare(b, 'fr')));
 assert.deepStrictEqual(F.rememberGames(['Warframe', 'rust', 5, ''], [{ game: 'Rust' }]), ['Rust', 'Warframe']); assert.deepStrictEqual(F.rememberGames(undefined, null), []);
+// Recompenses obtenues : toutes, la campagne est finie ; une partie, il ne reste que les autres.
+const E1 = [{ ...c('a', 'Rust', 48, [60, 240]), ids: ['d1', 'd2'] }];
+const won = (...ids) => F.plan({ settings: { games: ['Rust'] }, campaigns: E1, earned: { ts: now, ids } }, now).rows[0];
+assert.deepStrictEqual([won('d1', 'd2').status, won('d1', 'd2').sure], ['done', true]);
+assert.deepStrictEqual([won('d2').status, won('d2').left], ['open', 60]); assert.strictEqual(won('autre').left, 240);
+assert.strictEqual(F.plan({ settings: { games: ['Rust'] }, campaigns: [list[0]], earned: { ts: now, ids: ['d1'] } }, now).rows[0].status, 'open', 'identifiants inconnus');
+const raw = (drops) => F.sanitizeCampaigns([{ id: 'x', name: 'N', game: 'Rust', start: 1, end: 2, drops }])[0];
+assert.deepStrictEqual(raw([[60, 0, 'd1'], [0, 1, 'abo'], [120, 0, 'd3']]).ids, ['d1', 'd3']); assert.strictEqual(raw([[60, 0, 'd1'], [120, 0]]).ids, undefined);
+assert.deepStrictEqual(F.sanitizeIds(['a-1', 'a-1', 5, '<b>', '']), ['a-1']); assert.deepStrictEqual(F.sanitizeIds('x'), []);
 console.log('OK farm');

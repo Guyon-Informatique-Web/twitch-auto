@@ -977,8 +977,8 @@ function farmSend(type, key) {
   } catch (e) { /* contexte invalide */ }
 }
 async function loadGames() {
-  const { settings = {}, campaigns, farm = {}, stats = {}, gamesSeen } = await chrome.storage.local.get(['settings', 'campaigns', 'farm', 'stats', 'gamesSeen']);
-  renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, gamesSeen, Date.now());
+  const { settings = {}, campaigns, farm = {}, stats = {}, gamesSeen, earned } = await chrome.storage.local.get(['settings', 'campaigns', 'farm', 'stats', 'gamesSeen', 'earned']);
+  renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, gamesSeen, earned, Date.now());
 }
 function rowText(r, farming, firstOpen, now) {
   const when = r.end ? TAUtil.formatRelativeFuture(r.end, now, currentLang) : '';
@@ -1012,7 +1012,7 @@ function nowCard(settings, list, farm, p, now) {
 }
 function readFailKey(farm) { return farm.readFail && farm.readFail.why === 'login' ? 'games.failLogin' : 'games.failRead'; }
 
-function renderGames(settings, campaigns, farm, stats, gamesSeen, now) {
+function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, now) {
   const { games, gamesFirst, gamesOrder } = TAFarm.sanitizeFarm(settings);
   const manual = gamesOrder === 'manual';
   followed = games;
@@ -1022,11 +1022,11 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, now) {
   auto.checked = settings.autoFarm === true;
   auto.disabled = off;
 
-  const p = TAFarm.plan({ settings, campaigns: list, farm, stats }, now);
+  const p = TAFarm.plan({ settings, campaigns: list, farm, stats, earned }, now);
   shown = p.rows.map((r) => r.game);
   const card = nowCard(settings, list, farm, p, now);
   const farming = !!card && !!p.current;
-  const rows = p.rows.map((r) => [r.game, r.key, r.status, r.first, ...(list ? rowText(r, farming, p.next, now) : [t('games.st.unknown'), ''])]);
+  const rows = p.rows.map((r) => [r.game, r.key, r.sure ? 'sure' : r.status, r.first, ...(list ? rowText(r, farming, p.next, now) : [t('games.st.unknown'), ''])]);
   const mine = new Set(followed.map(TAFarm.key));
   const soon = (list || []).filter((c) => c.end > now && c.start <= now).sort((a, b) => a.end - b.end);
   gameEnds = new Map([...soon].reverse().map((c) => [TAFarm.key(c.game), c.end]));
@@ -1484,7 +1484,7 @@ showTab('stats');
 // Rafraichit le popup en direct quand compteurs/reglages/historique/MAJ changent.
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.stats || changes.settings || changes.history || changes.lastError || changes.update)) load();
-  if (area === 'local' && (changes.settings || changes.campaigns || changes.farm || changes.stats)) loadGames();
+  if (area === 'local' && (changes.settings || changes.campaigns || changes.farm || changes.stats || changes.earned)) loadGames();
 });
 
 // Premier rendu : libelles dans la langue auto avant meme le retour du storage (anti-flash),

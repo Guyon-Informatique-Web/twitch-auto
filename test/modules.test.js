@@ -188,7 +188,7 @@ const flush = () => new Promise((r) => setImmediate(r));
 // --- campaigns (page) : la liste est lue dans la prop React, sans clic ---
 {
   const camp = (o) => ({ id: 'a', name: 'Rustmas', status: 'ACTIVE', startAt: '2026-12-09T19:00:00Z', endAt: '2027-01-07T18:59:59Z', game: { displayName: 'Rust' },
-    timeBasedDrops: [{ requiredMinutesWatched: 60, requiredSubs: 0, requiredTurboSubs: 0 }, { requiredMinutesWatched: 0, requiredSubs: 1 }], ...o });
+    timeBasedDrops: [{ id: 'd1', requiredMinutesWatched: 60, requiredSubs: 0, requiredTurboSubs: 0 }, { id: 'd2', requiredMinutesWatched: 0, requiredSubs: 1 }], ...o });
   const card = (campaigns) => ({ __reactFiber$x: { memoizedProps: {}, return: { memoizedProps: null, return: { memoizedProps: { campaigns } } } } });
   const e = env({ pathname: '/drops/campaigns' });
   e.g.CustomEvent = class { constructor(type, o) { this.type = type; this.detail = o.detail; } };
@@ -200,11 +200,17 @@ const flush = () => new Promise((r) => setImmediate(r));
   m.start(); assert.deepStrictEqual(e.sent, [], 'rien de reconnu : rien n est envoye');
   const open = [camp(), camp({ id: 'b', status: 'EXPIRED' })];
   cards = [card(open), card(open)]; polls();
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(e.sent)), [{ type: 'campaigns', list: [{ id: 'a', name: 'Rustmas', game: 'Rust', start: Date.UTC(2026, 11, 9, 19), end: Date.UTC(2027, 0, 7, 18, 59, 59), drops: [[60, 0], [0, 1]] }] }]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(e.sent)), [{ type: 'campaigns', list: [{ id: 'a', name: 'Rustmas', game: 'Rust', start: Date.UTC(2026, 11, 9, 19), end: Date.UTC(2027, 0, 7, 18, 59, 59), drops: [[60, 0, 'd1'], [0, 1, 'd2']] }] }]);
   // Sans compte connecte.
   const f = env({ pathname: '/drops/campaigns' }); f.g.TA.dom.isSignedOut = () => true;
   f.load('modules/campaigns.js').campaigns.start(); f.advance(21000);
   assert.strictEqual(JSON.stringify(f.sent), '[{"type":"campaigns","login":true}]');
+  // Page Inventaire : recompenses obtenues, une seule fois tant que rien ne change, et pas pendant le chargement.
+  const v = env({ pathname: '/drops/inventory' }); v.g.CustomEvent = e.g.CustomEvent; v.g.setInterval = (fn) => { polls = fn; return 1; };
+  const props = { loading: true, earnedDropRewards: [] }; v.document.querySelectorAll = () => [{}, { __reactFiber$x: { memoizedProps: null, return: { memoizedProps: props } } }];
+  v.load('campaigns.js'); v.load('modules/campaigns.js').campaigns.start(); polls(); assert.deepStrictEqual(v.sent, []);
+  Object.assign(props, { loading: false, earnedDropRewards: [{ group: { id: 'd1' }, status: 'CLAIMED' }, { group: { id: 'd1' } }, { group: null }, { group: { id: 'd2' }, status: 'CLAIMABLE' }] });
+  polls(); polls(); assert.strictEqual(JSON.stringify(v.sent), '[{"type":"earned","ids":["d1","d2"]}]');
 }
 // --- antiAfk ---
 {

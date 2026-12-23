@@ -376,6 +376,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'watch') { if (msg.seconds) keepAwake(sender.tab); handleWatch(msg, sender); return false; }
   if (msg.type === 'inprogress') { keepAwake(sender.tab); if (msg.pageAge > 20000) inventorySettled(sender.tab).catch(() => {}); noteInventoryRead(msg); handleInProgress(msg); return false; }
   if (msg.type === 'campaigns') { handleCampaigns(msg, sender).catch(() => {}); return false; }
+  if (msg.type === 'earned') { handleEarned(msg).catch(() => {}); return false; }
   if (msg.type === 'farmPick') { handleFarmPick(msg, sender).catch(() => {}); return false; }
   if (msg.type === 'inventoryReload') { reloadInventoryTabs(); return false; }
   if (msg.type === 'dropRefused') { notifyDropRefused(msg); return false; }
@@ -520,7 +521,6 @@ function handleClaim(msg, sender) {
     if (history.length > HISTORY_MAX) history.splice(0, history.length - HISTORY_MAX);
     const pruned = TAUtil.pruneHistory(history, now, settings.historyTtlMin);
     await chrome.storage.local.set({ stats: s, history: pruned, recentClaims: recent.slice(-50) });
-    if (msg.kind === 'drop') farmClaim(msg);
   });
 }
 

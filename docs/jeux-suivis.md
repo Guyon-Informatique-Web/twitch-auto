@@ -11,7 +11,7 @@ Choix de Valentin le 23 décembre 2026 sur maquette interactive (privée) : http
 - **Ordre à la main** : quand « À la main » est choisi, alors le premier jeu farmable de la liste est pris, et des flèches déplacent chaque jeu parmi ceux de même priorité.
 - **Campagne plus pressée** : quand une campagne qui finit plus tôt redevient possible, elle passe devant, au plus une fois par heure ; si personne ne la diffuse, le jeu quitté reprend.
 - **Onglet repris par l'utilisateur** : jamais détourné ni fermé, même pendant la recherche ; rien d'autre ne s'ouvre avant 15 min.
-- **Tout est obtenu** (demande du 23/12/2026) : étant donné une campagne dont toutes les récompenses ont été réclamées, alors aucun stream n'est ouvert pour elle, et le stream du farm est fermé s'il n'y a plus rien d'autre à gagner (après le départ de l'utilisateur s'il est dessus). Les récompenses contre abonnement ne comptent pas.
+- **Tout est obtenu** (demande du 23/12/2026) : étant donné une campagne dont toutes les récompenses sont déjà obtenues, y compris avant l'installation de la 1.14, alors aucun stream n'est ouvert pour elle, et le stream du farm est fermé s'il n'y a plus rien d'autre à gagner (après le départ de l'utilisateur s'il est dessus). Les récompenses contre abonnement ne comptent pas.
 - **Recherche** (demande du 23/12/2026) : étant donné un nom incomplet tapé dans « Ajouter un jeu », quand on valide, alors rien n'est ajouté à la place de l'utilisateur : la liste montre les jeux qui correspondent (nom exact, début, mots, initiales comme « gta »), par ordre alphabétique dans chaque groupe, et on choisit. Un nom que l'extension n'a jamais vu est accepté avec un message qui demande de vérifier l'orthographe. Les trois suggestions gardent la fin la plus proche d'abord.
 - **Bon jeu ouvert** : étant donné que Twitch devine un jeu quand il ne connaît pas le nom, alors l'extension compare le jeu affiché à celui demandé et n'ouvre aucune chaîne s'ils diffèrent.
 - **L'utilisateur regarde le stream du farm** : la suite attend qu'il quitte l'onglet, aucune deuxième chaîne ne s'ouvre. « Passer ce jeu » change de chaîne tout de suite.
@@ -28,11 +28,12 @@ Choix de Valentin le 23 décembre 2026 sur maquette interactive (privée) : http
 - `src/content/campaigns.js` : lecture de la page Campagnes, dans la prop React `campaigns`. Mesure du 23/12/2026 sur un compte connecté : 176 campagnes sur 132 jeux, avec date de fin exacte et minutes à regarder. Le DOM seul ne donne que le jeu et deux dates.
 - Recherche : `searchGames` dans `shared/farm.js`. Les noms viennent des campagnes ouvertes, plus ceux déjà vus sur la page Campagnes (clé `gamesSeen`, 600 au plus) : un jeu sans campagne ce jour-là se retrouve quand même.
 - Mesure du 23/12/2026 : `/directory/game/CS2` mène à « Carrot Slime 2 », « GTA » à « Grand Theft Auto », « League » à « League of Legends ».
+- Récompenses obtenues : prop React `earnedDropRewards` de la page Inventaire (réclamées ou à réclamer, dans les deux cas il n'y a plus rien à regarder). `group.id` y est l'identifiant du drop dans la page Campagnes : mesuré le 23/12/2026 sur un compte connecté, 78 correspondances sur 78 pour les campagnes ouvertes. Rangées dans `earned` (`{ ts, ids }`) ; `toEarn` dans `shared/farm.js` compare.
 - `src/content/modules/participate.js` : choix de la chaîne dans l'annuaire filtré sur les drops. La page Campagnes ne donne pas l'adresse du jeu : l'extension passe par `/directory/game/<nom>`, que Twitch redirige en perdant le filtre, puis le remet.
 
 ## Limites connues
 
 - Une campagne réservée à certaines chaînes n'est pas signalée par la page : l'extension essaie une deuxième chaîne, puis met le jeu de côté 12 h.
-- « Terminé » est une déduction : les drops de la campagne ont été vus en cours, puis l'inventaire est resté vide 10 min. C'est revérifié après 12 h, ou tout de suite avec « Reprendre ».
-- Une campagne déjà terminée avant l'activation n'est reconnue qu'après deux essais de 15 min sans drop en cours.
+- « Terminé » vient de l'inventaire, relu toutes les 3 min. Si Twitch change sa page et que cette lecture ne marche plus, l'extension le déduit : drops vus en cours, puis inventaire vide 10 min ; revérifié après 12 h, ou tout de suite avec « Reprendre ».
+- À la toute première activation, l'extension attend la lecture de l'inventaire avant d'ouvrir un stream, 90 s au plus.
 - Un compte de jeu non lié n'est pas détecté d'avance : c'est l'alerte « drop refusé » qui le dit.

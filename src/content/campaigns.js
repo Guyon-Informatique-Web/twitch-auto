@@ -4,17 +4,49 @@
 // clair ; les minutes a regarder n'y sont qu'apres un clic sur chaque carte. La page garde la liste
 // complete (dates exactes, minutes) dans la prop 'campaigns' d'un composant React, dix a quinze
 // niveaux au-dessus des cartes : on la lit, sans clic ni requete. Rien de reconnu : rien n'est envoye.
+// Sur la page Inventaire, meme methode pour les recompenses deja obtenues (prop 'earnedDropRewards') :
+// group.id y est l'identifiant du drop de la page Campagnes (verifie le meme jour : 78 sur 78).
 (function () {
-  if (!/^\/drops\/campaigns(\/|$)/i.test(location.pathname)) return;
+  var inventory = /^\/drops\/inventory(\/|$)/i.test(location.pathname);
+  if (!inventory && !/^\/drops\/campaigns(\/|$)/i.test(location.pathname)) return;
   var timer = null;
+  var told = null;
+
+  function fiberOf(el) {
+    for (var k in el) if (k.indexOf('__reactFiber$') === 0) return el[k];
+    return null;
+  }
+  // Recompenses obtenues, reclamees ou non : dans les deux cas, il n'y a plus rien a regarder.
+  function findEarned() {
+    var els = document.querySelectorAll('main div');
+    for (var i = 0; i < els.length && i < 3000; i++) {
+      var fiber = fiberOf(els[i]);
+      for (var n = 0; fiber && n < 12; n++, fiber = fiber.return) {
+        var p = fiber.memoizedProps;
+        if (p && !p.loading && Array.isArray(p.earnedDropRewards)) return p.earnedDropRewards;
+      }
+    }
+    return null;
+  }
+  function lookEarned() {
+    try {
+      if (!/^\/drops\/inventory(\/|$)/i.test(location.pathname)) return;
+      var list = findEarned();
+      if (!list) return;
+      var ids = [];
+      list.forEach(function (e) { var id = e && e.group && e.group.id; if (id && ids.indexOf(id) < 0) ids.push(id); });
+      var out = JSON.stringify(ids);
+      if (out === told) return;
+      told = out;
+      document.dispatchEvent(new CustomEvent('ta-earned', { detail: out }));
+    } catch (e) { /* page changee : on ne lit rien */ }
+  }
 
   function find() {
     var lists = [];
     var cards = document.querySelectorAll('main button[aria-expanded]');
     for (var i = 0; i < cards.length; i++) {
-      var key = null;
-      for (var k in cards[i]) if (k.indexOf('__reactFiber$') === 0) { key = k; break; }
-      var fiber = key ? cards[i][key] : null;
+      var fiber = fiberOf(cards[i]);
       for (var n = 0; fiber && n < 60; n++, fiber = fiber.return) {
         var c = fiber.memoizedProps && fiber.memoizedProps.campaigns;
         if (Array.isArray(c) && c.length && c[0] && c[0].game && c[0].endAt && Array.isArray(c[0].timeBasedDrops)) {
@@ -29,7 +61,7 @@
   function compact(c) {
     return {
       id: c.id, name: c.name, game: c.game && c.game.displayName, start: Date.parse(c.startAt), end: Date.parse(c.endAt),
-      drops: (c.timeBasedDrops || []).map(function (d) { return [d.requiredMinutesWatched, (d.requiredSubs || 0) + (d.requiredTurboSubs || 0)]; })
+      drops: (c.timeBasedDrops || []).map(function (d) { return [d.requiredMinutesWatched, (d.requiredSubs || 0) + (d.requiredTurboSubs || 0), d.id]; })
     };
   }
 
@@ -47,6 +79,7 @@
 
   document.addEventListener('ta-campaigns-ask', function () {
     if (timer) return;
+    if (inventory) { timer = setInterval(lookEarned, 5000); lookEarned(); return; }
     timer = setInterval(look, 1000);
     setTimeout(function () { clearInterval(timer); }, 110000);
     look();

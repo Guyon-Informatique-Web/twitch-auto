@@ -1,6 +1,6 @@
 // Jeux suivis : fonctions pures partagees par le service worker et le popup (testables en Node).
-// Une campagne : { id, name, game, start, end, mins } ; mins = minutes de visionnage de chaque
-// recompense. Un jeu est reconnu par son nom normalise (key), jamais par le texte exact : la page
+// Une campagne : { id, name, game, start, end, mins, ids } ; mins = minutes de visionnage de chaque
+// recompense, ids = leurs identifiants, dans le meme ordre. Un jeu est reconnu par son nom normalise (key), jamais par le texte exact : la page
 // Campagnes ecrit "Tom Clancy's The Division", le lien du stream "tom-clancys-the-division".
 (function (root) {
   const U = (typeof module !== 'undefined' && module.exports) ? require('./util.js') : root.TAUtil;
@@ -89,15 +89,28 @@
       const end = Number(c.end);
       const start = Number(c.start);
       const drops = (Array.isArray(c.drops) ? c.drops : []).slice(0, 50);
-      const mins = drops
-        .filter((d) => Array.isArray(d) && Number(d[0]) > 0 && Number(d[0]) < 1e5 && !Number(d[1])).map((d) => Math.round(Number(d[0])));
+      const watched = drops.filter((d) => Array.isArray(d) && Number(d[0]) > 0 && Number(d[0]) < 1e5 && !Number(d[1]));
+      const mins = watched.map((d) => Math.round(Number(d[0])));
+      const ids = sanitizeIds(watched.map((d) => d[2]));
       if (!id || seen.has(id) || !key(game) || !(end > 0) || !Number.isFinite(start) || !mins.length) return;
       seen.add(id);
       const camp = { id, name: str(c.name, 120), game, start, end, mins };
-      if (drops.length > mins.length) camp.subs = true;   // a aussi des recompenses qui ne se regardent pas
+      if (ids.length === mins.length) camp.ids = ids;
       out.push(camp);
     });
     return out;
+  }
+
+  // Identifiants de drops (page Campagnes, recompenses obtenues de l'inventaire), sans doublon.
+  function sanitizeIds(list) {
+    return [...new Set((Array.isArray(list) ? list : []).filter((x) => typeof x === 'string' && /^[\w-]{1,64}$/.test(x)))].slice(0, 2000);
+  }
+
+  // Minutes des recompenses pas encore obtenues ; null si l'inventaire ne l'a pas dit. [] : campagne finie.
+  function toEarn(c, earned) {
+    if (!earned || !Array.isArray(earned.ids) || !c.ids) return null;
+    const got = new Set(earned.ids);
+    return c.mins.filter((m, i) => !got.has(c.ids[i]));
   }
 
   // Drops en cours (releve de l'inventaire) d'une campagne. Le nom de campagne tranche quand un jeu
@@ -113,9 +126,10 @@
   }
 
   // Minutes encore a regarder : lues sur l'inventaire si la campagne y avance, sinon sa duree entiere.
-  function leftMin(c, campaigns, stats) {
+  function leftMin(c, campaigns, stats, earned) {
     const left = U.campaignRemainingMin(dropsOf(c, campaigns, stats));
-    return left != null ? left : Math.max(...c.mins);
+    const todo = toEarn(c, earned);
+    return left != null ? left : Math.max(...(todo && todo.length ? todo : c.mins));
   }
 
   // a passe avant b : jeu prioritaire d'abord, puis l'ordre choisi.
@@ -124,11 +138,12 @@
   }
 
   // Etat de chaque jeu suivi, dans l'ordre ou il sera farme : les prioritaires, puis la campagne qui
-  // finit le plus tot, ou l'ordre de la liste (settings : sanitizeFarm). farm : { cur, none, aside, done, full } ecrit par le service worker. status :
+  // finit le plus tot, ou l'ordre de la liste (settings : sanitizeFarm). farm : { cur, none, aside, done } ecrit par le service worker ; earned : { ts, ids }
+  // recompenses obtenues lues sur l'inventaire. status :
   //  current  en cours ; open  a farmer ; offline  personne en direct (retryAt) ; short  finit avant
   //  qu'on ait le temps ; aside  mis de cote (until, why) ; done  plus rien a gagner ; empty.
   const ORDER = { current: 0, open: 1, offline: 1, short: 2, aside: 3, done: 4, empty: 5 };
-  function plan({ settings, campaigns, farm, stats }, now) {
+  function plan({ settings, campaigns, farm, stats, earned }, now) {
     const f = farm || {};
     const list = campaigns || [];
     const { games, gamesFirst, gamesOrder } = sanitizeFarm(settings);
@@ -139,9 +154,10 @@
       const open = list.filter((c) => key(c.game) === k && c.end > now && c.start <= now);
       if (!open.length) return row;
       const isCur = !!f.cur && f.cur.key === k;
-      const todo = open.filter((c) => !U.own(f.done, c.id) && !U.own(f.full, c.id)).map((c) => ({ ...c, left: leftMin(c, list, stats) }))
+      const finished = (c) => { const todo = toEarn(c, earned); return !!todo && !todo.length; };
+      const todo = open.filter((c) => !U.own(f.done, c.id) && !finished(c)).map((c) => ({ ...c, left: leftMin(c, list, stats, earned) }))
         .sort((a, b) => a.end - b.end);
-      if (!todo.length) return { ...row, status: 'done' };
+      if (!todo.length) return { ...row, status: 'done', sure: open.every(finished) };
       const fit = todo.filter((c) => (isCur && c.id === f.cur.id) || c.left * 60000 <= c.end - now);
       const c = (isCur && fit.find((x) => x.id === f.cur.id)) || fit[0] || todo[0];
       Object.assign(row, { id: c.id, campaign: c.name, end: c.end, left: c.left });
@@ -170,7 +186,7 @@
     return url + (skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
   }
 
-  const api = { key, sanitizeGames, sanitizeFarm, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
+  const api = { key, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAFarm = api;
 })(typeof self !== 'undefined' ? self : this);

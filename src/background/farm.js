@@ -5,12 +5,12 @@
 //  tab      onglet du farm ; cur  { key, game, id, phase: 'search' | 'farm', channel, slug, tok... }
 //           cur.tries : chaines a ne pas reprendre ; cur.fails : combien n'ont rien fait avancer
 //  none     { jeu: date } personne en direct ; aside { jeu: { until, why } } ; done { campagne: date }
-//  got      { campagne: nombre } recompenses reclamees par l'extension ; full { campagne: date } toutes
 //  seen     { campagne: date } ses drops ont ete vus en cours ; slugs { jeu: slug Twitch }
 //  hold     pas d'ouverture avant cette date ; reading { id, at } onglet de lecture des campagnes
 //  readFail { at, why } derniere lecture ratee ; lost { at, had, reading } Chrome vient de redemarrer
 //  tried    { campagne: { tries, fails } } garde quand on quitte un jeu puis qu'on y revient
 //  waiting  l'utilisateur regarde l'onglet du farm : la suite attend qu'il le quitte
+//  askedAt  debut de l'attente de la premiere lecture de l'inventaire
 //  urgentAt derniere bascule vers une campagne qui passe devant ; firstAt { campagne: date } idem pour
 //           un jeu prioritaire ; seq  numero de la derniere recherche
 const CAMPAIGNS_URL = 'https://www.twitch.tv/drops/campaigns';
@@ -29,6 +29,7 @@ const FARM_DEAF_MIN = 3;                     // minutes sans reponse (onglet gel
 const FARM_DONE_MS = 12 * 60 * 60 * 1000;    // "termine" est une deduction : reverifie ensuite
 const FARM_URGENT_MS = 60 * 60 * 1000;       // au plus une bascule par heure vers une campagne plus pressee
 const FARM_FIRST_MS = 30 * 60 * 1000;        // jeu prioritaire : tout de suite, puis un essai par demi-heure
+const FARM_EARNED_MS = 90 * 1000;            // premiere lecture de l'inventaire : 20 a 40 s en arriere-plan
 const FARM_RESTORE_MS = 30 * 1000;           // au demarrage, le temps que Chrome rouvre ses onglets
 
 let farmChain = Promise.resolve();
@@ -38,17 +39,18 @@ let farmShowing = null;                      // onglet affiche en ce moment par 
 // Une passe a la fois. Les reglages sont relus a chaque passe, et 'farm' n'est ecrit que s'il change.
 function farmQueue(fn) {
   const run = farmChain.then(async () => {
-    const data = await chrome.storage.local.get(['settings', 'stats', 'campaigns', 'farm', 'inventoryRead']);
+    const data = await chrome.storage.local.get(['settings', 'stats', 'campaigns', 'farm', 'inventoryRead', 'earned']);
     const before = JSON.stringify(data.farm || {});
     const ctx = {
       now: Date.now(), settings: data.settings || {}, stats: data.stats || {},
       list: data.campaigns && Array.isArray(data.campaigns.list) ? data.campaigns.list : null,
       listAt: data.campaigns ? data.campaigns.ts : 0, inventoryRead: data.inventoryRead || 0,
-      farm: { none: {}, aside: {}, done: {}, full: {}, got: {}, tried: {}, seen: {}, firstAt: {}, slugs: {}, ...(data.farm || {}) }
+      earned: data.earned || null,
+      farm: { none: {}, aside: {}, done: {}, tried: {}, seen: {}, firstAt: {}, slugs: {}, ...(data.farm || {}) }
     };
     await checkRestart(ctx);
     ctx.games = TAFarm.sanitizeGames(ctx.settings.games);
-    ctx.plan = () => TAFarm.plan({ settings: ctx.settings, campaigns: ctx.list, farm: ctx.farm, stats: ctx.stats }, ctx.now);
+    ctx.plan = () => TAFarm.plan({ settings: ctx.settings, campaigns: ctx.list, farm: ctx.farm, stats: ctx.stats, earned: ctx.earned }, ctx.now);
     ctx.on = farmWanted(ctx.settings);
     await fn(ctx);
     if (JSON.stringify(ctx.farm) !== before) await chrome.storage.local.set({ farm: ctx.farm });
@@ -84,19 +86,27 @@ async function farmStep(ctx) {
   // Menage : ce qui concerne une campagne disparue ou un delai passe.
   const ids = new Set(ctx.list.map((c) => c.id));
   for (const k in f.done) if (!ids.has(k) || now - f.done[k] > FARM_DONE_MS) delete f.done[k];
-  for (const o of [f.seen, f.got, f.full, f.tried, f.firstAt]) for (const k in o) if (!ids.has(k)) delete o[k];
+  for (const o of [f.seen, f.tried, f.firstAt]) for (const k in o) if (!ids.has(k)) delete o[k];
   // Declaree finie, mais l'inventaire montre encore un de ses drops bien apres : elle ne l'est pas.
   for (const c of ctx.list) {
-    const at = f.full[c.id] || f.done[c.id];
+    const at = f.done[c.id];
     if (at && (ctx.stats.inProgressTs || 0) > at + 10 * 60 * 1000 && (ctx.stats.inProgress || []).some((d) => TAFarm.key(d.game) === TAFarm.key(c.game) && TAFarm.key(d.campaign) === TAFarm.key(c.name))) {
-      delete f.full[c.id]; delete f.done[c.id]; delete f.got[c.id];
+      delete f.done[c.id];
     }
   }
+  const curCamp = f.cur && ctx.list.find((c) => c.id === f.cur.id);
+  if (curCamp && (TAFarm.toEarn(curCamp, ctx.earned) || [0]).length === 0) f.cur = null;   // tout est obtenu
   for (const k in f.aside) if (f.aside[k].until <= now) delete f.aside[k];
   for (const k in f.none) if (now - f.none[k] > TAFarm.OFFLINE_RETRY_MS) delete f.none[k];
   if (f.cur && !ctx.games.some((g) => TAFarm.key(g) === f.cur.key)) f.cur = null;   // jeu retire de la liste
   if (f.cur) await followCurrent(ctx);
   if (f.cur && f.cur.phase === 'farm') await switchToUrgent(ctx);
+  // Inventaire jamais lu : on lui laisse le temps de dire ce qui est deja obtenu, plutot que d'ouvrir
+  // un stream pour rien.
+  if (!ctx.earned) {
+    f.askedAt = f.askedAt || now;
+    if (now - f.askedAt < FARM_EARNED_MS) return;
+  }
   if (!f.cur && now >= (f.hold || 0)) {
     const { next } = ctx.plan();
     if (next) await openGame(ctx, next);
@@ -112,23 +122,17 @@ async function closeFarmTab(f) {
   f.tab = null;
   f.last = null;
 }
-// Drop reclame : quand toutes les recompenses d'une campagne l'ont ete, elle est finie, sans attendre
-// que l'inventaire se vide. Le bandeau d'un stream ne nomme pas toujours la campagne : on ne compte
-// alors que si le jeu n'en a qu'une. Campagne qui a aussi des recompenses contre abonnement (ignorees
-// partout ailleurs) : en reclamer une fausserait le compte, l'inventaire tranche comme avant.
-function farmClaim(msg) {
-  return farmQueue(async (ctx) => {
-    const { farm: f, now } = ctx;
-    const k = TAFarm.key(msg.game);
-    const open = k ? (ctx.list || []).filter((c) => TAFarm.key(c.game) === k && c.end > now && c.start <= now) : [];
-    const camp = open.find((c) => msg.campaign && TAFarm.key(c.name) === TAFarm.key(msg.campaign)) || (!msg.campaign && open.length === 1 ? open[0] : null);
-    if (!camp || camp.subs) return;
-    f.got[camp.id] = (f.got[camp.id] || 0) + 1;
-    if (f.got[camp.id] < camp.mins.length) return;
-    f.full[camp.id] = now;
-    if (f.cur && f.cur.id === camp.id) f.cur = null;
-    await farmStep(ctx);
-  }).catch(() => {});
+// Recompenses obtenues, lues sur la page Inventaire (rechargee toutes les 3 min) : la preuve exacte
+// qu'une campagne est finie, meme gagnee avant l'installation de l'extension.
+let earnedAt = 0;
+async function handleEarned(msg) {
+  const ids = TAFarm.sanitizeIds(msg.ids);
+  const { earned } = await chrome.storage.local.get('earned');
+  const same = !!earned && JSON.stringify(earned.ids) === JSON.stringify(ids);
+  if (same && Date.now() - earnedAt < 60 * 1000) return;
+  earnedAt = Date.now();
+  await chrome.storage.local.set({ earned: { ts: earnedAt, ids } });
+  if (!same) await farmTick();
 }
 
 // Une campagne qui passe devant (jeu prioritaire, fin plus proche, ou plus haut dans la liste) est
@@ -396,7 +400,10 @@ async function checkProgress(ctx, camp, tab) {
   }
   cur.emptySince = cur.emptySince || now;
   if (watched < FARM_EMPTY_MIN || now - cur.emptySince < 10 * 60 * 1000) return;
-  if (f.seen[camp.id]) { f.done[camp.id] = now; f.cur = null; }                     // tout est reclame
+  // L'inventaire dit exactement ce qui est obtenu, et la campagne n'est pas finie : rien n'avance ici.
+  // Sans cette lecture (page changee), on le deduit : ses drops etaient en cours, il n'y en a plus.
+  const sure = ctx.earned && now - ctx.earned.ts < 15 * 60 * 1000 && TAFarm.toEarn(camp, ctx.earned);
+  if (f.seen[camp.id] && !sure) { f.done[camp.id] = now; f.cur = null; }
   else await changeChannel(ctx, tab, 'stuck');
 }
 
@@ -430,7 +437,7 @@ function handleFarmCommand(msg) {
       if (f.cur && f.cur.key === k) { f.cur = null; ctx.force = true; }
     } else {
       delete f.aside[k]; delete f.none[k]; delete f.slugs[k];
-      (ctx.list || []).forEach((c) => { if (TAFarm.key(c.game) === k) { delete f.done[c.id]; delete f.full[c.id]; delete f.got[c.id]; delete f.seen[c.id]; delete f.tried[c.id]; } });
+      (ctx.list || []).forEach((c) => { if (TAFarm.key(c.game) === k) { delete f.done[c.id]; delete f.seen[c.id]; delete f.tried[c.id]; } });
     }
     await farmStep(ctx);
   });
