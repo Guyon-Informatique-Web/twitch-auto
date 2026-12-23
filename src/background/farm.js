@@ -75,6 +75,10 @@ async function checkRestart({ farm: f, now }) {
   const { farmSession } = await chrome.storage.session.get('farmSession');
   if (farmSession) return;
   await chrome.storage.session.set({ farmSession: true });
+  // Extension relancee sans redemarrage de Chrome (mise a jour) : memes numeros, onglets toujours la.
+  // On continue ou on en etait ; les oublier ouvrait un deuxieme stream si l'utilisateur passait voir le premier.
+  const tab = f.tab != null ? await chrome.tabs.get(f.tab).catch(() => null) : null;
+  if (tab && (onSearch(tab, f.cur) || isOnChannel(tab, f.cur && f.cur.channel) || isOnChannel(tab, f.last && f.last.channel))) return;
   if (f.tab != null || f.reading) f.lost = { at: now, had: f.tab != null, reading: !!f.reading };
   f.cur = null; f.tab = null; f.reading = null; f.hold = 0;
 }
@@ -441,7 +445,8 @@ async function followCurrent(ctx) {
 
   // Sans reponse : occupe un instant, ou gele par Chrome, et alors il ne repondra jamais.
   const snap = tab.frozen ? undefined : await askTab(tab);
-  if (snap === undefined || (!snap && tab.status === 'loading')) {
+  // Sur la bonne chaine mais plus suivi : ses scripts datent d'avant une mise a jour, il faut le recharger.
+  if (snap === undefined || (!snap && (tab.status === 'loading' || isOnChannel(tab, cur.channel)))) {
     if (tab.active) return;
     if (pathOf(tab) && !isOnChannel(tab, cur.channel) && !isOurs(tab, f)) { letGo(f, now); return; }
     cur.deaf = (cur.deaf || 0) + 1;

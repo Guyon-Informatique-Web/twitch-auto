@@ -216,6 +216,15 @@ const names = (o) => Object.keys(o);
   Object.assign(d.tabs.find((x) => x.id === 50), { status: 'complete', answers: true, live: { channel: 'chaine1', enabled: true, farm: true } });
   await d.minute(); assert.strictEqual(d.store.farm.tab, 50); assert.deepStrictEqual(d.calls.created, []); assert.deepStrictEqual(d.calls.removed, [51]);
 
+  // Extension relancee seule (memoire de session vide, memes onglets) : on garde le notre, meme si
+  // l'utilisateur vient d'y passer et que sa page ne repond plus. Page muette : rechargee, une fois.
+  for (const o of [{}, { lastAccessed: T0 + 2 * H, answers: false }]) {
+    d = await start({ session: {}, tabs: [{ id: 7, url: 'https://www.twitch.tv/chaine1', status: 'complete', answers: true, live: { channel: 'chaine1', enabled: true, playing: true, game: TK, farm: true }, ...o }],
+      store: { farm: { tab: 7, backAt: T0, slugs: { escapefromtarkov: TK }, last: { key: 'escapefromtarkov', channel: 'chaine1' }, cur: { key: 'escapefromtarkov', game: 'Escape from Tarkov', id: 't', phase: 'farm', channel: 'chaine1', slug: TK, at: T0, tries: [], fails: 0 } } } });
+    await d.minute(4); assert.strictEqual(d.store.farm.tab, 7); assert.strictEqual(d.store.farm.cur.phase, 'farm'); assert.deepStrictEqual(d.calls.created, []);
+    assert.strictEqual(d.tabs.find((x) => x.id === 7).url, 'https://www.twitch.tv/chaine1'); assert.deepStrictEqual(d.calls.reloaded, o.lastAccessed ? [7] : []);
+  }
+
   // Onglet epingle de l'utilisateur sur la meme chaine, ou farm sans onglet avant l'arret : pas touche.
   for (const [tab, extra] of [[7, { pinned: true }], [null, {}], [7, { answers: true, live: { channel: 'chaine1', enabled: true, playing: true } }], [7, { lastAccessed: T0 + H }]]) {
     d = await start({ tabs: [{ id: 50, url: 'https://www.twitch.tv/chaine1', status: 'complete', ...extra }], store: { farm: { tab, last: { key: 'escapefromtarkov', channel: 'chaine1' } } } });
@@ -351,6 +360,13 @@ const names = (o) => Object.keys(o);
   // L'inventaire est garde ouvert pour les jeux suivis, meme sans "Inventaire auto".
   d = boot({ store: { settings: { enabled: true, autoFarm: true, games: ['Rust'] }, campaigns: { ts: T0, list: [] } } }); d.on.alarm({ name: 'inventory' }); await flush();
   assert.deepStrictEqual(d.calls.created, [INV]);
+}
+// Juste apres une mise a jour : les onglets qu'on recharge ne sont pas des alertes, celui qu'on laisse, si.
+{
+  const tw = (id, o) => ({ id, windowId: 1, status: 'complete', url: 'https://www.twitch.tv/c' + id, ...o });
+  const d = boot({ store: { settings: {} }, tabs: [tw(1, { active: true }), tw(2), tw(3)] });
+  await flush(); await d.on.installed({ reason: 'update' }); await flush(); assert.deepStrictEqual(d.calls.reloaded, [2, 3]); assert.strictEqual(d.calls.badge.at(-1), '1');
+  d.advance(61000); await d.minute(); assert.strictEqual(d.calls.badge.at(-1), '3', 'toujours muets une minute apres : vraies alertes');
 }
 // Dossier remplace par une autre version : relancee seule, une fois, et pas pendant la copie.
 {

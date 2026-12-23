@@ -57,6 +57,7 @@ let badgeAgain = false;
 let tabsRead = null;                        // dernier releve des onglets { at, out }
 const TABS_READ_MS = 20 * 1000;             // les compteurs changent sans cesse : onglets relus au plus toutes les 20 s
 const TABS_READ_MIN_MS = 5 * 1000;
+let reloading = { ids: new Set(), until: 0 };   // onglets recharges par nous apres une mise a jour
 
 // File de serialisation : toutes les ecritures storage passent ici -> pas de read-modify-write
 // concurrent (plusieurs onglets ecrivent stats/history via l'unique service worker).
@@ -175,7 +176,12 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   // ceux qui sont en arriere-plan ; l'onglet actif de chaque fenetre, peut-etre regarde, est
   // laisse au bouton "Recharger" du popup.
   const reload = (details.reason === 'install' || details.reason === 'update') && settings.enabled !== false && settings.autoReloadTabs !== false;
-  unmuteLeftTabs(reload ? await reloadBackgroundTwitchTabs() : new Set());
+  const ids = reload ? await reloadBackgroundTwitchTabs() : new Set();
+  // Rechargement en cours : ces onglets ne repondent pas encore, ce ne sont pas des alertes.
+  reloading = { ids, until: Date.now() + 60 * 1000 };
+  tabsRead = null;
+  updateBadge();
+  unmuteLeftTabs(ids);
 });
 
 // Les scripts d'avant la mise a jour ne rendront plus le son qu'ils avaient coupe : on le rend
@@ -340,7 +346,7 @@ async function readTabs() {
     let path = '';
     try { path = new URL(tab.url).pathname; } catch (e) { /* page en chargement */ }
     const state = TAUtil.tabState(snap, tab.frozen ? 'unloaded' : tab.status, path);
-    if (TAUtil.isTabAlert(state)) out.alerts += 1;
+    if (TAUtil.isTabAlert(state) && !(state === 'unreachable' && reloading.ids.has(tab.id) && Date.now() < reloading.until)) out.alerts += 1;
     if (state === 'live' && snap.enabled !== false) { out.farming += 1; if (snap.game) out.games.push(snap.game); }
   }));
   return out;

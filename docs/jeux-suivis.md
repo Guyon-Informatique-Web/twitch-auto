@@ -25,6 +25,7 @@ Choix de Valentin le 23 décembre 2026 sur maquette interactive (privée) : http
 
 - `src/shared/farm.js` : règles pures (choix du jeu, états affichés). Le popup et le service worker appellent la même fonction `plan`.
 - `src/background/farm.js` : onglets et suivi, une passe par minute. État dans `chrome.storage.local`, clé `farm` ; liste des campagnes dans `campaigns`.
+- Extension relancée sans redémarrage de Chrome (mise à jour) : l'onglet noté existe toujours et il est sur la chaîne ou l'annuaire du farm, donc le suivi continue sans rien ouvrir. S'il ne répond plus (scripts d'avant la mise à jour), il est rechargé au bout de 3 min.
 - Redémarrage de Chrome (reconnu à la mémoire de session vide) : 30 s après, l'onglet rouvert par Chrome est repris (marque `ta_farm` dans la mémoire de l'onglet et dernière chaîne, ou adresse avec `tawatch=1`) au lieu d'en ouvrir un de plus. Un onglet de l'utilisateur sur la même chaîne n'a pas la marque : il n'est pas touché.
 - Chrome ne donne l'adresse que des pages Twitch (l'extension n'a pas la permission « tabs ») : un onglet du farm sans adresse et visité par l'utilisateur est considéré comme repris.
 - Chaque recherche porte un numéro (`tatok`), rendu avec la réponse : une page qui répond en retard n'est pas crue pour le jeu suivant.
