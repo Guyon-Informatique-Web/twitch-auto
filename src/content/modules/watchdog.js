@@ -23,9 +23,17 @@ TA.modules.watchdog = (function () {
 
   // Au moins une video joue vraiment. On itere TOUTES les videos (comme keepalive) : un player
   // decoratif en pause (preview, clip du chat) ne doit pas faire croire que le stream est fige.
-  function anyPlaying(vids) {
-    for (const v of vids) { if (!v.paused && !v.ended && v.readyState >= 2) return true; }
-    return false;
+  // Un flux fige (non en pause, mais dont l'image n'avance plus) ne compte pas comme une lecture.
+  // Le compteur de rechargements ne repart de zero qu'apres DEUX releves de lecture de suite : le
+  // premier suit toujours un rechargement, meme si l'image est figee, et le plafond ne jouait plus.
+  let okRun = 0;
+  function anyPlaying(vids, now) { return !!TAUtil.playingVideo(vids, now); }
+  // Pause a respecter : faite a la main par l'utilisateur, ou n'importe laquelle quand il a coupe
+  // l'anti-pause. Recharger la page relancerait la video contre son choix.
+  function pauseWanted(vids) {
+    const all = Array.from(vids);
+    if (all.some((v) => TA.dom.isUserPaused && TA.dom.isUserPaused(v))) return true;
+    return !!TA.settings && TA.settings.keepAlive === false && all.every((v) => v.paused);
   }
   function tick() {
     try {
@@ -35,11 +43,14 @@ TA.modules.watchdog = (function () {
       // Hors zone de farm : 1er plan, pas une chaine, aucun player, ou hors-ligne -> on n'agit pas.
       // Detection hors-ligne mutualisee (TA.dom) : garde live HLS + signaux structurels + texte.
       if (!document.hidden || !ch || !vids.length || TA.dom.isChannelOffline()) { lastOkTs = now; return; }
-      if (anyPlaying(vids)) {                                   // reprise -> reset du compteur de cette chaine
+      if (pauseWanted(vids)) { lastOkTs = now; return; }
+      if (anyPlaying(vids, now)) {                                   // reprise -> reset du compteur de cette chaine
         lastOkTs = now;
-        const s = state(); if (s.n || s.ch !== ch) setState(ch, 0);
+        okRun += 1;
+        const s = state(); if (okRun >= 2 && (s.n || s.ch !== ch)) setState(ch, 0);
         return;
       }
+      okRun = 0;
       if (now - lastOkTs < STALL) return;                       // pas encore 10 min de blocage continu
       const s = state();
       const n = (s.ch === ch) ? s.n : 0;                        // changement de chaine -> on repart de zero

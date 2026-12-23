@@ -93,7 +93,7 @@ TA.dom = (function () {
   }
 
   // Texte de progression ("56 % de 30 minutes", "2 h") : jamais un nom de jeu ni de campagne.
-  function isProgressText(t) { return /%/.test(t) || /^\d+\s*(min|h|heure|hour|jour|day|sec)/i.test(t); }
+  function isProgressText(t) { return TAUtil.isProgressText(t); }
 
   // Nom du jeu porte par un lien vers l'annuaire. On derive du SLUG de l'URL en priorite :
   // sur la page inventaire le libelle du lien est celui d'un bouton ("chaine en live
@@ -235,7 +235,44 @@ TA.dom = (function () {
     return (S.offlinePatterns || []).some((re) => re.test(txt));
   }
 
+  // Pause VOULUE par l'utilisateur : une pause au premier plan qui suit de peu un clic dans l'image
+  // ou une touche de lecture. Les pauses de Twitch (pub, raid, onglet cache) n'en sont pas : les
+  // retenir ferait perdre du farm. Oubliee des que la video repart ou que la chaine change.
+  // Ecoute en capture : 'pause' et 'play' ne remontent pas dans le DOM.
+  const USER_INPUT_MS = 1000;
+  const userPauses = new WeakMap();   // video -> chaine au moment de la pause
+  let lastInput = null;               // { at, x, y } : x null pour le clavier
+  function inVideo(v, p) {
+    if (p.x == null || !v.getBoundingClientRect) return true;
+    const r = v.getBoundingClientRect();
+    return p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
+  }
+  function watchUserPauses() {
+    document.addEventListener('pointerdown', (e) => { if (e.isTrusted) lastInput = { at: Date.now(), x: e.clientX, y: e.clientY }; }, true);
+    document.addEventListener('keydown', (e) => {
+      // Ecrire dans le chat (espace, k, Entree) n'est pas mettre en pause ; les touches media, si.
+      const el = (e.composedPath && e.composedPath()[0]) || e.target;
+      if (el && !/^Media/.test(e.key) && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      if (e.isTrusted && /^( |k|Enter|MediaPlayPause|MediaPause|MediaStop)$/i.test(e.key)) lastInput = { at: Date.now(), x: null };
+    }, true);
+    document.addEventListener('pause', (e) => {
+      const v = e.target;
+      if (document.hidden || !lastInput || Date.now() - lastInput.at > USER_INPUT_MS || !inVideo(v, lastInput)) return;
+      userPauses.set(v, currentChannel());
+    }, true);
+    document.addEventListener('play', (e) => { userPauses.delete(e.target); }, true);
+  }
+  function isUserPaused(v) { return !!v.paused && userPauses.has(v) && userPauses.get(v) === currentChannel(); }
+  if (typeof document !== 'undefined' && document.addEventListener) watchUserPauses();
+
+  // La chaine est-elle EN DIRECT, de facon certaine ? (un flux HLS lance : duree infinie)
+  function isChannelLive() {
+    for (const v of document.querySelectorAll('video')) { if (!isFinite(v.duration) && v.currentTime > 0 && !v.ended) return true; }
+    return false;
+  }
+
   return {
+    isUserPaused, isChannelLive,
     isClickable, findFirst, findByText, click, subscribe,
     currentChannel, currentGame, currentGameSlug, findCampaign, isProgressText, isChannelOffline,
     start: ensureObserving, stop: disconnect

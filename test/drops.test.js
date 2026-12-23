@@ -42,7 +42,7 @@ function setClock(v) { clock = v; }
 
 // Charge drops.js a neuf avec un faux DOM/TA. Renvoie les leviers de pilotage.
 function loadDrops({ pathname = '/drops/inventory', hasButton = true, cardName = null, bruteMeta = false, textEls = [],
-  bodyText = '', onClick = null, session = null, keepClock = false, settings = undefined, legacySession = {} } = {}) {
+  bodyText = '', onClick = null, session = null, keepClock = false, settings = undefined, legacySession = {}, stays = false, chat = null, remake = null } = {}) {
   const savedClock = clock;
   installEnv();
   if (keepClock) clock = savedClock;   // "rechargement" de la page : l'heure continue
@@ -87,7 +87,7 @@ function loadDrops({ pathname = '/drops/inventory', hasButton = true, cardName =
     body,
     // textEls : elements renvoyes pour la recherche par libelle (boutons / liens de l'inventaire).
     querySelectorAll: (sel) => {
-      if (sel === '.claim') return hasButton ? [btn] : [];
+      if (sel === '.claim') return remake ? [remake()] : hasButton && btn.isConnected !== false ? [btn] : [];
       if (sel === 'button, [role="button"], a') return textEls;
       return [];
     }
@@ -110,8 +110,10 @@ function loadDrops({ pathname = '/drops/inventory', hasButton = true, cardName =
   let tickCb = null;
   global.TA.dom = {
     subscribe: (cb) => { tickCb = cb; cb(); return () => {}; },
-    isClickable: () => true,
-    click: (el) => { clickedEls.push(el); if (onClick) onClick(body); return true; },
+    isClickable: (el) => el.isConnected !== false,
+    findFirst: () => (chat ? { innerText: chat() } : null),
+    // Comme sur Twitch, un drop obtenu perd son bouton ; un refus (onClick) ou stays le laisse.
+    click: (el) => { clickedEls.push(el); if (onClick) onClick(body); else if (!stays) el.isConnected = false; return true; },
     currentChannel: () => 'chan',
     // Etiquetage jeu / campagne (v1.12) : bruteMeta simule une page ou la lecture echoue.
     findCampaign: () => { if (bruteMeta) throw new Error('DOM inattendu'); return { game: 'Rust', campaign: 'Round 21' }; },
@@ -508,6 +510,120 @@ const flush = () => new Promise((r) => setImmediate(r));
   advance(4100);
   assert.strictEqual(d.reportedCount(), 0, 'un refus affiche apres 2 s ne doit pas etre compte comme reclame');
   assert.strictEqual(d.refusedSent.length, 1);
+  d.mod.stop();
+}
+
+// --- Cas 18 (REGRESSION 23/12/2026) : bouton toujours la, aucun refus reconnu -> non compte ---
+{
+  const session = {};
+  let d = loadDrops({ cardName: 'Casque', stays: true, session });
+  await d.mod.start(); await flush();
+  advance(4100);
+  assert.strictEqual(d.reportedCount(), 0, 'pas de verdict tant que le bouton est affiche');
+  advance(9000); await flush();
+  assert.strictEqual(d.reportedCount(), 0, 'un clic sans effet ne doit pas etre compte');
+  assert.strictEqual(d.refusedSent.length, 0, 'pas de notification compte de jeu');
+  d.mod.stop();
+  d = loadDrops({ cardName: 'Casque', session, keepClock: true });
+  await d.mod.start(); await flush();
+  assert.strictEqual(d.clickedEls.length, 0, 'il attend le delai avant un nouvel essai');
+  d.mod.stop();
+}
+
+// --- Cas 19 : refus ecrit par un spectateur dans le chat -> le drop obtenu est compte ---
+{
+  let line = '';
+  const d = loadDrops({ pathname: '/somestreamer', cardName: 'Casque', chat: () => line });
+  await d.mod.start(); await flush();
+  line = 'bob: something went wrong lol'; d.body.innerText = 'Stream ' + line;
+  advance(4100);
+  assert.strictEqual(d.reportedCount(), 1, 'le chat ne vaut pas refus');
+  d.mod.stop();
+}
+
+// --- Cas 20 : drop illisible et refuse -> une seule notification, et pas de blocage des autres ---
+{
+  const session = {};
+  const refuse = (body) => { body.innerText = 'Liez vos comptes de jeu à votre compte Twitch'; };
+  let d = loadDrops({ onClick: refuse, session, bruteMeta: true });
+  await d.mod.start(); await flush(); advance(4100); await flush();
+  assert.strictEqual(d.refusedSent.length, 1);
+  d.mod.stop();
+  d = loadDrops({ onClick: refuse, session, bruteMeta: true, keepClock: true });
+  await d.mod.start(); await flush(); advance(4100); await flush();
+  assert.strictEqual(d.clickedEls.length, 1, 'un drop illisible reste essaye');
+  assert.strictEqual(d.refusedSent.length, 0, 'sans renvoyer la notification');
+  d.mod.stop();
+}
+
+// --- Cas 21 : la liste des campagnes n'est jamais rechargee ---
+{
+  const d = loadDrops({ pathname: '/drops/campaigns', hasButton: false });
+  await d.mod.start(); await flush();
+  setClock(100000 + 10 * 60 * 1000);
+  d.refresh();
+  assert.strictEqual(d.reloadCount(), 0);
+  d.mod.stop();
+}
+
+// --- Cas 22 : rechargement demande pendant la verification d'un clic -> apres le verdict ---
+{
+  const d = loadDrops({ cardName: 'Casque' });
+  await d.mod.start(); await flush();
+  d.mod.refreshSoon();
+  advance(1000);
+  assert.strictEqual(d.reloadCount(), 0, 'pas de rechargement avant le verdict');
+  advance(5000);
+  assert.strictEqual(d.reportedCount(), 1);
+  assert.strictEqual(d.reloadCount(), 1);
+  d.mod.stop();
+}
+
+// --- Cas 23 : Twitch recree le bouton apres un refus illisible (nouveau noeud, meme drop) ---
+{
+  let node = null;
+  const make = () => ({ textContent: 'Claim', getAttribute: () => '', parentElement: null, isConnected: true,
+    querySelectorAll: (q) => (/CoreText/.test(String(q)) ? [{ textContent: 'Casque' }] : []) });
+  node = make();
+  const d = loadDrops({ remake: () => node, onClick: () => { node.isConnected = false; node = make(); } });
+  await d.mod.start(); await flush();
+  advance(60000); d.tick();
+  assert.strictEqual(d.reportedCount(), 0, 'un bouton recree vaut un bouton reste la');
+  assert.strictEqual(d.clickedEls.length, 1, 'et il attend le delai');
+  d.mod.stop();
+}
+
+// --- Cas 24 : essai illisible, puis vrai refus "compte a lier" une heure plus tard -> notifie ---
+{
+  const session = {};
+  let d = loadDrops({ cardName: 'Casque', stays: true, session });
+  await d.mod.start(); await flush(); advance(13000); await flush();
+  d.mod.stop();
+  advance(61 * 60 * 1000);
+  d = loadDrops({ cardName: 'Casque', session, keepClock: true, onClick: (b) => { b.innerText = 'Link your game account to claim'; } });
+  await d.mod.start(); await flush(); advance(4100); await flush();
+  assert.strictEqual(d.refusedSent.length, 1, 'le premier vrai refus est notifie');
+  d.mod.stop();
+}
+
+// --- Cas 25 : sur un stream, le bandeau du palier suivant (meme nom) arrive pendant la verification ---
+{
+  const make = (box) => ({ textContent: 'Claim', getAttribute: () => '', parentElement: box, isConnected: true,
+    querySelectorAll: (q) => (/CoreText/.test(String(q)) ? [{ textContent: 'Caisse' }] : []) });
+  const box = (o) => ({ isConnected: true, contains: () => false, parentElement: null, ...o });
+  const first = make(box({ isConnected: false }));
+  const second = make(box());
+  let node = first; let n = 0;
+  let d = loadDrops({ pathname: '/chan', remake: () => node, onClick: () => { n += 1; if (n === 1) { first.isConnected = false; node = second; } else second.isConnected = false; } });
+  await d.mod.start(); await flush(); advance(12000);
+  assert.strictEqual(d.reportedCount(), 2, 'deux paliers homonymes a la suite : deux drops');
+  d.mod.stop();
+  // Meme conteneur, bouton recree : refus, pas compte.
+  const same = box({ contains: () => true });
+  node = make(same);
+  d = loadDrops({ pathname: '/chan', remake: () => node, onClick: () => { node.isConnected = false; node = make(same); } });
+  await d.mod.start(); await flush(); advance(30000);
+  assert.strictEqual(d.reportedCount(), 0);
   d.mod.stop();
 }
 

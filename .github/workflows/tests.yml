@@ -1,0 +1,28 @@
+# Tests du module et controle de syntaxe, a chaque push et chaque demande de fusion.
+# Aucune dependance a installer : Node suffit. Rien n'est publie.
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    # Sur une PR du depot, le push a deja lance les tests : pas de doublon.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Syntaxe
+        run: git ls-files '*.js' | xargs -n1 node --check
+      - name: Tests
+        run: node --test test/*.test.js

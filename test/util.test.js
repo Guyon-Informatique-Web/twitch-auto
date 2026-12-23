@@ -323,4 +323,31 @@ assert.deepStrictEqual(sanitizeSettings({ dropRetryMin: 99999 }), {});
 ['Impossible de récupérer cette récompense.', 'Impossible de réclamer le drop', 'Unable to claim reward', "Couldn't claim this drop"]
   .forEach((m) => assert.strictEqual(claimRefusal({ link: 0, error: 0 }, claimRefusalCounts(m)), 'error', m));
 
+// --- Durees et noms qui commencent par un nombre (23/12/2026) ---
+{
+  const U = require('../src/shared/util.js');
+  ['10 Hearts', '7 Days to Die', '12 Minutes Boost', '1 Hour XP Boost', '24h Premium', '3 Heroes Pack', '60 Seconds!'].forEach((n) =>
+    assert.strictEqual(U.isProgressText(n), false, n + ' est un nom'));
+  ['56 % de 30 minutes', '20% of 1 hour 30 minutes', '2 h', '1 h 30 min', '30 minutes', '4 heures'].forEach((n) =>
+    assert.strictEqual(U.isProgressText(n), true, n + ' est une progression'));
+  assert.strictEqual(U.progressTotalMin('50 % de 1 h 30 min'), 90);
+  assert.strictEqual(U.progressTotalMin('56 % de 30 minutes'), 30);
+  assert.strictEqual(U.progressTotalMin('17 % de 4 heures'), 240);
+  assert.strictEqual(U.isClaimPage('/drops/inventory'), true);
+  assert.strictEqual(U.isClaimPage('/drops/campaigns'), false);
+  assert.strictEqual(U.isClaimPage('/dropsquad'), false);
+  assert.strictEqual(U.tabState(null, 'unloaded', '/drops/inventory'), 'inventoryAsleep');
+  assert.strictEqual(U.isTabAlert('inventoryAsleep'), true);
+  assert.strictEqual(U.own({}, 'constructor'), undefined);
+}
+
+// --- Date de fin sans annee, autour du nouvel an et du 29 fevrier (23/12/2026) ---
+{
+  const U = require('../src/shared/util.js');
+  const jan2 = new Date(2027, 0, 2, 12).getTime();
+  assert.strictEqual(U.parseEndDate('Date de fin : 28 déc., 10:00', jan2, 'fr'), null, 'campagne finie avant le nouvel an');
+  assert.strictEqual(U.parseEndDate('Date de fin : 14 janv., 10:00', new Date(2026, 11, 20).getTime(), 'fr'), new Date(2027, 0, 14, 10).getTime());
+  assert.strictEqual(U.parseEndDate('Date de fin : 29 févr., 10:00', new Date(2027, 11, 20).getTime(), 'fr'), new Date(2028, 1, 29, 10).getTime());
+}
+
 console.log('OK util + i18n');

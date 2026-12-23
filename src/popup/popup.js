@@ -38,19 +38,23 @@ const FEATURES = [
 const MAX_FALLBACKS = 5;          // chaines de repli de l'auto-switch
 const RELEASES_URL = 'https://github.com/Guyon-Informatique-Web/twitch-auto/releases/latest';
 const DL_PREFIX = 'https://github.com/Guyon-Informatique-Web/twitch-auto/releases/download/';
+const HISTORY_SHOWN = 60;       // lignes d'historique affichees (200 au plus sont gardees)
 const LIVE_REFRESH_MS = 5000;   // rafraichissement de la vue "En direct" tant que le popup est ouvert
 // Au-dela, le releve des drops en cours est signale comme ancien (sans onglet inventaire ouvert,
 // ces chiffres ne bougent plus). Le service worker le rafraichit au moins toutes les 5 min.
 const STALE_MS = 15 * 60 * 1000;
 const ERROR_SHOW_MS = 24 * 3600 * 1000;   // la derniere erreur n'est plus affichee apres 24 h
 // Ordre d'affichage des cartes : les anomalies en haut (c'est ce qu'on doit voir en premier).
-const STATE_ORDER = { stalled: 0, offline: 1, unreachable: 2, live: 3, paused: 4, inventory: 5, other: 6, loading: 7 };
+const STATE_ORDER = { inventoryAsleep: 0, stalled: 0, offline: 1, unreachable: 2, live: 3, paused: 4, inventory: 5, asleep: 6, other: 6, loading: 7 };
 
 let lastUpdate = null;   // derniere info de MAJ connue (pour le bouton telecharger)
 let currentLang = 'fr';  // langue active du popup (resolue depuis settings.lang ou auto)
 let lastStats = {};      // derniers compteurs charges (temps par chaine pour la vue "En direct")
 let resetArmed = false;  // reset en deux temps (declare tot : load() relit cet etat)
 let importMsg = null;    // dernier message d'import { key, vars, kind } : retraduit si la langue change
+// Textes poses par une action (diagnostic, telechargement) : gardes sous forme de cle, comme
+// importMsg, pour suivre un changement de langue. { id de l'element: () => texte }
+const liveTexts = {};
 let stuckSig = '';       // signature de l'alerte "drop bloque" affichee : pas de re-rendu a l'identique
 let stuckCount = 0;      // campagnes bloquees, comptees dans la pastille d'en-tete
 let pillTabs = { farming: 0, alerts: 0 };   // derniers comptes d'onglets de la vue "En direct"
@@ -60,6 +64,8 @@ const openedSlugs = new Set();
 const t = (key, vars) => TAi18n.t(currentLang, key, vars);
 const plural = (n) => (n > 1 ? 's' : '');   // pluriel FR et EN ({s} dans les chaines)
 const reserved = () => ((window.TA && TA.selectors && TA.selectors.notChannelPaths) || []);
+
+function setLiveText(id, make) { liveTexts[id] = make; setText(document.getElementById(id), make()); }
 
 // N'ecrit que si le texte change : evite de faire relire une zone a un lecteur d'ecran.
 function setText(el, txt) { if (el.textContent !== txt) el.textContent = txt; }
@@ -254,8 +260,8 @@ function renderHistory(history, now) {
     wrap.appendChild(makeEmpty(ICONS.clock, t('hist.empty'), t('hist.emptyHint')));
     return;
   }
-  // Plus recent en premier, range par jour (on cape l'affichage a 60 lignes).
-  const rows = valid.slice(-60).reverse();
+  // Plus recent en premier, range par jour. L'affichage est plafonne, et le dit.
+  const rows = valid.slice(-HISTORY_SHOWN).reverse();
   TAUtil.groupHistoryByDay(rows).forEach((g) => {
     const head = document.createElement('div');
     head.className = 'hist-group';
@@ -263,6 +269,12 @@ function renderHistory(history, now) {
     wrap.appendChild(head);
     g.entries.forEach((e) => wrap.appendChild(makeHistRow(e)));
   });
+  if (valid.length > rows.length) {
+    const more = document.createElement('p');
+    more.className = 'empty-note';
+    more.textContent = t('hist.capped', { n: rows.length, total: valid.length });
+    wrap.appendChild(more);
+  }
 }
 
 // Intitule de l'alerte : "depuis 14:05" le jour meme, "depuis hier, 22:10", puis la date (le
@@ -333,6 +345,7 @@ function watchCampaign(slug) {
 // Carte "prochain drop" : celui dont l'ETA est le plus court (a defaut, le plus avance).
 function renderHero(list, stats, now) {
   const wrap = document.getElementById('hero');
+  const focusKey = focusedKeyIn(wrap);
   wrap.replaceChildren();
   const sorted = TAUtil.sortDropsByEta(list);
   // L'etat vide porte deja son bouton "Ouvrir mon inventaire" : garder celui du pied donnerait
@@ -341,14 +354,14 @@ function renderHero(list, stats, now) {
   if (!sorted.length) {
     const card = document.createElement('div');
     card.className = 'hero';
-    card.appendChild(makeEmpty(
-      ICONS.package, t('ui.noDropTitle'), t('ui.noDropHint'),
-      makeButton(t('ui.noDropCta'), 'btn', openInventory)
-    ));
+    const cta = makeButton(t('ui.noDropCta'), 'btn', openInventory);
+    cta.dataset.fk = 'hero:inventory';
+    card.appendChild(makeEmpty(ICONS.package, t('ui.noDropTitle'), t('ui.noDropHint'), cta));
     const note = document.createElement('p');
     note.className = 'empty-note';
     note.textContent = t('ui.noDropAuto');
     wrap.append(card, note);
+    restoreFocus(wrap, focusKey);
     return sorted;
   }
 
@@ -559,12 +572,14 @@ function askTab(tabId) {
   });
 }
 
+function tabPath(tab) { try { return new URL(tab.url).pathname; } catch (e) { return ''; } }
+
 async function collectTabs() {
   let tabs = [];
   try { tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' }); } catch (e) { return []; }
   const snaps = await Promise.all(tabs.map((tab) => (tab.id != null ? askTab(tab.id) : Promise.resolve(null))));
   return tabs
-    .map((tab, i) => ({ tab, snap: snaps[i], state: TAUtil.tabState(snaps[i], tab.status) }))
+    .map((tab, i) => ({ tab, snap: snaps[i], state: TAUtil.tabState(snaps[i], tab.status, tabPath(tab)) }))
     .sort((a, b) => (STATE_ORDER[a.state] - STATE_ORDER[b.state]) || 0);
 }
 
@@ -580,12 +595,13 @@ function makeLiveCard(entry) {
   card.className = 'lcard';
   if (TAUtil.isTabAlert(state)) card.classList.add('warn');
   else if (state === 'paused') card.classList.add('paused');
-  else if (state === 'inventory' || state === 'other' || state === 'loading') card.classList.add('idle');
+  else if (state === 'inventory' || state === 'other' || state === 'loading' || state === 'asleep') card.classList.add('idle');
 
   // Ligne 1 : etat + nom.
   const top = document.createElement('div'); top.className = 'lcard-top';
   const label = document.createElement('span'); label.className = 'lcard-state';
-  label.textContent = t('live.state.' + state);
+  const frozen = state === 'paused' && !!snap.frozen;   // image arretee, pas encore 10 min
+  label.textContent = t('live.state.' + (frozen ? 'stalled' : state));
   const name = document.createElement('span'); name.className = 'lcard-name';
   name.textContent = (snap && snap.channel) || tab.title || 'Twitch';
   name.title = tab.url || name.textContent;
@@ -599,7 +615,9 @@ function makeLiveCard(entry) {
       ? `${t('live.playing')} · ${t('live.watched', { dur: fmtDuration(ch.seconds) })}`
       : t('live.playing');
   } else if (state === 'paused') {
-    txt.textContent = t('live.pausedTxt');
+    // Une image arretee, une pause voulue et un anti-pause coupe n'ont pas la meme suite.
+    txt.textContent = t(snap.frozen ? (snap.autoReload === false ? 'live.frozenOffTxt' : 'live.frozenTxt') : snap.userPaused ? 'live.userPausedTxt'
+      : snap.antiPause === false ? 'live.pausedOffTxt' : 'live.pausedTxt');
   } else if (state === 'offline') {
     txt.textContent = t('live.offlineTxt');
   } else if (state === 'stalled') {
@@ -608,6 +626,8 @@ function makeLiveCard(entry) {
     txt.textContent = parts.join(' ');
   } else if (state === 'unreachable') {
     txt.textContent = t('live.unreachableTxt');
+  } else if (state === 'inventoryAsleep' || state === 'asleep') {
+    txt.textContent = t('live.' + state + 'Txt');
   } else if (state === 'inventory') {
     txt.textContent = t('live.inventoryTxt');
   } else if (state === 'other') {
@@ -627,13 +647,14 @@ function makeLiveCard(entry) {
   const acts = document.createElement('span'); acts.className = 'lcard-acts';
   const act = (key, onClick) => {
     const b = makeButton(t(key), 'act', onClick);
+    b.setAttribute('aria-label', `${t(key)}, ${name.textContent}`);   // sinon tous les boutons ont le meme nom
     b.dataset.key = `${tab.id}:${key}`;   // pour rendre le focus clavier apres un re-rendu
     return b;
   };
   // Recharger a du sens pour un lecteur FIGE et pour un onglet injoignable (c'est meme le
   // seul remede la). Sur une chaine hors-ligne ca ne ramene rien : le reloader exclut deja
   // cet etat pour la meme raison (cf. reloadExcludePatterns).
-  if (state === 'stalled' || state === 'unreachable') {
+  if (state === 'stalled' || state === 'unreachable' || state === 'inventoryAsleep' || state === 'asleep' || frozen) {
     acts.appendChild(act('live.reload', () => {
       if (tab.id != null) chrome.tabs.reload(tab.id).catch(() => {}).then(() => loadLive(true));
     }));
@@ -716,7 +737,7 @@ async function loadLive(force) {
   const byCh = lastStats.byChannel || {};
   const sig = currentLang + JSON.stringify(list.map(({ tab, snap, state }) => [
     tab.id, state, tab.title, tab.mutedInfo && tab.mutedInfo.muted,
-    snap && [snap.channel, snap.quality, snap.enabled, snap.stalledMin, snap.reloads],
+    snap && [snap.channel, snap.quality, snap.enabled, snap.stalledMin, snap.reloads, snap.frozen, snap.autoReload, snap.userPaused, snap.antiPause],
     snap && snap.channel && byCh[snap.channel] ? Math.floor((byCh[snap.channel].seconds || 0) / 60) : 0
   ]));
   if (force === true || sig !== liveSig) { liveSig = sig; renderLive(list); }
@@ -741,6 +762,7 @@ async function load() {
   applyStaticI18n();
   setLangButtons(currentLang);
   if (resetArmed) setText(resetBtn, t('ui.resetConfirm'));   // le libelle arme survit au re-rendu
+  Object.keys(liveTexts).forEach((id) => setText(document.getElementById(id), liveTexts[id]()));
   if (importMsg) renderImportMsg();                            // message d'import dans la bonne langue
   if (prevLang !== currentLang) loadLive(true);
 
@@ -828,9 +850,12 @@ function openInventory() {
 
 document.getElementById('update-dl').addEventListener('click', () => {
   // On ne telecharge que depuis une URL de release de NOTRE repo (sinon on ouvre la page).
-  if (lastUpdate && lastUpdate.url && lastUpdate.url.startsWith(DL_PREFIX)) {
-    chrome.downloads.download({ url: lastUpdate.url })
-      .then(() => setText(document.getElementById('update-hint'), t('update.downloaded')))
+  // new URL() resout les "..", qu'une comparaison de debut de chaine laisserait passer.
+  let url = '';
+  try { url = new URL(lastUpdate.url).href; } catch (e) { /* pas d'adresse */ }
+  if (url.startsWith(DL_PREFIX)) {
+    chrome.downloads.download({ url })
+      .then(() => setLiveText('update-hint', () => t('update.downloaded')))
       .catch(() => chrome.tabs.create({ url: RELEASES_URL }));
   } else {
     chrome.tabs.create({ url: RELEASES_URL });
@@ -914,13 +939,13 @@ asInput.addEventListener('change', (e) => {
 
 // Vidage auto de l'historique : champ vide ou <= 0 -> 0 (desactive, n'efface rien).
 document.getElementById('history-ttl').addEventListener('change', (e) => {
-  const n = parseInt(e.target.value, 10);
+  const n = Math.floor(Number(e.target.value));   // Number et non parseInt : "1e3" vaut 1000, pas 1
   update('historyTtlMin', Number.isFinite(n) && n > 0 ? n : 0);
 });
 
 // Delai avant de reessayer un drop en erreur : 1 a 1440 min ; vide ou invalide -> 60 (defaut).
 document.getElementById('drop-retry').addEventListener('change', (e) => {
-  const n = parseInt(e.target.value, 10);
+  const n = e.target.value.trim() ? Math.floor(Number(e.target.value)) : NaN;
   const v = Number.isFinite(n) ? Math.min(Math.max(n, 1), TAUtil.DROP_RETRY_MAX_MIN) : TAUtil.DROP_RETRY_DEFAULT_MIN;
   e.target.value = v;
   update('dropRetryMin', v);
@@ -932,25 +957,26 @@ document.querySelectorAll('.lang-btn').forEach((b) => {
 });
 
 document.getElementById('diag-test-btn').addEventListener('click', async () => {
-  const out = document.getElementById('diag-result');
-  out.textContent = t('diag.running');
+  const say = (key, vars) => setLiveText('diag-result', () => t(key, typeof vars === 'function' ? vars() : vars));
+  say('diag.running');
   let tab;
   try { [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); } catch (e) { /* */ }
   if (!tab || !/^https:\/\/www\.twitch\.tv\//.test(tab.url || '')) {
-    out.textContent = t('diag.needTwitch');
+    say('diag.needTwitch');
     return;
   }
   try {
     const r = await chrome.tabs.sendMessage(tab.id, { type: 'diagnose' });
-    if (!r) { out.textContent = t('diag.noResponse'); return; }
+    if (!r) { say('diag.noResponse'); return; }
+    if (r.error) { say('diag.failed', { m: String(r.error).slice(0, 120) }); return; }
     const yn = (b) => (b ? t('diag.ok') : t('diag.missing'));
-    out.textContent = t('diag.result', {
+    say('diag.result', () => ({
       points: yn(r.points), balance: yn(r.pointsBalance),
       dropSel: yn(r.dropSelector), dropText: yn(r.dropText),
       overlay: yn(r.playerOverlay), bars: r.progressBars, ends: r.campaignEnds || '-'
-    });
+    }));
   } catch (e) {
-    out.textContent = t('diag.noResponse');
+    say('diag.noResponse');
   }
 });
 document.getElementById('master').addEventListener('change', (e) => update('enabled', e.target.checked));
@@ -966,7 +992,11 @@ document.getElementById('export').addEventListener('click', async () => {
   const url = 'data:application/json;charset=utf-8,' + encodeURIComponent(payload);
   // Date dans le nom : deux sauvegardes ne s'ecrasent pas (twitch-auto-sauvegarde-2026-10-06.json).
   const day = new Date().toISOString().slice(0, 10);
-  chrome.downloads.download({ url, filename: `twitch-auto-sauvegarde-${day}.json` });
+  try {
+    await chrome.downloads.download({ url, filename: `twitch-auto-sauvegarde-${day}.json` });
+    if (importMsg && importMsg.key === 'ui.exportFail') { importMsg = null; renderImportMsg(); }
+  }
+  catch (e) { pendingStats = null; showImport('ui.exportFail', null, 'err'); }
 });
 
 const importResult = document.getElementById('import-result');
@@ -1001,11 +1031,12 @@ async function applyImport(data) {
   }
   const hasStats = (data.stats && typeof data.stats === 'object') || Array.isArray(data.history);
   if (hasStats) {
-    pendingStats = { stats: data.stats, history: data.history };
+    pendingStats = { stats: data.stats, history: data.history, settings: n };
     showImport('ui.importAsk', null, 'ask');
   } else {
     pendingStats = null;
-    showImport('ui.importOk', { n, s: plural(n) });
+    if (n) showImport('ui.importOk', { n, s: plural(n) });
+    else showImport('ui.importNone', null, 'err');
   }
 }
 
@@ -1013,16 +1044,17 @@ async function applyImport(data) {
 // que les claims). Refus : on garde les compteurs actuels.
 document.getElementById('import-confirm').addEventListener('click', async () => {
   if (!pendingStats) return;
-  const { stats, history } = pendingStats;
+  const { stats, history, settings } = pendingStats;
   pendingStats = null;
   let r = null;
   try { r = await chrome.runtime.sendMessage({ type: 'importStats', stats, history }); } catch (e) { r = null; }
-  if (r && r.ok) showImport('ui.importOkStats');
+  if (r && r.ok) showImport(settings ? 'ui.importOkStats' : 'ui.importOkStatsOnly');
   else showImport('ui.importFail', null, 'err');
 });
 document.getElementById('import-cancel').addEventListener('click', () => {
+  const settings = pendingStats && pendingStats.settings;
   pendingStats = null;
-  showImport('ui.importCancelled');
+  showImport(settings ? 'ui.importCancelled' : 'ui.importCancelledNone');
 });
 
 function readImportFile(file) {

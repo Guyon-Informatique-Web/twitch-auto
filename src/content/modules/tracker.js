@@ -17,12 +17,7 @@ TA.modules.tracker = (function () {
   // Au moins une video joue vraiment. On parcourt TOUTES les videos, comme le watchdog et la
   // vue En direct : un lecteur decoratif en pause place avant le stream ne doit pas faire
   // perdre le temps de visionnage.
-  function isPlaying() {
-    for (const v of document.querySelectorAll('video')) {
-      if (!v.paused && !v.ended && v.readyState >= 2) return true;
-    }
-    return false;
-  }
+  function isPlaying() { return !!TAUtil.playingVideo(document.querySelectorAll('video'), Date.now(), true); }
 
   function beat() {
     const channel = TA.dom.currentChannel();
@@ -45,9 +40,9 @@ TA.modules.tracker = (function () {
     document.querySelectorAll(TA.selectors.dropProgress.join(',')).forEach((bar) => {
       let pct = null;
       const vt = bar.getAttribute('aria-valuetext') || '';
-      const m = vt.match(/(\d{1,3})\s*%/);
-      if (m) pct = parseInt(m[1], 10);
-      if (pct == null) {
+      const m = vt.match(/(\d{1,3}(?:[.,]\d+)?)\s*%/);
+      if (m) pct = Math.floor(parseFloat(m[1].replace(',', '.')));
+      if (pct == null && bar.getAttribute('aria-valuenow') != null) {   // sans valeur : barre de chargement
         const now = Number(bar.getAttribute('aria-valuenow'));
         const max = Number(bar.getAttribute('aria-valuemax')) || 100;
         if (Number.isFinite(now) && max) pct = Math.round((now / max) * 100);
@@ -62,15 +57,7 @@ TA.modules.tracker = (function () {
       if (pct >= 100) { c.done += 1; return; }
       // nom = 1er libelle CoreText qui n'est PAS un texte de progression ("56% de 30 minutes"...).
       // On ecarte les recompenses expirees, et on capte la duree totale pour estimer le temps restant.
-      const isProgress = (t) => /%/.test(t) || /^\d+\s*(min|h|heure|jour|sec|de\b)/i.test(t);
       const UNAVAILABLE = /n['’]est plus disponible|plus disponible|no longer available|expir/i;
-      const parseTotalMin = (t) => {
-        const after = t.split(/\bde\b|\bof\b/i).pop();          // "X% de Y minutes" -> on prend Y
-        const mm = (after || t).match(/(\d+(?:[.,]\d+)?)\s*(h|heure|hour|min)/i);
-        if (!mm) return null;
-        const n = parseFloat(mm[1].replace(',', '.'));
-        return /^h/i.test(mm[2]) ? Math.round(n * 60) : Math.round(n);
-      };
       // La remontee ne sort pas de la carte de la campagne : au-dessus, le "plus disponible"
       // d'une carte voisine terminee faisait ecarter un drop actif.
       const stop = meta.block ? meta.block.parentElement : null;
@@ -80,7 +67,7 @@ TA.modules.tracker = (function () {
           el.querySelectorAll('p[class*="CoreText"], [role="heading"], h3, h4').forEach((p) => {
             const t = (p.textContent || '').trim();
             if (UNAVAILABLE.test(t)) bad = true;
-            else if (isProgress(t)) { if (totalMin == null) { const d = parseTotalMin(t); if (d) totalMin = d; } }
+            else if (TAUtil.isProgressText(t)) { if (totalMin == null) { const d = TAUtil.progressTotalMin(t); if (d) totalMin = d; } }
             else if (!name && t.length >= 3 && t.length <= 80 && !/ic[oô]ne|image/i.test(t)) name = t;
           });
         }

@@ -33,6 +33,7 @@ const DEFAULT_STATS = {
   inProgress: [],         // drops en cours { name, percent }
   inProgressTs: null,     // date du dernier snapshot non vide (anti-flicker au reload)
   heartbeats: {},         // { tabId: ts } -> nb d'onglets actifs
+  gameBeats: {},          // { slug de jeu: date du dernier battement } : temps ecoule, pas somme des onglets
   watchByGame: {},        // { slug de jeu: secondes de lecture } -> alerte "drop bloque"
   progress: {},           // { cle de drop: { pct, since, watch, notified } } -> alerte "drop bloque"
   stuck: [],              // drops bloques au dernier releve (lus par le popup)
@@ -59,16 +60,56 @@ function ensureAlarm() {
   chrome.alarms.get('checkUpdate', (a) => {
     if (!a) chrome.alarms.create('checkUpdate', { periodInMinutes: 360 });
   });
+  // "Inventaire auto" : l'onglet est verifie regulierement (ferme, ou endormi par Chrome).
+  chrome.alarms.get('inventory', (a) => {
+    if (!a) chrome.alarms.create('inventory', { periodInMinutes: 5 });
+  });
 }
 
-// Ouvre l'onglet inventaire des drops en arriere-plan s'il n'est pas deja ouvert (option opt-in).
-async function ensureInventoryTab() {
+// Garde l'onglet inventaire des drops en arriere-plan (option opt-in) : ouvert s'il manque, reveille
+// s'il a ete endormi par l'Economiseur de memoire de Chrome (un onglet endormi ne reclame plus rien,
+// reproduit le 23/12/2026). Rien si l'extension est coupee. Une seule passe a la fois : deux
+// evenements au demarrage ouvraient sinon deux onglets.
+let inventoryPass = null;
+function ensureInventoryTab() {
+  if (!inventoryPass) inventoryPass = keepInventoryTab().catch(() => {}).then(() => { inventoryPass = null; });
+  return inventoryPass;
+}
+async function keepInventoryTab() {
   const { settings } = await chrome.storage.local.get('settings');
-  if (!settings || !settings.autoInventory) return;
+  if (!settings || settings.enabled === false || !settings.autoInventory) return;
+  const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/drops/inventory*' });
+  if (!tabs.length) {
+    // Onglet ouvert par nous il y a moins d'une heure et toujours la, mais parti ailleurs (page de
+    // connexion, par exemple) : en rouvrir un toutes les 5 min en laisserait des dizaines.
+    const { inventoryTab } = await chrome.storage.local.get('inventoryTab');
+    if (inventoryTab && Date.now() - inventoryTab.at < 60 * 60 * 1000) {
+      const mine = await chrome.tabs.get(inventoryTab.id).catch(() => null);
+      if (mine) return;
+    }
+    const tab = await chrome.tabs.create({ url: 'https://www.twitch.tv/drops/inventory', active: false });
+    if (tab && tab.id != null) await chrome.storage.local.set({ inventoryTab: { id: tab.id, at: Date.now() } });
+    return;
+  }
+  if (tabs.every((t) => t.discarded || t.status === 'unloaded')) await chrome.tabs.reload(tabs[0].id);
+}
+
+// Un onglet qui travaille pour nous (stream en lecture, inventaire) ne doit pas etre endormi.
+// L'onglet ouvert par nous est bien reste sur l'inventaire : s'il part ailleurs ensuite, c'est
+// l'utilisateur, et on peut en rouvrir un sans attendre.
+async function inventorySettled(tab) {
+  const { inventoryTab } = await chrome.storage.local.get('inventoryTab');
+  if (tab && inventoryTab && inventoryTab.id === tab.id) await chrome.storage.local.remove('inventoryTab');
+}
+async function allowSleep() {
   try {
-    const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/drops/inventory*' });
-    if (!tabs.length) chrome.tabs.create({ url: 'https://www.twitch.tv/drops/inventory', active: false });
+    const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' });
+    for (const t of tabs) if (t.autoDiscardable === false) chrome.tabs.update(t.id, { autoDiscardable: true }).catch(() => {});
   } catch (e) { /* ignore */ }
+}
+function keepAwake(tab) {
+  if (!tab || tab.id == null || tab.autoDiscardable === false) return;
+  chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
 }
 
 // Recharge le(s) onglet(s) inventaire deja ouverts (suite a un claim sur un stream),
@@ -82,21 +123,29 @@ async function reloadInventoryTabs() {
     const now = Date.now();
     if (now - lastInventoryReload < INVENTORY_RELOAD_THROTTLE) return;   // anti-rafale (best-effort, SW MV3)
     lastInventoryReload = now;
-    for (const tab of tabs) { if (tab.id != null) chrome.tabs.reload(tab.id); }
+    for (const tab of tabs) {
+      if (tab.id == null) continue;
+      // L'onglet se recharge lui-meme, apres la verification d'un clic en cours. Sans reponse
+      // (endormi, ou plus suivi), on le recharge d'ici.
+      chrome.tabs.sendMessage(tab.id, { type: 'refreshInventory' })
+        .then((r) => { if (!r || !r.ok) return chrome.tabs.reload(tab.id); }, () => chrome.tabs.reload(tab.id))
+        .catch(() => {});
+    }
   } catch (e) { /* ignore */ }
 }
 
 chrome.runtime.onInstalled.addListener(async (details) => {
-  const cur = await chrome.storage.local.get(['settings', 'stats']);
-  const settings = { ...DEFAULT_SETTINGS, ...(cur.settings || {}) };
-  // v1.13 : l'ancienne chaine de repli unique devient le premier element de la liste.
-  if ((!Array.isArray(settings.autoSwitchChannels) || !settings.autoSwitchChannels.length) && settings.autoSwitchUrl) {
-    const slug = TAUtil.channelSlug(settings.autoSwitchUrl);
-    settings.autoSwitchChannels = slug ? [slug] : [];
-  }
-  await chrome.storage.local.set({
-    settings,
-    stats: { ...DEFAULT_STATS, ...(cur.stats || {}) }
+  // En file comme toutes les ecritures : un claim arrive pendant la mise a jour n'est pas efface.
+  const settings = await enqueue(async () => {
+    const cur = await chrome.storage.local.get(['settings', 'stats']);
+    const merged = { ...DEFAULT_SETTINGS, ...(cur.settings || {}) };
+    // v1.13 : l'ancienne chaine de repli unique devient le premier element de la liste.
+    if ((!Array.isArray(merged.autoSwitchChannels) || !merged.autoSwitchChannels.length) && merged.autoSwitchUrl) {
+      const slug = TAUtil.channelSlug(merged.autoSwitchUrl);
+      merged.autoSwitchChannels = slug ? [slug] : [];
+    }
+    await chrome.storage.local.set({ settings: merged, stats: { ...DEFAULT_STATS, ...(cur.stats || {}) } });
+    return merged;
   });
   ensureAlarm();
   updateBadge();
@@ -106,20 +155,36 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   // onglets Twitch deja ouverts n'ont plus de scripts : ils ne sont plus suivis. On recharge
   // ceux qui sont en arriere-plan ; l'onglet actif de chaque fenetre, peut-etre regarde, est
   // laisse au bouton "Recharger" du popup.
-  if ((details.reason === 'install' || details.reason === 'update') && settings.autoReloadTabs !== false) {
-    reloadBackgroundTwitchTabs();
-  }
+  const reload = (details.reason === 'install' || details.reason === 'update') && settings.enabled !== false && settings.autoReloadTabs !== false;
+  unmuteLeftTabs(reload ? await reloadBackgroundTwitchTabs() : new Set());
 });
+
+// Les scripts d'avant la mise a jour ne rendront plus le son qu'ils avaient coupe : on le rend
+// d'ici, sauf aux onglets qu'on recharge : leur nouveau script s'en charge.
+async function unmuteLeftTabs(reloaded) {
+  try {
+    const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' });
+    for (const tab of tabs) {
+      if (tab.id != null && tab.active && !reloaded.has(tab.id)) await setTabMuted(tab.id, false);
+    }
+  } catch (e) { /* ignore */ }
+}
 
 // Pages ou un rechargement peut faire perdre une saisie (paiement, reglages, abonnement...) :
 // jamais rechargees d'office.
 const NO_AUTO_RELOAD = /^\/(settings|subs|checkout|payments|redeem|wallet|bits|login|signup|activate|messages)(\/|$)/i;
 async function reloadBackgroundTwitchTabs() {
+  const done = new Set();
   try {
     const tabs = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' });
     let delay = 0;
     for (const tab of tabs) {
-      if (tab.active || tab.id == null || tab.discarded || tab.status === 'unloaded') continue;   // endormis : laisses tels quels
+      if (tab.id == null || tab.discarded || tab.status === 'unloaded') continue;   // endormis : laisses tels quels
+      // Onglet actif : laisse, sauf dans une fenetre reduite, que personne ne regarde.
+      if (tab.active) {
+        const w = await chrome.windows.get(tab.windowId).catch(() => null);
+        if (!w || w.state !== 'minimized') continue;
+      }
       // Onglet de fond qu'on entend (son non coupe) : tu l'ecoutes, on n'y touche pas. Un onglet
       // coupe par le mute de fond reste "audible" pour Chrome : celui-la est recharge.
       if (tab.audible && !(tab.mutedInfo && tab.mutedInfo.muted)) continue;
@@ -128,8 +193,10 @@ async function reloadBackgroundTwitchTabs() {
       if (NO_AUTO_RELOAD.test(path)) continue;
       setTimeout(() => chrome.tabs.reload(tab.id).catch(() => {}), delay);   // espaces : pas de rafale
       delay += 800;
+      done.add(tab.id);
     }
   } catch (e) { /* ignore */ }
+  return done;
 }
 
 // Ouvre l'annuaire du jeu filtre sur les chaines qui ont les drops actives ; le module
@@ -161,16 +228,28 @@ chrome.notifications.onClicked.addListener((id) => {
   chrome.notifications.clear(id);
 });
 
-chrome.runtime.onStartup.addListener(() => { ensureAlarm(); checkUpdate(); ensureInventoryTab(); });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'checkUpdate') checkUpdate(); });
+chrome.runtime.onStartup.addListener(async () => {
+  ensureAlarm();
+  checkUpdate();
+  await chrome.storage.local.remove('inventoryTab');   // les numeros d'onglet changent a chaque demarrage
+  ensureInventoryTab();
+});
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'checkUpdate') checkUpdate(); if (a.name === 'inventory') ensureInventoryTab(); });
+// A chaque reveil du service worker : Chrome oublie le badge quand il redemarre, et la doc de
+// chrome.alarms demande de verifier que l'alarme existe toujours.
+ensureAlarm();
+updateBadge();
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.settings) {
     updateBadge();
-    // Si on vient d'activer "Inventaire auto", on ouvre l'onglet tout de suite.
+    // Si on vient d'activer "Inventaire auto" ou de rallumer l'extension, on ouvre l'onglet tout de suite.
     const cur = changes.settings.newValue || {};
     const prev = changes.settings.oldValue || {};
-    if (cur.autoInventory && !prev.autoInventory) ensureInventoryTab();
+    if (cur.autoInventory && !prev.autoInventory) chrome.storage.local.remove('inventoryTab');   // rallumee a la main : on repart de zero
+    const wants = (s) => !!s.autoInventory && s.enabled !== false;
+    if (wants(cur) && !wants(prev)) ensureInventoryTab();
+    if (cur.enabled === false && prev.enabled !== false) allowSleep();   // coupee : Chrome reprend la main
   }
 });
 
@@ -196,7 +275,8 @@ async function checkUpdate() {
       const asset = (data.assets || []).find((a) => a.name && a.name.toLowerCase().endsWith('.zip'));
       const url = asset ? asset.browser_download_url : '';
       await chrome.storage.local.set({ update: { available: true, version: remote, url } });
-      if (!prev || prev.version !== remote) {
+      const { settings } = store;
+      if ((!prev || prev.version !== remote) && !(settings && settings.notifications === false)) {
         const lang = TAi18n.resolveLang(store.settings);
         notify(TAi18n.t(lang, 'notif.update.title'), TAi18n.t(lang, 'notif.update.body', { v: remote }));
       }
@@ -210,7 +290,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !msg.type) return false;
   // On garde le canal ouvert (return true) jusqu'a la fin de l'ecriture storage.
   if (msg.type === 'claim') {
-    handleClaim(msg).then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
+    handleClaim(msg, sender).then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
     return true;
   }
   if (msg.type === 'error') {
@@ -222,8 +302,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (sender.tab && sender.tab.id != null) queueMute(sender.tab.id, !!msg.hidden);
     return false;
   }
-  if (msg.type === 'watch') { handleWatch(msg, sender); return false; }
-  if (msg.type === 'inprogress') { handleInProgress(msg); return false; }
+  if (msg.type === 'watch') { if (msg.seconds) keepAwake(sender.tab); handleWatch(msg, sender); return false; }
+  if (msg.type === 'inprogress') { keepAwake(sender.tab); if (msg.pageAge > 20000) inventorySettled(sender.tab).catch(() => {}); handleInProgress(msg); return false; }
   if (msg.type === 'inventoryReload') { reloadInventoryTabs(); return false; }
   if (msg.type === 'dropRefused') { notifyDropRefused(msg); return false; }
   if (msg.type === 'pruneHistory') { pruneHistoryNow(); return false; }
@@ -272,14 +352,14 @@ function resetStats() {
     const cur = stats || {};
     await chrome.storage.local.set({
       stats: {
-        ...DEFAULT_STATS, byChannel: {}, heartbeats: {}, watchByGame: {}, progress: {}, stuck: [], autoWatchTs: {},
+        ...DEFAULT_STATS, byChannel: {}, heartbeats: {}, watchByGame: {}, gameBeats: {}, progress: {}, stuck: [], autoWatchTs: {},
         inProgress: cur.inProgress || [], inProgressTs: cur.inProgressTs || null
       },
       history: []
     });
     // Les drops en erreur repartent aussi de zero : apres avoir lie son compte de jeu, la remise
     // a zero permet un nouvel essai sans attendre le delai.
-    await chrome.storage.local.remove(['lastError', 'dropsRefused']);
+    await chrome.storage.local.remove(['lastError', 'dropsRefused', 'recentClaims']);
   });
 }
 
@@ -299,9 +379,24 @@ function importStats(msg) {
   });
 }
 
-function handleClaim(msg) {
+// Meme recompense annoncee par DEUX onglets : comptee une fois. Un drop se reconnait a son jeu et
+// a son nom, un coffre a sa chaine. Un meme onglet n'est jamais ecarte : deux paliers d'une
+// campagne peuvent porter le meme nom. Memoire en stockage : le service worker s'arrete vite.
+const SAME_CLAIM_MS = 90 * 1000;
+function isRepeatClaim(recent, msg, tabId, now) {
+  const what = msg.kind === 'drop' ? (msg.name ? `${msg.game || ''}|${msg.name}` : '') : msg.channel;
+  if (!what || tabId == null) return false;
+  const key = `${msg.kind}|${what}`.toLowerCase();
+  const again = recent.some((r) => r.key === key && r.tab !== tabId);
+  if (!again) recent.push({ key, tab: tabId, ts: now });
+  return again;
+}
+
+function handleClaim(msg, sender) {
   return enqueue(async () => {
-    const data = await chrome.storage.local.get(['stats', 'settings', 'history']);
+    const data = await chrome.storage.local.get(['stats', 'settings', 'history', 'recentClaims']);
+    const recent = (Array.isArray(data.recentClaims) ? data.recentClaims : []).filter((r) => r && Date.now() - r.ts < SAME_CLAIM_MS);
+    if (isRepeatClaim(recent, msg, sender && sender.tab ? sender.tab.id : null, Date.now())) return;
     const s = { ...DEFAULT_STATS, ...(data.stats || {}) };
     const settings = data.settings || {};
     const history = Array.isArray(data.history) ? data.history : [];
@@ -338,7 +433,7 @@ function handleClaim(msg) {
     const ch = msg.channel || '';
     if (ch) {
       s.byChannel = s.byChannel || {};
-      const c = s.byChannel[ch] || { points: 0, drops: 0, seconds: 0 };
+      const c = TAUtil.own(s.byChannel, ch) || { points: 0, drops: 0, seconds: 0 };
       if (msg.kind === 'points') c.points += (msg.amount || 0);
       else if (msg.kind === 'drop') c.drops += 1;
       s.byChannel[ch] = c;
@@ -346,7 +441,7 @@ function handleClaim(msg) {
 
     if (history.length > HISTORY_MAX) history.splice(0, history.length - HISTORY_MAX);
     const pruned = TAUtil.pruneHistory(history, now, settings.historyTtlMin);
-    await chrome.storage.local.set({ stats: s, history: pruned });
+    await chrome.storage.local.set({ stats: s, history: pruned, recentClaims: recent.slice(-50) });
   });
 }
 
@@ -361,13 +456,18 @@ function handleWatch(msg, sender) {
     if (sec && typeof msg.gameSlug === 'string' && /^[\w%.-]{1,80}$/.test(msg.gameSlug) && msg.gameSlug !== '__proto__') {
       s.watchByGame = { ...(s.watchByGame || {}) };
       // Lecture "propre" : un jeu nomme "constructor" ne doit pas lire Object.prototype.
-      const prevSec = Object.prototype.hasOwnProperty.call(s.watchByGame, msg.gameSlug) ? Number(s.watchByGame[msg.gameSlug]) || 0 : 0;
-      s.watchByGame[msg.gameSlug] = prevSec + sec;
+      const prevSec = Number(TAUtil.own(s.watchByGame, msg.gameSlug)) || 0;
+      // Trois onglets du meme jeu pendant une minute = une minute : l'alerte "drop bloque" annoncait
+      // sinon 90 min pour 30 min passees devant l'ecran.
+      s.gameBeats = { ...(s.gameBeats || {}) };
+      const since = (now - (Number(TAUtil.own(s.gameBeats, msg.gameSlug)) || 0)) / 1000;
+      s.watchByGame[msg.gameSlug] = prevSec + Math.min(sec, Math.max(0, Math.round(since)));
+      s.gameBeats[msg.gameSlug] = now;
     }
     const ch = msg.channel || '';
     if (ch) {
       s.byChannel = s.byChannel || {};
-      const c = s.byChannel[ch] || { points: 0, drops: 0, seconds: 0 };
+      const c = TAUtil.own(s.byChannel, ch) || { points: 0, drops: 0, seconds: 0 };
       c.seconds += sec;
       s.byChannel[ch] = c;
     }
@@ -475,8 +575,10 @@ async function handleError(msg, sender) {
 
   // Throttle PERSISTANT (survit aux morts du service worker) + ecriture de lastError, serialise.
   const endpoint = await enqueue(async () => {
-    const { settings = {}, errorThrottle = {} } = await chrome.storage.local.get(['settings', 'errorThrottle']);
-    await chrome.storage.local.set({ lastError: { module: msg.module, message: msg.message, ts: now } });
+    const { settings = {}, errorThrottle = {}, lastError } = await chrome.storage.local.get(['settings', 'errorThrottle', 'lastError']);
+    // Une erreur qui se repete a chaque mutation du DOM n'est reecrite qu'une fois par minute.
+    const same = lastError && lastError.module === msg.module && lastError.message === msg.message && now - lastError.ts < 60000;
+    if (!same) await chrome.storage.local.set({ lastError: { module: msg.module, message: msg.message, ts: now } });
     const ep = settings.errorEndpoint || '';
     if (!ep) return '';
     if (now - (errorThrottle[key] || 0) < ERROR_THROTTLE_MS) return '';

@@ -11,16 +11,16 @@ Chrome extension (Manifest V3) that automates Twitch: auto-claim of **channel po
 ## Features
 
 - **Channel points**: claims bonus chests automatically (the actual gain is counted).
-- **Drops**: auto-claim via the inventory AND via the banner that appears on a stream. A drop Twitch refuses (game account to link) is neither counted nor clicked in a loop, and neither is a drop whose claim fails: no failed drop goes into the counters or the history, and it is not retried for 60 min (setting "Failed drop: try again after (min)", 1 to 1440; the delay is shared by all Twitch tabs; a reset clears it). A notification tells you to link the game account.
-- **Multi-tab farming**: drops progress on ALL open tabs in parallel (not only the active one), and background videos no longer pause.
-- **Auto reload** of the player on error (with an anti-loop guard).
-- **Min quality** (160p) on background tabs, even for a stream already playing (live switch of the player), and your quality comes back when you return to the tab, including a tab reloaded or opened in the background meanwhile (a video you pause is never restarted); **mute** of background tabs (a tab you muted yourself stays muted), **anti-AFK** ("still watching" / mature content gates), **anti-pause**.
+- **Drops**: auto-claim via the inventory AND via the banner that appears on a stream. A drop Twitch refuses (game account to link) is neither counted nor clicked in a loop, and neither is a drop whose claim fails: no failed drop goes into the counters or the history (a button still there 12 s after the click counts as a failure, whatever language Twitch is in), and it is not retried for 60 min (setting "Failed drop: try again after (min)", 1 to 1440; the delay is shared by all Twitch tabs; a reset clears it). A notification tells you to link the game account.
+- **Multi-tab farming**: background tabs keep playing and keep counting as visible, without pausing. Twitch decides how many channels move a campaign forward at once: the inventory shows the real progress.
+- **Auto reload** of the player on error, and of a background tab whose picture has not moved for 10 min, even if the video is not paused (with an anti-loop guard). A video that is moving is never reloaded, and a pause you make yourself is respected.
+- **Min quality** (160p) on background tabs, even for a stream already playing (live switch of the player), and your quality comes back when you return to the tab, including a tab reloaded or opened in the background meanwhile (a video you pause is never restarted); **mute** of background tabs (a tab you muted yourself stays muted), **anti-AFK** ("still watching" / mature content gates), **anti-pause**. With the extension switched off, nothing acts in Twitch pages any more (except the "participating channel" button, which you click yourself).
 - **Stuck drop alert**: if a drop has not moved for 30 min while you watch a channel of ITS game (channel not part of the campaign, raid), an alert in Stats (counted in the header pill) and a notification. A campaign you set aside, whose game you do not watch, is never reported.
 - **Participating channels**: a button per campaign opens a live channel that has drops enabled for that game (even with the extension switched off); as an option ("Auto drops channel"), the extension opens one by itself when a drop is stuck (in the background, with a notification: Chrome only starts the video once the tab has been shown).
 - **Campaign end**: when the inventory gives the end date, each campaign shows the time left, compared with the watch time still needed ("too tight" in orange).
 - **Tracking**: watch time, drops in progress with % and **estimated time remaining (ETA)**, per-channel stats, history. The Stats tab highlights the **next drop** (the one landing first).
 - **Sorted by game and campaign**: drops in progress are grouped by game, then by campaign. The **history** is sorted **by day** (Today, Yesterday...) with the exact time, and each drop's game and campaign in full on a second line.
-- **"Live" tab**: one card per open Twitch tab, with its real state (live / paused / frozen / offline / needs reload / inventory), the quality actually decoded (160p, 720p...), mute and time spent on the channel. **Go to tab**, **Reload** (when the player is frozen, or when the tab "needs reload" because the extension was reloaded after it opened) and **Close** buttons; **Reload all** when several tabs need a reload. After an update, background Twitch tabs are reloaded automatically ("Reload after update" option; never the tab you are watching, nor a background tab you are listening to, nor a page where you might be typing something: settings, subscriptions, payment, login, messages). A pill in the header shows how many tabs are farming, or how many alerts (tabs in trouble and stuck drops).
+- **"Live" tab**: one card per open Twitch tab, with its real state (live / paused / frozen / offline / needs reload / put to sleep by Chrome / inventory), the quality actually decoded (160p, 720p...), mute and time spent on the channel. **Go to tab**, **Reload** (when the player is frozen, when Chrome put the tab to sleep, or when the tab "needs reload" because the extension was reloaded after it opened) and **Close** buttons; **Reload all** when several tabs need a reload. After an update, background Twitch tabs are reloaded automatically ("Reload after update" option; never the tab you are watching, nor a background tab you are listening to, nor a page where you might be typing something: settings, subscriptions, payment, login, messages). A pill in the header shows how many tabs are farming, or how many alerts (tabs in trouble and stuck drops).
 - **Notifications**, **backup** (export/import of settings, counters and history; the file is filtered on import), **auto-update**, **auto inventory**, **auto-switch** to an ordered list of fallback channels (5 at most: it moves on to the next one if it is offline, never back to the start of the list).
 - **Bilingual interface (FR / EN)**: language picker with flags in the settings tab; the popup and desktop notifications follow your choice (auto-detected from your browser by default).
 
@@ -35,8 +35,8 @@ Chrome extension (Manifest V3) that automates Twitch: auto-claim of **channel po
 ## Usage
 
 - Click the icon -> 4-tab popup: **Stats** (next drop, counters, top channels), **Live** (state of every open Twitch tab), **History**, **Settings** (enable/disable each feature, language, backup).
-- **To farm drops hands-free**: keep a tab open on `twitch.tv/drops/inventory` **in the background**. The extension refreshes it on its own and claims completed drops. (Or enable the "Auto inventory" option, which does it for you.)
-- Drops progress across all your open stream tabs in parallel.
+- **To farm drops hands-free**: keep a tab open on `twitch.tv/drops/inventory` **in the background**. The extension refreshes it on its own and claims completed drops. (Or enable the "Auto inventory" option: it opens the tab, reopens it if closed and wakes it up if Chrome put it to sleep.)
+- Your background stream tabs keep playing. To see what is really moving, check the inventory (or the Stats tab, which reads it).
 
 ## Updates
 
@@ -47,10 +47,11 @@ Thanks to the ID key pinned in the manifest, storage (counters, history) is kept
 ## Development and maintenance
 
 - **No build step**: vanilla HTML/CSS/JS, loadable as-is.
-- **All Twitch selectors** are centralized in `src/content/selectors.js`: this is the only file to fix when Twitch changes its interface.
+- **All Twitch selectors** are centralized in `src/content/selectors.js`: this is the first file to fix when Twitch changes its interface. Two exceptions: live quality switching uses the player's internal API (`src/content/player.js`), and the texts of a refused drop are in `src/shared/util.js`.
 - **UI strings** are centralized in `src/shared/i18n.js` (FR / EN dictionary): the only file to edit to adjust or add a translation.
 - **Diagnostics**: the "Test selectors" button (Settings tab), run on a Twitch page, shows what the extension finds.
-- **Tests** (11 Node suites, no dependency): `for f in test/*.test.js; do node "$f"; done`.
+- **Tests** (14 Node suites, no dependency): `node --test test/*.test.js`. GitHub runs them on every push (`.github/workflows/tests.yml`).
+- **Permissions**: storage, notifications, alarms, downloads (backup and update) and access to `www.twitch.tv`. Nothing else: not the list of your other tabs, not another site.
 - **Checks in real Chrome** (no dependency, Google Chrome stable required): `node tools/verifier.js` renders every popup tab in FR and EN and looks for overflow and errors; `--live` plays a real twitch.tv stream (playback, muting in the background, offline channel); `--popup-reel` opens the real toolbar popup. Screenshots and report in `tools/verif/<date>/` (not versioned).
 
 ## License
@@ -67,7 +68,7 @@ Twitch Auto is free. If the extension is useful to you, you can support its deve
 
 ## Disclaimer
 
-Automating Twitch (auto-claim of points/drops) is a gray area of Twitch's terms of service. This tool works by simulating clicks in the page (no private API), which limits the risk, but with no guarantee whatsoever. Use at your own risk.
+Automating Twitch (auto-claim of points/drops) is a gray area of Twitch's terms of service. This tool claims by simulating clicks in the page, without calling Twitch's servers. It also changes how the page behaves: it reports it as always visible, ignores pauses in the background and drives quality through the player's internal API. No guarantee whatsoever. Use at your own risk.
 
 ---
 
