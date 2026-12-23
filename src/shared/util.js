@@ -366,6 +366,12 @@
 
   // Slug BRUT (tel qu'ecrit dans l'URL) du jeu porte par un lien vers l'annuaire :
   // "/directory/category/escape-from-tarkov?filter=drops" -> "escape-from-tarkov".
+  // Nom de jeu normalise : seule facon de comparer deux ecritures d'un meme jeu.
+  function gameKey(name) {
+    let s = String(name == null ? '' : name);
+    try { s = decodeURIComponent(s); } catch (e) { /* un "%" dans un nom de jeu */ }
+    return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  }
   function gameSlugFromHref(href) {
     const m = String(href || '').match(/\/directory\/(?:category|game)\/([^/?#]+)/);
     return m && /^[\w%.-]+$/.test(m[1]) ? m[1] : '';
@@ -645,7 +651,7 @@
     formatRelativeTime, formatRelativeFuture, formatCompact, compareVersions, shouldReload, makeThrottle,
     cleanDropName, claimRefusalCounts, claimRefusal, dropRetryMin, DROP_RETRY_DEFAULT_MIN, DROP_RETRY_MAX_MIN, pruneHistory, sortDropsByEta, tabState, isTabAlert,
     STALE_MS, maskNames, stuckCampaigns, shortDuration, badgeState,
-    groupDropsByGame, gameNameFromHref, gameSlugFromHref, participateUrl,
+    groupDropsByGame, gameNameFromHref, gameSlugFromHref, gameKey, participateUrl,
     dayKey, groupHistoryByDay, parseEndDate, campaignRemainingMin, nextFallback,
     dropKey, trackProgress, STUCK_MS,
     isInventoryPath, isClaimPage, videoPlaying, playingVideo, durationMin, isProgressText, progressTotalMin, own, channelSlug, parseCount, sanitizeSettings, sanitizeStats, sanitizeHistory

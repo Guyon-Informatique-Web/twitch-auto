@@ -965,6 +965,9 @@ let gamesSig = '';
 let followed = [];
 let shown = [];          // les memes, dans l'ordre affiche
 let openGames = [];      // noms officiels des jeux qui ont une campagne ouverte
+let gameEnds = new Map(); // fin de la premiere campagne de chacun
+let knownGames = [];     // les memes, plus ceux deja vus sur la page Campagnes
+let listRead = false;    // campagnes deja lues au moins une fois
 let gameMsg = null;      // { key, vars } sous le champ d'ajout
 
 function farmSend(type, key) {
@@ -974,8 +977,8 @@ function farmSend(type, key) {
   } catch (e) { /* contexte invalide */ }
 }
 async function loadGames() {
-  const { settings = {}, campaigns, farm = {}, stats = {} } = await chrome.storage.local.get(['settings', 'campaigns', 'farm', 'stats']);
-  renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, Date.now());
+  const { settings = {}, campaigns, farm = {}, stats = {}, gamesSeen } = await chrome.storage.local.get(['settings', 'campaigns', 'farm', 'stats', 'gamesSeen']);
+  renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, gamesSeen, Date.now());
 }
 function rowText(r, farming, firstOpen, now) {
   const when = r.end ? TAUtil.formatRelativeFuture(r.end, now, currentLang) : '';
@@ -1009,7 +1012,7 @@ function nowCard(settings, list, farm, p, now) {
 }
 function readFailKey(farm) { return farm.readFail && farm.readFail.why === 'login' ? 'games.failLogin' : 'games.failRead'; }
 
-function renderGames(settings, campaigns, farm, stats, now) {
+function renderGames(settings, campaigns, farm, stats, gamesSeen, now) {
   const { games, gamesFirst, gamesOrder } = TAFarm.sanitizeFarm(settings);
   const manual = gamesOrder === 'manual';
   followed = games;
@@ -1026,7 +1029,10 @@ function renderGames(settings, campaigns, farm, stats, now) {
   const rows = p.rows.map((r) => [r.game, r.key, r.status, r.first, ...(list ? rowText(r, farming, p.next, now) : [t('games.st.unknown'), ''])]);
   const mine = new Set(followed.map(TAFarm.key));
   const soon = (list || []).filter((c) => c.end > now && c.start <= now).sort((a, b) => a.end - b.end);
+  gameEnds = new Map([...soon].reverse().map((c) => [TAFarm.key(c.game), c.end]));
   openGames = [...new Map(soon.map((c) => [TAFarm.key(c.game), c.game])).values()];
+  knownGames = TAFarm.rememberGames(gamesSeen, list).map((g) => openGames.find((x) => TAFarm.key(x) === TAFarm.key(g)) || g);
+  listRead = !!list;
   const others = openGames.filter((g) => !mine.has(TAFarm.key(g)));
   const fresh = !!campaigns && now - campaigns.ts < 2 * TAFarm.LIST_TTL_MS;
   const read = farm.reading ? 'reading' : fresh ? '' : farm.readFail && farm.readFail.at > ((campaigns && campaigns.ts) || 0) ? readFailKey(farm) : campaigns ? 'games.old' : 'games.none';
@@ -1106,9 +1112,7 @@ function renderGames(settings, campaigns, farm, stats, now) {
   }
   setText(document.getElementById('game-msg'), gameMsg ? t(gameMsg.key, gameMsg.vars) : '');
 
-  // Liste de recherche par ordre alphabetique ; les suggestions gardent la fin la plus proche d'abord.
-  const byName = [...others].sort((a, b) => a.localeCompare(b, currentLang, { sensitivity: 'base', numeric: true }));
-  document.getElementById('game-list').replaceChildren(...byName.map((g) => { const o = document.createElement('option'); o.value = g; return o; }));
+  if (finder.open) renderFinder();
   const sug = document.getElementById('game-sug');
   sug.replaceChildren();
   if (others.length) {
@@ -1157,16 +1161,82 @@ function saveGames(change) {
 function addGame(name) {
   const k = TAFarm.key(name);
   if (!k) return false;
+  const known = knownGames.find((x) => TAFarm.key(x) === k);
   if (followed.some((g) => TAFarm.key(g) === k)) { gameMsg = { key: 'games.dup', vars: { game: name.slice(0, 60) } }; loadGames(); return true; }
   if (followed.length >= TAFarm.MAX_GAMES) { gameMsg = { key: 'games.full', vars: { n: TAFarm.MAX_GAMES } }; loadGames(); return false; }
-  saveGames((s) => ({ games: [...s.games, openGames.find((x) => TAFarm.key(x) === k) || name] }));   // nom officiel si connu
+  saveGames((s) => ({ games: [...s.games, known || name] }));   // nom officiel si connu
+  if (listRead && !gameEnds.has(k)) gameMsg = { key: known ? 'games.noneOpen' : 'games.unknownName', vars: { game: (known || name).slice(0, 60) } };
   farmSend('farmResume', k);   // un jeu passe puis rajoute repart de zero
   return true;
 }
+// Recherche : la liste sous le champ, jamais un choix fait a la place de l'utilisateur. Entree
+// n'ajoute directement que le nom exact, ou un nom que rien ne rappelle.
+const finder = { open: false, at: -1, items: [] };
+const gameInput = document.getElementById('game-input');
+const gameList = document.getElementById('game-list');
+function closeFinder() { finder.open = false; finder.at = -1; renderFinder(); }
+function openFinder() { finder.open = true; finder.at = -1; renderFinder(); }
+function pickGame(name) { if (addGame(name)) gameInput.value = ''; gameInput.focus(); closeFinder(); }
+function renderFinder() {
+  const typed = gameInput.value.trim();
+  const mine = new Set(followed.map(TAFarm.key));
+  const found = finder.open ? TAFarm.searchGames(typed, typed ? knownGames : openGames, currentLang).filter((x) => !mine.has(TAFarm.key(x.name))) : [];
+  finder.items = found.map((x) => ({ ...x, end: gameEnds.get(TAFarm.key(x.name)) }));
+  // Rien d'exact : on peut quand meme suivre ce qui est tape, pour un jeu que l'extension n'a jamais vu.
+  if (found.length && TAFarm.key(typed) && !mine.has(TAFarm.key(typed)) && found[0].rank > 0) finder.items.push({ name: typed, raw: true });
+  if (finder.at >= finder.items.length) finder.at = -1;
+  gameList.hidden = !finder.items.length;
+  gameInput.setAttribute('aria-expanded', String(!gameList.hidden));
+  const now = Date.now();
+  gameList.replaceChildren(...finder.items.map((x, i) => {
+    const li = document.createElement('li');
+    li.id = 'game-opt-' + i;
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', String(i === finder.at));
+    li.textContent = x.raw ? t('games.asTyped', { game: x.name }) : x.name;
+    if (!x.raw) {
+      const s = document.createElement('small');
+      s.textContent = x.end ? t('games.ends', { when: TAUtil.formatRelativeFuture(x.end, now, currentLang) }) : t('games.st.empty');
+      li.append(s);
+    }
+    li.addEventListener('mousedown', (e) => e.preventDefault());   // le champ garde le focus
+    li.addEventListener('click', () => pickGame(x.name));
+    return li;
+  }));
+  const on = gameList.children[finder.at];
+  if (on) { gameInput.setAttribute('aria-activedescendant', on.id); on.scrollIntoView({ block: 'nearest' }); }
+  else gameInput.removeAttribute('aria-activedescendant');
+}
+gameInput.addEventListener('input', () => { gameMsg = null; setText(document.getElementById('game-msg'), ''); openFinder(); });
+gameInput.addEventListener('click', openFinder);
+gameInput.addEventListener('blur', closeFinder);
+gameInput.addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!finder.open) openFinder();
+    const n = finder.items.length;
+    if (n) finder.at = e.key === 'ArrowDown' ? (finder.at + 1) % n : (finder.at <= 0 ? n : finder.at) - 1;
+    renderFinder();
+  } else if (e.key === 'Escape' && !gameList.hidden) {
+    e.preventDefault();   // ferme la liste, pas le popup
+    closeFinder();
+  }
+});
 document.getElementById('game-form').addEventListener('submit', (e) => {
   e.preventDefault();
-  const input = document.getElementById('game-input');
-  if (addGame(input.value.trim())) input.value = '';
+  const typed = gameInput.value.trim();
+  if (finder.at >= 0) { pickGame(finder.items[finder.at].name); return; }
+  if (!TAFarm.key(typed)) return;
+  if (!finder.open) openFinder();
+  if (finder.items.length && finder.items[0].rank > 0) {
+    gameMsg = { key: 'games.which', vars: { game: typed.slice(0, 60) } };
+    setText(document.getElementById('game-msg'), t(gameMsg.key, gameMsg.vars));
+    gameInput.focus();
+    openFinder();
+    return;
+  }
+  pickGame(typed);
 });
 document.querySelectorAll('#game-order [data-order]').forEach((b) => {
   // Passage a la main : la liste part de l'ordre affiche, pas de celui des ajouts.

@@ -5,15 +5,12 @@
 (function (root) {
   const U = (typeof module !== 'undefined' && module.exports) ? require('./util.js') : root.TAUtil;
   const MAX_GAMES = 30;
+  const MAX_SEEN = 600;
   const OFFLINE_RETRY_MS = 15 * 60 * 1000;     // aucune chaine en direct : nouvel essai
   const LIST_TTL_MS = 3 * 60 * 60 * 1000;      // la liste des campagnes est relue au-dela
   const LIST_FIRST_TTL_MS = 60 * 60 * 1000;    // idem avec un jeu prioritaire : sa campagne peut ne durer qu'une nuit
 
-  function key(name) {
-    let s = String(name == null ? '' : name);
-    try { s = decodeURIComponent(s); } catch (e) { /* un "%" dans un nom de jeu */ }
-    return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-  }
+  const key = U.gameKey;
 
   // Liste de jeux saisie ou importee : textes courts, sans doublon, 30 au plus.
   function sanitizeGames(list) {
@@ -27,6 +24,36 @@
       out.push(name);
     });
     return out;
+  }
+
+  // Recherche d'un jeu par ce qu'on tape. rank 0 : c'est son nom ; 1 : il commence ainsi ; 2 : un de ses
+  // mots, ou chaque mot tape ("call duty") ; 3 : ses initiales ("gta", "cs2") ; 4 : au milieu d'un mot.
+  // Ordre alphabetique dans chaque rang.
+  function searchGames(query, names, lang) {
+    const words = (s) => String(s).replace(/['\u2019]/g, '').split(/[^\p{L}\p{N}\p{M}]+/u).map(key).filter(Boolean);
+    const q = key(query);
+    const typed = words(query);
+    const rank = (name) => {
+      const k = key(name);
+      if (!q) return 1;
+      if (k === q) return 0;
+      if (k.startsWith(q)) return 1;
+      const w = words(name);
+      if (w.some((x, i) => w.slice(i).join('').startsWith(q)) || typed.every((x) => w.some((y) => y.startsWith(x)))) return 2;
+      if (q.length > 1 && w.map((x) => (/^\d+$/.test(x) ? x : [...x][0])).join('').startsWith(q)) return 3;
+      return q.length > 2 && k.includes(q) ? 4 : -1;
+    };
+    return names.map((name) => ({ name, rank: rank(name) })).filter((x) => x.rank >= 0)
+      .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name, lang, { sensitivity: 'base', numeric: true }));
+  }
+
+  // Noms de jeux deja vus sur la page Campagnes : la recherche connait aussi ceux qui n'ont rien
+  // d'ouvert en ce moment. Les plus recents d'abord, 600 au plus.
+  function rememberGames(seen, list) {
+    const out = new Map();
+    [...(list || []).map((c) => c.game), ...(Array.isArray(seen) ? seen : [])]
+      .forEach((g) => { if (typeof g === 'string' && key(g) && !out.has(key(g))) out.set(key(g), g.slice(0, 100)); });
+    return [...out.values()].slice(0, MAX_SEEN);
   }
 
   // Reglages des jeux suivis. gamesFirst : jeux prioritaires, toujours pris dans la liste ; gamesOrder :
@@ -143,7 +170,7 @@
     return url + (skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
   }
 
-  const api = { key, sanitizeGames, sanitizeFarm, moveGame, sanitizeCampaigns, dropsOf, leftMin, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
+  const api = { key, sanitizeGames, sanitizeFarm, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAFarm = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -12,7 +12,8 @@ Choix de Valentin le 23 décembre 2026 sur maquette interactive (privée) : http
 - **Campagne plus pressée** : quand une campagne qui finit plus tôt redevient possible, elle passe devant, au plus une fois par heure ; si personne ne la diffuse, le jeu quitté reprend.
 - **Onglet repris par l'utilisateur** : jamais détourné ni fermé, même pendant la recherche ; rien d'autre ne s'ouvre avant 15 min.
 - **Tout est obtenu** (demande du 23/12/2026) : étant donné une campagne dont toutes les récompenses ont été réclamées, alors aucun stream n'est ouvert pour elle, et le stream du farm est fermé s'il n'y a plus rien d'autre à gagner (après le départ de l'utilisateur s'il est dessus). Les récompenses contre abonnement ne comptent pas.
-- **Recherche** : la liste déroulante du champ « Ajouter un jeu » est triée par ordre alphabétique ; les trois suggestions gardent la fin la plus proche d'abord.
+- **Recherche** (demande du 23/12/2026) : étant donné un nom incomplet tapé dans « Ajouter un jeu », quand on valide, alors rien n'est ajouté à la place de l'utilisateur : la liste montre les jeux qui correspondent (nom exact, début, mots, initiales comme « gta »), par ordre alphabétique dans chaque groupe, et on choisit. Un nom que l'extension n'a jamais vu est accepté avec un message qui demande de vérifier l'orthographe. Les trois suggestions gardent la fin la plus proche d'abord.
+- **Bon jeu ouvert** : étant donné que Twitch devine un jeu quand il ne connaît pas le nom, alors l'extension compare le jeu affiché à celui demandé et n'ouvre aucune chaîne s'ils diffèrent.
 - **L'utilisateur regarde le stream du farm** : la suite attend qu'il quitte l'onglet, aucune deuxième chaîne ne s'ouvre. « Passer ce jeu » change de chaîne tout de suite.
 - **Icône** : étant donné un drop à 17 min sur un jeu regardé, alors l'icône affiche « 17m » en vert ; une alerte passe devant, en orange ; un relevé de plus de 15 min donne « on ».
 - **Diagnostic** : le texte copié ne contient aucun nom de chaîne ni adresse, et rien n'est envoyé.
@@ -25,6 +26,8 @@ Choix de Valentin le 23 décembre 2026 sur maquette interactive (privée) : http
 - Redémarrage de Chrome (reconnu à la mémoire de session vide) : 30 s après, l'onglet rouvert par Chrome est repris (dernière chaîne, ou adresse avec `tawatch=1`) au lieu d'en ouvrir un de plus.
 - Chaque recherche porte un numéro (`tatok`), rendu avec la réponse : une page qui répond en retard n'est pas crue pour le jeu suivant.
 - `src/content/campaigns.js` : lecture de la page Campagnes, dans la prop React `campaigns`. Mesure du 23/12/2026 sur un compte connecté : 176 campagnes sur 132 jeux, avec date de fin exacte et minutes à regarder. Le DOM seul ne donne que le jeu et deux dates.
+- Recherche : `searchGames` dans `shared/farm.js`. Les noms viennent des campagnes ouvertes, plus ceux déjà vus sur la page Campagnes (clé `gamesSeen`, 600 au plus) : un jeu sans campagne ce jour-là se retrouve quand même.
+- Mesure du 23/12/2026 : `/directory/game/CS2` mène à « Carrot Slime 2 », « GTA » à « Grand Theft Auto », « League » à « League of Legends ».
 - `src/content/modules/participate.js` : choix de la chaîne dans l'annuaire filtré sur les drops. La page Campagnes ne donne pas l'adresse du jeu : l'extension passe par `/directory/game/<nom>`, que Twitch redirige en perdant le filtre, puis le remet.
 
 ## Limites connues

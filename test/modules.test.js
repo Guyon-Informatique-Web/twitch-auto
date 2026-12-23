@@ -175,6 +175,15 @@ const flush = () => new Promise((r) => setImmediate(r));
   assert.strictEqual(e.replaced, null, 'redirection en cours');
   Object.assign(e.g.location, { pathname: '/directory/category/rust', search: '' }); e.tick();
   assert.strictEqual(e.replaced, 'https://www.twitch.tv/directory/category/rust?filter=drops&tawatch=1&taskip=un&tatok=8'); assert.deepStrictEqual(picks(), []);
+  // Twitch a devine un autre jeu : aucune chaine ouverte. Titre pas encore affiche : on attend.
+  const land = (name, slug, title) => {
+    go({ pathname: '/directory/game/' + encodeURIComponent(name), search: '?filter=drops&tawatch=1&tatok=9', cards: [link('/autre')] });
+    const h1 = { textContent: '' }; const q = e.g.document.querySelector; e.g.document.querySelector = (s) => (s === 'main h1' ? h1 : q(s));
+    Object.assign(e.g.location, { pathname: '/directory/category/' + slug, search: '' }); e.tick(); const before = e.replaced; h1.textContent = title; e.tick(); return before;
+  };
+  land('CS2', 'carrot-slime-2', 'Carrot Slime 2'); assert.strictEqual(e.replaced, null); assert.deepStrictEqual(picks(), [['farmPick', '', '']], 'adresse du mauvais jeu jamais retenue');
+  assert.strictEqual(land('原神', 'genshin-impact', '原神'), null); assert.ok(e.replaced.includes('/category/genshin-impact?filter=drops'));
+  assert.ok(land('Diablo', 'diablo-1', '').includes('/category/diablo-1?filter=drops'), 'numero ajoute par Twitch');
 }
 // --- campaigns (page) : la liste est lue dans la prop React, sans clic ---
 {

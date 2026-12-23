@@ -59,4 +59,14 @@ assert.deepStrictEqual(F.moveGame({ games: G }, 'palia', -1), ['Palia', 'Rust', 
 assert.deepStrictEqual(F.moveGame({ games: G }, 'rust', -1), G); assert.deepStrictEqual(F.moveGame({ games: G }, 'absent', 1), G);
 assert.deepStrictEqual(F.moveGame({ games: G, gamesFirst: ['Palia'] }, 'rust', 1), ['constructor', 'Palia', 'Rust']);
 assert.deepStrictEqual(F.moveGame({ games: G, gamesFirst: ['Palia'] }, 'palia', 1), G);
+// Recherche : le nom exact d'abord, puis le debut, les mots, les initiales, et jamais un jeu sans rapport.
+const NAMES = ['Trust', 'Carrot Slime 2', 'Rust', 'Counter-Strike 2', "Tom Clancy's The Division: Resurgence", 'Grand Theft Auto V', 'Call of Duty: Warzone', 'Rustler', 'Pokémon GO', 'Age of Wonders 4', '原神'];
+const look = (q) => F.searchGames(q, NAMES, 'fr').map((x) => x.name);
+assert.deepStrictEqual(look('rust'), ['Rust', 'Rustler', 'Trust']); assert.strictEqual(F.searchGames('RUST', NAMES)[0].rank, 0);
+assert.deepStrictEqual(look('division'), ["Tom Clancy's The Division: Resurgence"]); assert.deepStrictEqual(look('tom clancys the div'), ["Tom Clancy's The Division: Resurgence"]);
+assert.deepStrictEqual(look('gta'), ['Grand Theft Auto V']); assert.deepStrictEqual(look('call duty'), ['Call of Duty: Warzone']);
+assert.deepStrictEqual(look('cs2'), ['Carrot Slime 2', 'Counter-Strike 2'], 'ambigu : les deux, au choix'); assert.deepStrictEqual(look('counter strike'), ['Counter-Strike 2']);
+assert.deepStrictEqual(look('pokemon'), ['Pokémon GO']); assert.deepStrictEqual(look('原'), ['原神']); assert.deepStrictEqual(look('zzz'), []);
+assert.deepStrictEqual(look(''), ['原神', 'Age of Wonders 4', 'Call of Duty: Warzone', 'Carrot Slime 2', 'Counter-Strike 2', 'Grand Theft Auto V', 'Pokémon GO', 'Rust', 'Rustler', "Tom Clancy's The Division: Resurgence", 'Trust'].sort((a, b) => a.localeCompare(b, 'fr')));
+assert.deepStrictEqual(F.rememberGames(['Warframe', 'rust', 5, ''], [{ game: 'Rust' }]), ['Rust', 'Warframe']); assert.deepStrictEqual(F.rememberGames(undefined, null), []);
 console.log('OK farm');

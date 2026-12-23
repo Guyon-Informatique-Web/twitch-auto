@@ -174,7 +174,10 @@ async function endReading(f, fail) {
 // Liste envoyee par la page (modules/campaigns.js). Ouverte par l'utilisateur, elle sert aussi.
 async function handleCampaigns(msg, sender) {
   const list = TAFarm.sanitizeCampaigns(msg.list);
-  if (!msg.login) await chrome.storage.local.set({ campaigns: { ts: Date.now(), list } });
+  if (!msg.login) {
+    const { gamesSeen } = await chrome.storage.local.get('gamesSeen');
+    await chrome.storage.local.set({ campaigns: { ts: Date.now(), list }, gamesSeen: TAFarm.rememberGames(gamesSeen, list) });
+  }
   return farmQueue(async (ctx) => {
     const { farm: f } = ctx;
     const fail = msg.login ? { at: ctx.now, why: 'login' } : null;

@@ -26,6 +26,7 @@ TA.modules.participate = (function () {
   } catch (e) { /* stockage indisponible */ }
 
   let byName = /^\/directory\/game\//.test(location.pathname);
+  const asked = byName ? TAUtil.gameKey(location.pathname.split('/')[3]) : '';
   let unsub = null;
   let timer = null;
   let emptyTimer = null;
@@ -42,14 +43,22 @@ TA.modules.participate = (function () {
 
   // Resultat pour les jeux suivis : la chaine choisie, ou '' si personne ne diffuse. Le service
   // worker l'ignore quand la demande vient du bouton du popup.
-  function report(channel, tok) {
+  function report(channel, tok, slug = TAUtil.gameSlugFromHref(location.pathname)) {
     try {
-      const p = chrome.runtime.sendMessage({ type: 'farmPick', channel, tok, slug: TAUtil.gameSlugFromHref(location.pathname) });
+      const p = chrome.runtime.sendMessage({ type: 'farmPick', channel, tok, slug });
       if (p && typeof p.catch === 'function') p.catch(() => {});
     } catch (e) { /* contexte d'extension invalide */ }
   }
+  // Twitch devine un jeu quand il ne connait pas le nom demande (mesure du 23/12/2026 : "CS2" mene a
+  // "Carrot Slime 2"). true : c'est le bon ; false : un autre ; null : titre pas encore affiche.
+  function rightGame(slug) {
+    if (!asked || [slug, slug.replace(/-\d+$/, '')].some((s) => TAUtil.gameKey(s) === asked)) return true;
+    const h1 = document.querySelector('main h1');
+    const title = h1 ? TAUtil.gameKey(h1.textContent) : '';
+    return title ? title === asked : null;
+  }
   // Parti ailleurs entre-temps : l'onglet sert a autre chose, il n'y a rien a dire du jeu.
-  function giveUp() { const id = tok(); clear(); stopWatching(); if (onDirectory()) report('', id); }
+  function giveUp(slug) { const id = tok(); clear(); stopWatching(); if (onDirectory()) report('', id, slug); }
 
   function firstChannel() {
     const skip = skipped();
@@ -69,6 +78,9 @@ TA.modules.participate = (function () {
       const game = TAUtil.gameSlugFromHref(location.pathname);
       if (byName) {
         if (!/^\/directory\/category\//.test(location.pathname) || !game) return;   // redirection en cours
+        const right = rightGame(game);
+        if (right === null) return;
+        if (!right) { TA.log.info('participate', 'Twitch a ouvert un autre jeu : ' + game); giveUp(''); return; }   // adresse a ne pas retenir
         byName = false;
         if (!/[?&]filter=drops(&|$)/.test(location.search)) {
           stopWatching();
@@ -78,7 +90,7 @@ TA.modules.participate = (function () {
       }
       const slug = firstChannel();
       if (!slug) {                                         // cartes pas encore rendues, ou personne
-        if (!emptyTimer && document.querySelector('main h1')) emptyTimer = setTimeout(giveUp, EMPTY_WAIT);
+        if (!emptyTimer && document.querySelector('main h1')) emptyTimer = setTimeout(() => giveUp(), EMPTY_WAIT);
         return;
       }
       const id = tok();
@@ -108,7 +120,7 @@ TA.modules.participate = (function () {
       if (!pending()) return;
       if (!onDirectory()) { clear(); return; }             // l'onglet a ete emmene ailleurs
       unsub = TA.dom.subscribe(tick);
-      timer = setTimeout(giveUp, MAX_WAIT);
+      timer = setTimeout(() => giveUp(byName ? '' : undefined), MAX_WAIT);
     },
     stop() { stopWatching(); }
   };

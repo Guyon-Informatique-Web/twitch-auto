@@ -107,10 +107,10 @@
       <div id="games"></div>
       <p id="game-first" class="fine" data-i18n="games.firstHint" hidden></p>
       <form id="game-form" class="addrow">
-        <input type="text" id="game-input" list="game-list" maxlength="80" autocomplete="off" data-i18n-aria="games.add" data-i18n-ph="games.add" aria-describedby="game-msg">
+        <input type="text" id="game-input" maxlength="80" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="game-list" aria-autocomplete="list" data-i18n-aria="games.add" data-i18n-ph="games.add" aria-describedby="game-msg">
         <button class="add" type="submit" data-i18n="games.addBtn">Ajouter</button>
-        <datalist id="game-list"></datalist>
       </form>
+      <ul id="game-list" class="found" role="listbox" data-i18n-aria="games.found" hidden></ul>
       <p id="game-msg" class="fine err" role="status"></p>
       <div id="game-sug"></div>
       <div id="game-read"></div>
