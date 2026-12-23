@@ -420,12 +420,12 @@
       const dt = new Date(y, month, day, t[0], t[1]);
       return dt.getMonth() === month && dt.getDate() === day ? dt.getTime() : NaN;   // pas de 31 novembre
     };
-    let ts = build(year || y0);
-    if (!Number.isFinite(ts)) return null;
-    // Sans annee : une date passee de plus d'un mois est celle de l'an prochain ("14 janv." lu en
-    // decembre) ; passee de moins d'un mois, c'est une campagne terminee -> null.
-    if (!year && ts < now - 864e5) ts = ts < now - 30 * 864e5 ? build(y0 + 1) : NaN;
-    return ok(ts);
+    if (year) return ok(build(year));
+    // Sans annee : passee de moins d'un mois, c'est une campagne terminee -> null ("28 dec." lu le
+    // 2 janvier compris) ; sinon, la prochaine fois que cette date tombe ("14 janv." lu en decembre).
+    const near = [y0 - 1, y0, y0 + 1].map(build).filter(Number.isFinite);
+    if (near.some((ts) => ts < now - 864e5 && ts > now - 30 * 864e5)) return null;
+    return ok(near.find((ts) => ts >= now - 864e5));
   }
 
   // Temps de visionnage encore necessaire pour finir une campagne : ses drops avancent EN MEME

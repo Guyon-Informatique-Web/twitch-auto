@@ -139,6 +139,7 @@ class Navigateur {
     this.profil = fs.mkdtempSync(path.join(os.tmpdir(), 'twitch-auto-verif-'));
     const flags = [
       `--user-data-dir=${this.profil}`, '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
+      '--do-not-de-elevate',   // depuis un terminal administrateur, Chrome se relance sinon sans ses options
       '--no-first-run', '--no-default-browser-check', '--disable-search-engine-choice-screen', '--lang=fr-FR',
       ...(fenetre ? [] : ['--headless']), ...args, 'about:blank'
     ];

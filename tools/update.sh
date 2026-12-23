@@ -4,6 +4,12 @@
 set -e
 cd "$(dirname "$0")/.."
 
+if [ ! -d .git ]; then
+  echo "Ce dossier ne vient pas de git (installation par ZIP) : telecharge la derniere version sur"
+  echo "https://github.com/Guyon-Informatique-Web/twitch-auto/releases/latest puis dezippe par-dessus."
+  exit 1
+fi
+
 echo "Recuperation de la derniere version..."
 git pull --ff-only
 
