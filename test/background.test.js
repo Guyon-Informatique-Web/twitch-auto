@@ -62,7 +62,8 @@ function boot({ store = {}, session = {}, tabs = [], remote = null, windowState 
     send: (msg, tab) => on.message(msg, { tab, url: 'https://www.twitch.tv/x' }, () => {}),
     popup: (msg) => on.message(msg, { url: 'chrome-extension://ext/src/popup/popup.html' }, () => {}),
     minute: async (n = 1) => { for (let i = 0; i < n; i++) { clock += 60000; on.alarm({ name: 'badge' }); await flush(); } },
-    advance: (ms) => { clock += ms; }
+    advance: (ms) => { clock += ms; },
+    now: () => clock
   };
 }
 const flush = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
@@ -417,6 +418,25 @@ const names = (o) => Object.keys(o);
     await g.watch(8, 'fortnite'); assert.strictEqual(g.store.farm.tab, ft); await g.watch(12, 'fortnite');
     assert.deepStrictEqual([g.store.farm.tab, g.store.farm.cur, g.store.farm.already, names(g.store.farm.aside).length, names(g.store.farm.tried).length, g.calls.created.length], [null, null, 'palia', 0, 0, 1]); assert.deepStrictEqual(g.calls.removed, [ft]);
     g.tabs.splice(g.tabs.findIndex((x) => x.id === 60), 1); await g.minute(); assert.strictEqual(g.calls.created.length, 2, 'l autre onglet parti, le farm reprend');
+    // Jamais bloque sans fin : sans mouvement depuis une demi-heure, l'autre onglet ne compte plus (carte sans jeu, que l'alerte ne juge pas ; campagne reservee sans rien en cours).
+    const bare = { inProgress: [{ campaign: 'Camp p', game: '', gameSlug: '', name: 'n', percent: 20 }] };
+    for (const o of [{ ...alone, tabs: [onPalia()], stats: bare }, { settings: { games: ['Fortnite'] }, tabs: [mineTab('b')], stats: { inProgress: [] } }]) {
+      g = await go(o); await g.watch(25, 'chess'); assert.deepStrictEqual(g.calls.created, []); await g.watch(10, 'chess'); assert.strictEqual(g.calls.created.length, 1, 'le farm repart');
+    }
+    // Il avance : rien ne s'ouvre, aussi longtemps que ca dure.
+    g = await go({ ...alone, tabs: [onPalia()], stats: pal() });
+    for (let i = 0; i < 9; i++) { g.store.stats.progress = { [pkey]: { pct: 20 + i, since: g.now() } }; await g.watch(10, 'palia'); } assert.deepStrictEqual(g.calls.created, []);
+    // Inventaire plus relu : un autre jeu ne bloque qu'une demi-heure ; le meme jeu, toujours (comme avant).
+    g = await go({ ...alone, tabs: [onPalia()], stats: pal() }); await g.minute(35); assert.strictEqual(g.calls.created.length, 1);
+    g = await go({ ...alone, tabs: [mineTab('inconnue')], ...inv() }); await g.minute(60); assert.deepStrictEqual(g.calls.created, []);
+    // Le farm fait avancer Fortnite ; un autre onglet y joue une chaine quelconque : ce n'est pas lui qui gagne.
+    const both = async () => { const x = await go(alone2); await x.pick('c1', 'fortnite'); x.store.stats = { ...inv().stats, progress: { [key]: { pct: 20, since: x.now() } } }; x.tabs.push(mineTab('inconnue')); await x.watch(3, 'fortnite'); return x; };
+    g = await both(); const bt = g.farmTab(); bt.live = { ...bt.live, playing: false, offline: true }; await g.minute(5);
+    assert.deepStrictEqual(g.calls.removed, [], 'direct fini : il change de chaine, il ne ferme pas'); assert.strictEqual(g.store.farm.cur.phase, 'search');
+    g = await both(); Object.assign(g.store.settings, { games: ['Fortnite', 'Palia'], gamesFirst: ['Palia'] }); await g.minute(3); assert.strictEqual(g.store.farm.cur.key, 'palia', 'le jeu prioritaire passe devant');
+    // Notre ancien onglet est repris meme si un autre onglet gagne aussi et vient avant lui.
+    g = await go({ settings: { games: ['Fortnite'] } }); await g.pick('a', 'fortnite'); const ex = g.farmTab(); g.tabs[0].active = false; Object.assign(ex, { active: true, url: 'https://www.twitch.tv/ami', lastAccessed: T0 + 60e3 }); ex.live.channel = 'ami'; await g.minute();
+    g.tabs[0].active = true; Object.assign(ex, { active: false, url: 'https://www.twitch.tv/a' }); ex.live.channel = 'a'; g.store.stats = pal(); g.tabs.unshift(onPalia()); await g.minute(20); assert.strictEqual(g.store.farm.tab, ex.id);
     // Ferme a la main : note pour le diagnostic.
     g = await go(); await g.pick('a', 'fortnite'); g.tabs.splice(g.tabs.indexOf(g.farmTab()), 1); await g.minute(); assert.strictEqual(g.store.farm.gone.why, 'closed');
     // Carte de l'inventaire sans jeu : la campagne reservee avance, elle n'est pas mise de cote.
