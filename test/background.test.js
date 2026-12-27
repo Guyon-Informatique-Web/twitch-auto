@@ -401,6 +401,22 @@ const names = (o) => Object.keys(o);
     // Un jeu prioritaire deja regarde ailleurs n'interrompt pas celui du farm.
     g = await go({ live: [], settings: { games: ['Palia'] } }); await g.pick('c1', 'palia'); g.tabs.push(mineTab('b')); Object.assign(g.store.settings, { games: ['Fortnite', 'Palia'], gamesFirst: ['Fortnite'] }); await g.minute(3);
     assert.strictEqual(g.store.farm.cur.key, 'palia'); assert.strictEqual(g.calls.created.length, 1);
+    // Un onglet gagne deja des drops d'un AUTRE jeu : rien ne s'ouvre non plus, meme si ce jeu est mis de cote (vu par Valentin le 27/12/2026).
+    const pal = (o = {}) => ({ inProgress: [{ campaign: 'Camp p', game: 'Palia', gameSlug: 'palia', name: 'n', percent: 20 }], ...o });
+    const onPalia = (o) => mineTab('ami', { game: 'palia', ...o }); const pkey = require('../src/shared/util.js').dropKey(pal().inProgress[0]);
+    g = await go({ settings: { games: ['Fortnite', 'Palia'], gamesOrder: 'manual' }, tabs: [onPalia()], stats: pal(), store: { farm: { aside: { palia: { until: T0 + 9 * H, why: 'stuck' } } } } });
+    assert.deepStrictEqual(g.calls.created, [], 'un autre jeu avance deja'); assert.strictEqual(g.store.farm.already, 'palia'); await g.minute(20); assert.deepStrictEqual(g.calls.created, []);
+    // Jeu pas suivi : pareil. Ses drops sont bloques, rien n'y est en cours, ou l'onglet est en pause : le farm s'ouvre.
+    const alone = { settings: { games: ['Fortnite'] } };
+    assert.deepStrictEqual((await go({ ...alone, tabs: [onPalia()], stats: pal() })).calls.created, []);
+    for (const [x, s] of [[onPalia(), pal({ stuck: [{ key: pkey }] })], [onPalia(), {}], [onPalia({ playing: false }), pal()]]) assert.strictEqual((await go({ ...alone, tabs: [x], stats: s })).calls.created.length, 1);
+    // Ouvert pendant que le farm tourne : le farm garde son stream tant qu'il avance. Quand plus rien n'y
+    // avance, il laisse la place : son onglet se ferme, le jeu n'est PAS mis de cote, aucune autre chaine.
+    const alone2 = { live: [], settings: { games: ['Fortnite'] } };
+    g = await go(alone2); await g.pick('c1', 'fortnite'); const ft = g.store.farm.tab; g.store.stats = pal(); g.tabs.push(onPalia());
+    await g.watch(8, 'fortnite'); assert.strictEqual(g.store.farm.tab, ft); await g.watch(12, 'fortnite');
+    assert.deepStrictEqual([g.store.farm.tab, g.store.farm.cur, g.store.farm.already, names(g.store.farm.aside).length, names(g.store.farm.tried).length, g.calls.created.length], [null, null, 'palia', 0, 0, 1]); assert.deepStrictEqual(g.calls.removed, [ft]);
+    g.tabs.splice(g.tabs.findIndex((x) => x.id === 60), 1); await g.minute(); assert.strictEqual(g.calls.created.length, 2, 'l autre onglet parti, le farm reprend');
     // Ferme a la main : note pour le diagnostic.
     g = await go(); await g.pick('a', 'fortnite'); g.tabs.splice(g.tabs.indexOf(g.farmTab()), 1); await g.minute(); assert.strictEqual(g.store.farm.gone.why, 'closed');
     // Carte de l'inventaire sans jeu : la campagne reservee avance, elle n'est pas mise de cote.

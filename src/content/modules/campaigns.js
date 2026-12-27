@@ -34,7 +34,7 @@ TA.modules.campaigns = (function () {
   // Chaines autorisees des campagnes ouvertes des jeux suivis. Il faut deplier leurs cartes : jamais
   // sous les yeux de l'utilisateur, seulement dans l'onglet de lecture en arriere-plan.
   async function askChannels() {
-    const { settings } = await chrome.storage.local.get('settings');
+    const { settings, campaigns } = await chrome.storage.local.get(['settings', 'campaigns']);
     const keys = new Set(settings && settings.autoFarm === true && Array.isArray(settings.games) ? settings.games.map(TAUtil.gameKey) : []);
     const now = Date.now();
     const games = new Map();
@@ -43,8 +43,14 @@ TA.modules.campaigns = (function () {
       games.set(c.game, [...(games.get(c.game) || []), c.id]);
     });
     if (!games.size || !document.hidden) { sendList(); return; }
+    // Avec beaucoup de jeux suivis, le temps manque pour deplier toutes les cartes, et les derniers de la
+    // page n'etaient jamais lus (27/12/2026 : 4 jeux sur 28). Ceux dont les chaines ne sont pas encore
+    // connues passent d'abord ; pour les autres, le service worker garde la lecture precedente.
+    const known = new Set(((campaigns && campaigns.list) || []).filter((c) => Array.isArray(c.chans)).map((c) => c.id));
+    const isNew = ([, ids]) => Number(ids.some((id) => !known.has(id)));
+    const order = [...games].sort((a, b) => isNew(b) - isNew(a));
     chansTimer = setTimeout(() => sendList(), CHANS_WAIT);
-    document.dispatchEvent(new CustomEvent('ta-campaigns-open', { detail: JSON.stringify([...games].slice(0, MAX_OPEN)) }));
+    document.dispatchEvent(new CustomEvent('ta-campaigns-open', { detail: JSON.stringify(order.slice(0, MAX_OPEN)) }));
   }
   function onChans(e) {
     try { sendList(JSON.parse(e.detail)); } catch (err) { TA.log.error('campaigns', err); }

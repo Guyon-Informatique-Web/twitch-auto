@@ -153,15 +153,17 @@ async function farmStep(ctx) {
   }
   if (!f.cur && f.tab != null && farmBusy !== f.tab) await closeFarmTab(f);
 }
-// Un autre onglet Twitch joue deja une chaine ou ce jeu se gagne (vu le 23/12/2026 : l'onglet du farm
-// laisse a l'utilisateur continuait, et un deuxieme s'ouvrait 15 min plus tard) : Twitch ne compte qu'un
-// stream a la fois, rien ne s'ouvre. C'est notre ancien onglet, reste sur la chaine que nous avions
-// choisie : on le reprend. Sinon il est a l'utilisateur, on n'y touche pas.
+// Un autre onglet Twitch joue deja une chaine ou un drop se gagne (vu le 23/12/2026 : l'onglet du farm
+// laisse a l'utilisateur continuait, et un deuxieme s'ouvrait 15 min plus tard), pour ce jeu ou pour un
+// autre, suivi ou non (vu le 27/12/2026 : Albion Online dans un onglet, ARC Raiders ouvert par le farm,
+// presque plus rien n'avancait) : Twitch ne compte qu'un stream a la fois, rien ne s'ouvre. C'est notre
+// ancien onglet, reste sur la chaine que nous avions choisie pour ce jeu : on le reprend. Sinon il est a
+// l'utilisateur, on n'y touche pas.
 async function alreadyWatched(ctx, next) {
   const { farm: f, now, stats } = ctx;
   const stuck = (stats.stuck || []).map((x) => x.key);
-  const camps = ctx.list.filter((c) => TAFarm.key(c.game) === next.key && c.start <= now && c.end > now && !TAUtil.own(f.done, c.id) &&
-    (TAFarm.toEarn(c, ctx.earned) || [0]).length && !TAUtil.own(f.aside, TAFarm.reserved(c) ? c.id : next.key));
+  const open = ctx.list.filter((c) => c.start <= now && c.end > now && !TAUtil.own(f.done, c.id) && (TAFarm.toEarn(c, ctx.earned) || [0]).length);
+  const plays = (snap, k) => snap.game === TAUtil.own(f.slugs, k) || [snap.game, snap.gameName].some((g) => TAFarm.key(g) === k);
   const drops = (c) => TAFarm.dropsOf(c, ctx.list, stats);
   // Ouverte a toutes les chaines : celle-ci n'a peut-etre pas les drops. L'inventaire le dit.
   const moving = (c) => drops(c).length > 0 && !drops(c).every((d) => stuck.includes(TAUtil.dropKey(d)));
@@ -169,11 +171,12 @@ async function alreadyWatched(ctx, next) {
   for (const tab of tabs) {
     const snap = await askTab(tab);
     if (!snap || !snap.playing || !snap.channel || !snap.game) continue;
-    if (snap.game !== TAUtil.own(f.slugs, next.key) && ![snap.game, snap.gameName].some((g) => TAFarm.key(g) === next.key)) continue;
-    const camp = camps.find((c) => TAFarm.reserved(c) && c.chans.includes(snap.channel)) || camps.find((c) => !TAFarm.reserved(c) && moving(c));
+    const camps = open.filter((c) => plays(snap, TAFarm.key(c.game)));
+    // Jeu mis de cote : c'est notre choix de chaine qui n'avancait pas. Si l'inventaire montre que celle-ci avance, elle compte.
+    const camp = camps.find((c) => TAFarm.reserved(c) && c.chans.includes(snap.channel) && !TAUtil.own(f.aside, c.id) && (moving(c) || !drops(c).length)) || camps.find((c) => !TAFarm.reserved(c) && moving(c));
     if (!camp) continue;
-    f.already = next.key;
-    if (f.tab == null && !tab.active && f.gone && f.gone.tab === tab.id && f.gone.channel === snap.channel) {
+    f.already = TAFarm.key(camp.game);
+    if (f.already === next.key && f.tab == null && !tab.active && f.gone && f.gone.tab === tab.id && f.gone.channel === snap.channel) {
       f.slugs[next.key] = snap.game;
       const { tries = [], fails = 0, left = 0 } = TAUtil.own(f.tried, camp.id) || {};
       f.cur = { key: next.key, game: next.game, id: camp.id, own: TAFarm.reserved(camp), at: now, slug: snap.game, channel: snap.channel, tries, fails, left, stuck: false, phase: 'farm', watch0: watchedSec(ctx, snap.game), bad: 0, shows: 0, emptySince: null };
@@ -585,6 +588,9 @@ async function changeChannel(ctx, tab, why) {
   const { farm: f, now } = ctx;
   const cur = f.cur;
   if (tab.active) return;                                                           // l'utilisateur regarde
+  // Un autre onglet gagne deja des drops : c'est lui que Twitch compte, cette chaine n'y est pour rien.
+  // On laisse la place (farmStep ferme notre onglet), sans mettre le jeu de cote.
+  if (await alreadyWatched(ctx, cur)) { f.cur = null; return; }
   const tries = (why === 'gone' ? cur.tries || [] : [...(cur.tries || []), cur.channel]).slice(cur.own ? -100 : -5);
   const fails = (cur.fails || 0) + (why === 'stuck' ? 1 : 0);
   if (fails >= FARM_MAX_CHANNELS) {
