@@ -12,7 +12,8 @@
 //  readFail { at, why } derniere lecture ratee ; lost { at, had, reading } Chrome vient de redemarrer
 //  tried    { campagne: { tries, fails, left, at } } garde quand on quitte un jeu puis qu'on y revient
 //  waiting  l'utilisateur regarde l'onglet du farm : la suite attend qu'il le quitte
-//  already  jeu suivi deja regarde dans un autre onglet : rien ne s'ouvre pour lui
+//  already  jeu (suivi ou non) dont un autre onglet gagne deja les drops : rien ne s'ouvre
+//  others   { 'onglet|chaine': date } depuis quand un autre onglet est vu la ou un drop se gagne
 //  gone     { at, why: 'closed' | 'moved', tab, channel } dernier onglet du farm laisse a l'utilisateur
 //  askedAt  debut de l'attente de la premiere lecture de l'inventaire
 //  urgentAt derniere bascule vers une campagne qui passe devant ; firstAt { campagne: date } idem pour
@@ -153,27 +154,54 @@ async function farmStep(ctx) {
   }
   if (!f.cur && f.tab != null && farmBusy !== f.tab) await closeFarmTab(f);
 }
-// Un autre onglet Twitch joue deja une chaine ou ce jeu se gagne (vu le 23/12/2026 : l'onglet du farm
-// laisse a l'utilisateur continuait, et un deuxieme s'ouvrait 15 min plus tard) : Twitch ne compte qu'un
-// stream a la fois, rien ne s'ouvre. C'est notre ancien onglet, reste sur la chaine que nous avions
-// choisie : on le reprend. Sinon il est a l'utilisateur, on n'y touche pas.
+// Un autre onglet Twitch joue deja une chaine ou un drop se gagne (vu le 23/12/2026 : l'onglet du farm
+// laisse a l'utilisateur continuait, et un deuxieme s'ouvrait 15 min plus tard), pour ce jeu ou pour un
+// autre, suivi ou non (vu le 27/12/2026 : Albion Online dans un onglet, ARC Raiders ouvert par le farm,
+// presque plus rien n'avancait) : Twitch ne compte qu'un stream a la fois, rien ne s'ouvre. C'est notre
+// ancien onglet, reste sur la chaine que nous avions choisie pour ce jeu : on le reprend. Sinon il est a
+// l'utilisateur, on n'y touche pas.
+// Il lui faut une preuve : un pourcentage qui a bouge recemment. Sans elle, l'onglet compte une
+// demi-heure, le temps que l'inventaire parle, puis le farm s'ouvre (sinon une carte figee, ou sans jeu,
+// que l'alerte "drop bloque" ne juge pas, l'arreterait pour toujours).
 async function alreadyWatched(ctx, next) {
   const { farm: f, now, stats } = ctx;
   const stuck = (stats.stuck || []).map((x) => x.key);
-  const camps = ctx.list.filter((c) => TAFarm.key(c.game) === next.key && c.start <= now && c.end > now && !TAUtil.own(f.done, c.id) &&
-    (TAFarm.toEarn(c, ctx.earned) || [0]).length && !TAUtil.own(f.aside, TAFarm.reserved(c) ? c.id : next.key));
+  const open = ctx.list.filter((c) => c.start <= now && c.end > now && !TAUtil.own(f.done, c.id) && (TAFarm.toEarn(c, ctx.earned) || [0]).length);
+  const plays = (snap, k) => snap.game === TAUtil.own(f.slugs, k) || [snap.game, snap.gameName].some((g) => TAFarm.key(g) === k);
   const drops = (c) => TAFarm.dropsOf(c, ctx.list, stats);
   // Ouverte a toutes les chaines : celle-ci n'a peut-etre pas les drops. L'inventaire le dit.
   const moving = (c) => drops(c).length > 0 && !drops(c).every((d) => stuck.includes(TAUtil.dropKey(d)));
-  const tabs = (await chrome.tabs.query({ url: 'https://www.twitch.tv/*' }).catch(() => [])).filter((t) => t.id !== f.tab && !t.discarded && !t.frozen);
+  const fresh = (c) => drops(c).some((d) => {
+    const p = TAUtil.own(stats.progress, TAUtil.dropKey(d));
+    const slow = typeof d.remainingMin === 'number' && d.percent < 100 ? 2 * d.remainingMin / (100 - d.percent) : 0;
+    return !!p && now - p.since < Math.max(FARM_STUCK_MIN, slow) * 60000;
+  });
+  // Inventaire plus relu : aucune preuve a attendre. Pour le jeu a ouvrir, on n'ouvre pas de doublon.
+  const blind = now - ctx.inventoryRead > 6 * 60 * 1000;
+  const all = await chrome.tabs.query({ url: 'https://www.twitch.tv/*' }).catch(() => []);
+  f.others = f.others || {};
+  for (const k in f.others) if (!all.some((t) => k.startsWith(t.id + '|'))) delete f.others[k];
+  const tabs = all.filter((t) => t.id !== f.tab && !t.discarded && !t.frozen);
+  const ex = f.gone && f.gone.tab;
+  tabs.sort((a, b) => Number(b.id === ex) - Number(a.id === ex));                   // notre ancien onglet d'abord
   for (const tab of tabs) {
     const snap = await askTab(tab);
     if (!snap || !snap.playing || !snap.channel || !snap.game) continue;
-    if (snap.game !== TAUtil.own(f.slugs, next.key) && ![snap.game, snap.gameName].some((g) => TAFarm.key(g) === next.key)) continue;
-    const camp = camps.find((c) => TAFarm.reserved(c) && c.chans.includes(snap.channel)) || camps.find((c) => !TAFarm.reserved(c) && moving(c));
+    const camps = open.filter((c) => plays(snap, TAFarm.key(c.game)));
+    // Jeu mis de cote : c'est notre choix de chaine qui n'avancait pas, l'onglet compte s'il avance. Une
+    // campagne reservee mise de cote, elle, ne compte pas.
+    // Le farm tourne sur ce jeu : ses drops ouverts a toutes les chaines avancent grace a lui.
+    const ours = (c) => !!f.cur && TAFarm.key(c.game) === f.cur.key;
+    const good = camps.filter((c) => (TAFarm.reserved(c) ? c.chans.includes(snap.channel) && !TAUtil.own(f.aside, c.id) && (moving(c) || !drops(c).length) : !ours(c) && moving(c)));
+    if (!good.length) continue;
+    const seen = tab.id + '|' + snap.channel;
+    f.others[seen] = f.others[seen] || now;
+    const early = now - f.others[seen] < FARM_STUCK_MIN * 60000;
+    const ok = (c) => early || fresh(c) || (blind && TAFarm.key(c.game) === next.key);
+    const camp = good.find((c) => TAFarm.reserved(c) && ok(c)) || good.find(ok);
     if (!camp) continue;
-    f.already = next.key;
-    if (f.tab == null && !tab.active && f.gone && f.gone.tab === tab.id && f.gone.channel === snap.channel) {
+    f.already = TAFarm.key(camp.game);
+    if (f.already === next.key && f.tab == null && !tab.active && f.gone && f.gone.tab === tab.id && f.gone.channel === snap.channel) {
       f.slugs[next.key] = snap.game;
       const { tries = [], fails = 0, left = 0 } = TAUtil.own(f.tried, camp.id) || {};
       f.cur = { key: next.key, game: next.game, id: camp.id, own: TAFarm.reserved(camp), at: now, slug: snap.game, channel: snap.channel, tries, fails, left, stuck: false, phase: 'farm', watch0: watchedSec(ctx, snap.game), bad: 0, shows: 0, emptySince: null };
@@ -585,6 +613,9 @@ async function changeChannel(ctx, tab, why) {
   const { farm: f, now } = ctx;
   const cur = f.cur;
   if (tab.active) return;                                                           // l'utilisateur regarde
+  // Un autre onglet gagne deja des drops : c'est lui que Twitch compte, cette chaine n'y est pour rien.
+  // On laisse la place (farmStep ferme notre onglet), sans mettre le jeu de cote.
+  if (await alreadyWatched(ctx, cur)) { f.cur = null; return; }
   const tries = (why === 'gone' ? cur.tries || [] : [...(cur.tries || []), cur.channel]).slice(cur.own ? -100 : -5);
   const fails = (cur.fails || 0) + (why === 'stuck' ? 1 : 0);
   if (fails >= FARM_MAX_CHANNELS) {

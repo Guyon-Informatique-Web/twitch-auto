@@ -1003,7 +1003,8 @@ function nowCard(settings, list, farm, p, now) {
   }
   const wait = (title, line, vars) => ({ eyebrow: 'games.waiting', title: t(title), lines: [t(line, vars)] });
   if (!list) return farm.readFail ? wait('games.w.readFail', readFailKey(farm)) : wait('games.w.reading', 'games.w.readingHint');
-  if (farm.already && p.next && p.next.key === farm.already) return wait('games.w.already', 'games.w.alreadyHint', { game: p.next.game });
+  const watched = farm.already && list.find((c) => TAFarm.key(c.game) === farm.already);   // pas forcement un jeu suivi
+  if (watched) return wait('games.w.already', 'games.w.alreadyHint', { game: watched.game });
   if (farm.waiting) return wait('games.w.watching', 'games.w.watchingHint');
   if (farm.hold > now) return wait('games.w.closed', 'games.w.closedHint', { retry: at(farm.hold) });
   if (p.next) return wait('games.w.soon', 'games.w.soonHint', { game: p.next.game });
