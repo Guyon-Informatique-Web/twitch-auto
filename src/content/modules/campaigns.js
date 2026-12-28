@@ -7,6 +7,7 @@ TA.modules.campaigns = (function () {
   const LOGIN_WAIT = 20 * 1000;
   const CHANS_WAIT = 60 * 1000;
   const MAX_OPEN = 60;
+  const WANTED_MS = 3 * 60 * 1000;   // demande du farm : le temps que cette page s'ouvre
   let timer = null;
   let chansTimer = null;
   let list = null;           // campagnes lues, en attente de leurs chaines
@@ -29,12 +30,13 @@ TA.modules.campaigns = (function () {
     if (!list) return;
     const l = list;
     list = null;
-    send({ list: l.map((c) => (Array.isArray(chans[c.id]) ? { ...c, chans: chans[c.id] } : c)) });
+    // Absente : son tour n'est pas venu. null : essayee, mais ses chaines n'ont pas pu etre lues.
+    send({ list: l.map((c) => (chans[c.id] === undefined ? c : { ...c, asked: true, ...(Array.isArray(chans[c.id]) && { chans: chans[c.id] }) })) });
   }
   // Chaines autorisees des campagnes ouvertes des jeux suivis. Il faut deplier leurs cartes : jamais
   // sous les yeux de l'utilisateur, seulement dans l'onglet de lecture en arriere-plan.
   async function askChannels() {
-    const { settings, campaigns } = await chrome.storage.local.get(['settings', 'campaigns']);
+    const { settings, campaigns, farm } = await chrome.storage.local.get(['settings', 'campaigns', 'farm']);
     const keys = new Set(settings && settings.autoFarm === true && Array.isArray(settings.games) ? settings.games.map(TAUtil.gameKey) : []);
     const now = Date.now();
     const games = new Map();
@@ -43,12 +45,15 @@ TA.modules.campaigns = (function () {
       games.set(c.game, [...(games.get(c.game) || []), c.id]);
     });
     if (!games.size || !document.hidden) { sendList(); return; }
-    // Avec beaucoup de jeux suivis, le temps manque pour deplier toutes les cartes, et les derniers de la
-    // page n'etaient jamais lus (27/12/2026 : 4 jeux sur 28). Ceux dont les chaines ne sont pas encore
-    // connues passent d'abord ; pour les autres, le service worker garde la lecture precedente.
-    const known = new Set(((campaigns && campaigns.list) || []).filter((c) => Array.isArray(c.chans)).map((c) => c.id));
-    const isNew = ([, ids]) => Number(ids.some((id) => !known.has(id)));
-    const order = [...games].sort((a, b) => isNew(b) - isNew(a));
+    // Avec beaucoup de jeux suivis, le temps manque pour deplier toutes les cartes (25 a 50 selon Twitch), et
+    // les derniers de la page n'etaient jamais lus (27/12/2026 : 4 jeux sur 28). Les campagnes jamais
+    // depliees passent d'abord, puis les moins recemment lues : d'une lecture a l'autre, toutes y passent.
+    // Entre-temps, le service worker garde la lecture precedente.
+    const at = new Map(((campaigns && campaigns.list) || []).map((c) => [c.id, c.readAt || (Array.isArray(c.chans) ? 1 : 0)]));
+    // Celle que le farm attend pour ouvrir un stream passe avant toutes.
+    const asked = (farm && farm.chansAt) || {};
+    const oldest = ([, ids]) => Math.min(...ids.map((id) => (now - (asked[id] || 0) < WANTED_MS ? -1 : at.get(id) || 0)));
+    const order = [...games].sort((a, b) => oldest(a) - oldest(b));
     chansTimer = setTimeout(() => sendList(), CHANS_WAIT);
     document.dispatchEvent(new CustomEvent('ta-campaigns-open', { detail: JSON.stringify(order.slice(0, MAX_OPEN)) }));
   }

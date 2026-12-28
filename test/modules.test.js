@@ -37,7 +37,7 @@ function env({ hidden = false, pathname = '/chan', search = '', session = {} } =
     setTimeout: (fn, ms) => { timers.push({ id: ++id, fn, due: clock + (ms || 0) }); return id; },
     clearTimeout: (x) => { timers = timers.filter((q) => q.id !== x); },
     setInterval: () => 0, clearInterval() {},
-    chrome: { runtime: { sendMessage: async (m) => { e.sent.push(m); } }, storage: { local: { get: async () => ({ settings: e.settings, campaigns: e.campaigns }) } } }
+    chrome: { runtime: { sendMessage: async (m) => { e.sent.push(m); } }, storage: { local: { get: async () => ({ settings: e.settings, campaigns: e.campaigns, farm: e.farm }) } } }
   };
   g.window = g; g.self = g;
   const ctx = vm.createContext(g);
@@ -53,7 +53,7 @@ function env({ hidden = false, pathname = '/chan', search = '', session = {} } =
     click: (el) => { if (!el) return false; e.clicked.push(el); return true; }
   };
   return Object.assign(e, {
-    g, document,
+    g, document, now: () => clock,
     load: (f) => { vm.runInContext(read('content/' + f), ctx); return g.TA.modules; },
     tick: () => tick && tick(),
     fire: (type) => document.dispatchEvent({ type }),
@@ -231,9 +231,9 @@ const flush = () => new Promise((r) => setImmediate(r));
   assert.deepStrictEqual(JSON.parse(JSON.stringify(e.sent)), [{ type: 'campaigns', list: [{ id: 'a', name: 'Rustmas', game: 'Rust', start: Date.UTC(2026, 11, 9, 19), end: Date.UTC(2027, 0, 7, 18, 59, 59), drops: [[60, 0, 'd1'], [0, 1, 'd2']] }] }]);
   // Jeux suivis : dans l'onglet de lecture en arriere-plan, la carte du jeu est depliee, ses chaines lues, puis elle est refermee.
   const page = (o) => {
-    const p = env({ pathname: '/drops/campaigns', hidden: o.hidden !== false }); p.settings = { autoFarm: true, games: o.games || ['rust'] }; p.campaigns = o.known && { list: o.known }; p.g.CustomEvent = e.g.CustomEvent; p.g.TA.dom.isSignedOut = () => false;
+    const p = env({ pathname: '/drops/campaigns', hidden: o.hidden !== false }); p.settings = { autoFarm: true, games: o.games || ['rust'] }; p.campaigns = o.known && { list: o.known }; p.farm = o.farm; p.g.CustomEvent = e.g.CustomEvent; p.g.TA.dom.isSignedOut = () => false;
     let ticks = []; p.g.setInterval = (fn) => ticks.push(fn); p.g.clearInterval = (i) => { ticks[i - 1] = null; }; p.poll = async (n) => { for (let i = 0; i < n; i++) { ticks.forEach((f) => f && f()); p.advance(o.slow || 0); await flush(); } };
-    const at = { startAt: '1970-01-02T00:00:00Z' }; const camps = [camp(at), camp({ ...at, id: 'b' }), camp({ ...at, id: 'z', game: { displayName: 'Palia' } }), ...(o.more ? [camp({ ...at, id: 'y', game: { displayName: 'Zelda' } })] : [])]; p.clicks = [];
+    const at = { startAt: '1970-01-02T00:00:00Z' }; const camps = [camp(at), camp({ ...at, id: 'b' }), camp({ ...at, id: 'z', game: { displayName: o.absent ? 'Absent' : 'Palia' } }), ...(o.more ? [camp({ ...at, id: 'y', game: { displayName: 'Zelda' } })] : [])]; p.clicks = [];
     const make = (game, ids) => {
       const b = { ...card(camps), open: false, click() { b.open = !b.open; p.clicks.push(game); }, querySelectorAll: () => [{ textContent: game }] };
       const row = (id) => ({ __reactFiber$x: { memoizedProps: { channels: o.chans[id], timeBasedDrops: [] }, return: { memoizedProps: {}, return: { memoizedProps: { dropID: id } } } } });
@@ -254,6 +254,17 @@ const flush = () => new Promise((r) => setImmediate(r));
   // Pas le temps de tout lire : les jeux dont les chaines ne sont pas encore connues passent d'abord (Albion Online, dernier de la page, n'etait jamais lu).
   p = page({ chans, slow: 26000, more: true, games: ['Rust', 'Palia', 'Zelda'], known: [{ id: 'a', chans: [] }, { id: 'b', chans: ['un'] }, { id: 'z' }] }); await p.poll(6);
   assert.deepStrictEqual([...new Set(p.clicks)], ['Palia', 'Zelda']); assert.deepStrictEqual(got(p), ['a undefined ; b undefined ; z  ; y ']);
+  assert.strictEqual(p.sent[0].list.map((c) => !!c.asked).join(), 'false,false,true,true', 'le service worker sait lesquelles ont ete depliees');
+  // Ensuite, les moins recemment depliees d'abord, lisibles ou non : a la longue, toutes sont relues.
+  p = page({ chans, slow: 26000, more: true, games: ['Rust', 'Palia', 'Zelda'], known: [{ id: 'a', chans: [], readAt: 9 }, { id: 'b', chans: ['un'], readAt: 9 }, { id: 'z', chans: [], readAt: 7 }, { id: 'y', readAt: 5 }] }); await p.poll(6);
+  assert.deepStrictEqual([...new Set(p.clicks)], ['Zelda', 'Palia']);
+  // Celle que le farm attend d'abord ; coupee par le delai, elle n'est pas notee ; absente de la page, elle l'est.
+  for (const [age, first] of [[60000, 'Zelda'], [600000, 'Rust']]) {
+    p = page({ chans, slow: 26000, more: true, games: ['Rust', 'Palia', 'Zelda'], farm: { chansAt: { y: e.now() - age } } }); await p.poll(6); assert.strictEqual(p.clicks[0], first);
+  }
+  p = page({ chans, slow: 51000, mute: true }); await p.poll(6); assert.ok(p.sent[0].list.every((c) => !c.asked), 'coupee par le delai : elle repassera la premiere');
+  p = page({ chans, more: true, games: ['Rust', 'Absent'], absent: true }); await p.poll(8); assert.strictEqual(p.sent[0].list.map((c) => !!c.asked).join(), 'true,true,true,false', 'carte absente : essayee');
+  p = page({ chans, mute: true }); await p.poll(20); assert.strictEqual(p.sent[0].list.map((c) => !!c.asked).join(), 'true,true,false', 'depliee mais illisible : ne repasse pas toujours la premiere');
   // Sans compte connecte.
   const f = env({ pathname: '/drops/campaigns' }); f.g.TA.dom.isSignedOut = () => true;
   f.load('modules/campaigns.js').campaigns.start(); f.advance(21000);

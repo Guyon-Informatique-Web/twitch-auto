@@ -9,7 +9,37 @@ assert.strictEqual(F.key('%E5%8E%9F%E7%A5%9E'), F.key('原神'));
 assert.strictEqual(F.key('100% Orange Juice'), '100orangejuice');
 assert.strictEqual(F.key(null), '');
 assert.deepStrictEqual(F.sanitizeGames([' Rust ', 'rust', '', '!!', 3, null, 'Palia']), ['Rust', 'Palia']);
-assert.strictEqual(F.sanitizeGames(Array.from({ length: 50 }, (_, i) => 'jeu' + i)).length, F.MAX_GAMES);
+assert.strictEqual(F.MAX_GAMES, 100);
+assert.strictEqual(F.sanitizeGames(Array.from({ length: 150 }, (_, i) => 'jeu' + i)).length, F.MAX_GAMES);
+// Beaucoup de jeux sans personne en direct (2 min de recherche chacun, le pire cas) : le dernier de la liste a son tour quand
+// meme, avant que les premiers soient reessayes. Peu de jeux hors ligne : 15 min, comme avant.
+{
+  const MIN = 60000; const names = Array.from({ length: 100 }, (_, i) => 'jeu' + i);
+  const list = names.map((game) => ({ id: 'c-' + game, name: 'C', game, start: 0, end: 90 * 24 * 60 * MIN, mins: [60], ids: ['d-' + game], chans: [] }));
+  // Avec des jeux prioritaires hors ligne, reessayes plus souvent, il faut plus de recherches, mais tous y passent.
+  for (const [gamesOrder, stars, searches] of [['manual', 0, 100], ['end', 0, 100], ['manual', 3, 170], ['manual', 20, 170], ['end', 100, 100]]) {
+    const gamesFirst = names.slice(0, stars); const none = {}; const seen = []; let now = 24 * 60 * MIN;
+    for (let i = 0; i < searches; i++, now += 2 * MIN) {
+      const wait = F.offlineWait({ games: names, gamesFirst }, list, none, now); for (const k in none) if (now - none[k] > wait(k)) delete none[k];
+      const { next } = F.plan({ settings: { games: names, gamesFirst, gamesOrder }, campaigns: list, farm: { none } }, now);
+      if (next) { seen.push(next.game); none[next.key] = now; }
+    }
+    assert.strictEqual(new Set(seen).size, 100, gamesOrder + ' ' + stars);
+  }
+  const off = (n) => Object.fromEntries(names.slice(0, n).map((g) => [g, 1]));
+  const wait = (none, k = 'jeu0', camps = list, gamesFirst = []) => F.offlineWait({ games: names, gamesFirst }, camps, none, 24 * 60 * MIN)(k) / MIN;
+  assert.strictEqual(wait(off(4)), 15); assert.strictEqual(wait(off(20)), 70);
+  // Prioritaire, ou une campagne ferme dans les 4 h : seulement ses semblables. Reservee : ne change rien au jeu.
+  assert.strictEqual(wait(off(40), 'jeu0', list, ['jeu0']), 15); assert.strictEqual(wait(off(40), 'jeu1', list, ['jeu0']), 140); assert.strictEqual(wait(off(40), 'jeu0', list, names.slice(0, 10)), 50);
+  const soon = (chans) => list.map((c) => (c.game === 'jeu5' ? { ...c, end: 27 * 60 * MIN, chans } : c));
+  assert.strictEqual(wait(off(40), 'jeu5', soon([])), 15); assert.strictEqual(wait(off(40), 'jeu5', soon(['a'])), 140); assert.strictEqual(wait(off(6), 'jeu0', list, names.slice(0, 6)), 21);
+  assert.strictEqual(wait({ 'c-jeu1': 1, autre: 1 }), 15, 'campagnes reservees et jeux retires ne comptent pas');
+  // L'heure affichee est celle du nouvel essai, et une campagne reservee garde ses 15 min.
+  const at = 24 * 60 * MIN; const none = { ...Object.fromEntries(names.slice(0, 20).map((g) => [g, at])), 'c-jeu50': at };
+  const own = list.map((c) => (c.game === 'jeu50' ? { ...c, chans: ['a'] } : c));
+  const { rows } = F.plan({ settings: { games: names, gamesOrder: 'manual' }, campaigns: own, farm: { none } }, at + MIN);
+  assert.strictEqual(rows[3].retryAt, at + 70 * MIN); assert.strictEqual(rows[50].retryAt, at + 15 * MIN);
+}
 assert.deepStrictEqual(F.sanitizeGames('Rust'), []);
 
 const now = 1e12; const H = 3600e3;

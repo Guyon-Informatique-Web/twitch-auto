@@ -19,7 +19,7 @@ const DEFAULT_SETTINGS = {
   autoReloadTabs: true,   // apres une mise a jour, recharge les onglets Twitch en arriere-plan
   autoWatch: false,       // drop bloque -> ouvre une chaine participante en arriere-plan (opt-in)
   autoFarm: false,        // jeux suivis : ouvre tout seul une chaine participante (opt-in)
-  games: [],              // jeux suivis (noms, 30 au plus)
+  games: [],              // jeux suivis (noms, 100 au plus)
   gamesFirst: [],         // ceux qui passent devant les autres
   gamesOrder: 'end',      // 'end' : la campagne qui finit le plus tot ; 'manual' : l'ordre de la liste
   historyTtlMin: 0,       // vidage auto de l'historique apres X min (0 / vide = jamais)
