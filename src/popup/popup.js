@@ -985,6 +985,7 @@ function rowText(r, farming, firstOpen, now) {
   const left = r.left != null ? fmtDuration(r.left * 60) : '';
   const at = (ts) => TAUtil.formatRelativeFuture(ts, now, currentLang);
   if (r.status === 'current') return [t('games.st.current'), 'go'];
+  if (r.status === 'open' && r.part) return [t('games.st.part', { when, left }), ''];
   if (r.status === 'open') return [t(farming && r === firstOpen ? 'games.st.next' : 'games.st.open', { when, left }), ''];
   if (r.status === 'offline') return [t(r.own ? 'games.st.offlineOwn' : 'games.st.offline', { retry: at(r.retryAt) }), ''];
   if (r.status === 'short') return [t('games.st.short', { when, left }), 'warn'];
@@ -999,7 +1000,7 @@ function nowCard(settings, list, farm, p, now) {
   if (p.current && cur) {
     const r = p.current;
     const vars = { ch: cur.channel, when: at(r.end), left: fmtDuration(r.left * 60) };
-    return { eyebrow: 'games.now', title: r.game, lines: [r.campaign, t(cur.phase === 'farm' ? 'games.nowOn' : 'games.nowSearch', vars)], skip: r.key };
+    return { eyebrow: 'games.now', title: r.game, lines: [r.campaign, t(cur.phase === 'farm' ? (r.part ? 'games.nowPart' : 'games.nowOn') : 'games.nowSearch', vars)], skip: r.key };
   }
   const wait = (title, line, vars) => ({ eyebrow: 'games.waiting', title: t(title), lines: [t(line, vars)] });
   if (!list) return farm.readFail ? wait('games.w.readFail', readFailKey(farm)) : wait('games.w.reading', 'games.w.readingHint');

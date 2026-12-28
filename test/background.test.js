@@ -74,7 +74,7 @@ const names = (o) => Object.keys(o);
 {
   const T0 = 1.8e12; const H = 3600e3;
   const camp = (id, game, fin, mins = [60, 240]) => ({ id, name: 'Camp ' + id, game, start: T0 - 48 * H, end: T0 + fin * H, mins, ids: mins.map((m, i) => id + i), chans: [] });
-  const LIST = [camp('t', 'Escape from Tarkov', 48), camp('f', 'Fortnite', 120), camp('r', 'Rocket League', 3)];
+  const LIST = [camp('t', 'Escape from Tarkov', 48), camp('f', 'Fortnite', 120), camp('r', 'Rocket League', 3, [240])];
   const start = async (o = {}) => {
     const d = boot({ windowState: o.windowState, live: o.live, tabs: [{ id: 1, url: 'https://exemple.fr/', active: true, windowId: 1, status: 'complete' }, { id: 2, url: INV, status: 'complete', answers: true }, ...(o.tabs || [])],
       store: { settings: { enabled: true, autoFarm: true, games: ['Fortnite', 'escape from tarkov', 'Rocket League'], ...o.settings }, campaigns: { ts: T0, list: LIST }, earned: { ts: T0, ids: [] }, stats: o.stats || {}, inventoryRead: T0, ...o.store } });
@@ -91,6 +91,49 @@ const names = (o) => Object.keys(o);
   };
   // Coupe, ou sans jeu : rien ne s'ouvre.
   for (const settings of [{ autoFarm: false }, { games: [] }, { enabled: false }]) assert.deepStrictEqual((await start({ settings })).calls.created, []);
+
+  // 28/12/2026 : Tarkov ferme dans 1 h 34, il y reste 92 min ; Elder Scrolls, plus haut dans la liste, est
+  // de nouveau essayable. Il attend. Quand plus rien n'est gagnable a temps, on passe a lui.
+  {
+    const card = (name, percent, remainingMin) => ({ game: 'Escape from Tarkov', gameSlug: 'escape-from-tarkov', campaign: 'Camp t', name, percent, remainingMin });
+    const w = await start({ settings: { games: ['The Elder Scrolls Online', 'Escape from Tarkov'], gamesOrder: 'manual' },
+      stats: { inProgress: [card('Legendary', 83, 92), card('Rare', 92, 33)], watchByGame: {} },
+      store: { campaigns: { ts: T0, list: [camp('t', 'Escape from Tarkov', 94 / 60), camp('s', 'The Elder Scrolls Online', 200, [600])] },
+        farm: { aside: { theelderscrollsonline: { until: T0 + 10 * 60000, why: 'stuck' } } } } });
+    assert.strictEqual(w.store.farm.cur.key, 'escapefromtarkov');
+    await w.pick('chaine1', 'escape-from-tarkov');
+    await w.watch(20, 'escape-from-tarkov');
+    assert.strictEqual(w.store.farm.aside.theelderscrollsonline, undefined, 'le delai est passe');
+    assert.strictEqual(w.store.farm.cur.key, 'escapefromtarkov', 'la campagne qui ferme garde la place');
+    // Retard pris : il reste 74 min de campagne, le Legendary en demande 90, le Rare 20.
+    w.store.stats.inProgress = [card('Legendary', 84, 90), card('Rare', 95, 20)];
+    await w.watch(5, 'escape-from-tarkov');
+    assert.strictEqual(w.store.farm.cur.key, 'escapefromtarkov', 'le Rare est encore gagnable');
+    w.store.stats.inProgress = [card('Legendary', 84, 90)];
+    await w.watch(1, 'escape-from-tarkov');
+    assert.strictEqual(w.store.farm.cur && w.store.farm.cur.key, 'theelderscrollsonline', 'plus rien a gagner a temps');
+    // Le jeu suivant est plus bas dans la liste : la campagne perdue est quittee aussi, si l'inventaire est frais.
+    const v = await start({ settings: { games: ['Escape from Tarkov', 'The Elder Scrolls Online'], gamesOrder: 'manual' },
+      stats: { inProgress: [card('Legendary', 83, 92)], watchByGame: {} },
+      store: { campaigns: { ts: T0, list: [camp('t', 'Escape from Tarkov', 94 / 60), camp('s', 'The Elder Scrolls Online', 200, [600])] } } });
+    await v.pick('chaine1', 'escape-from-tarkov');
+    v.store.stats.inProgress = [card('Legendary', 83, 110)];
+    v.store.inventoryRead = T0 - 60 * 60000;
+    await v.minute();
+    assert.strictEqual(v.store.farm.cur.key, 'escapefromtarkov', 'inventaire trop vieux : on ne juge pas');
+    v.store.inventoryRead = T0 + 5 * 60000;
+    await v.minute();
+    assert.strictEqual(v.store.farm.cur && v.store.farm.cur.key, 'theelderscrollsonline');
+    // Sa chaine coupe, l'autre jeu demarre ; elle revient : elle reprend la place, meme juste apres une bascule.
+    const u = await start({ settings: { games: ['The Elder Scrolls Online', 'Escape from Tarkov'], gamesOrder: 'manual' },
+      stats: { inProgress: [card('Legendary', 83, 60)], watchByGame: {} },
+      store: { campaigns: { ts: T0, list: [camp('t', 'Escape from Tarkov', 94 / 60), camp('s', 'The Elder Scrolls Online', 200, [600])] },
+        farm: { none: { escapefromtarkov: T0 - 12 * 60000 }, urgentAt: T0 } } });
+    assert.strictEqual(u.store.farm.cur.key, 'theelderscrollsonline');
+    await u.pick('chaine2', 'the-elder-scrolls-online');
+    await u.watch(5, 'the-elder-scrolls-online');
+    assert.strictEqual(u.store.farm.cur.key, 'escapefromtarkov');
+  }
 
   // La campagne qui finit le plus tot parmi celles qu'on a le temps de finir (Rocket League : 4 h en 3 h).
   let d = await start();

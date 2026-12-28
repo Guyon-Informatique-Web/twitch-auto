@@ -133,6 +133,8 @@ async function farmStep(ctx) {
   }
   const curCamp = f.cur && ctx.list.find((c) => c.id === f.cur.id);
   if (curCamp && (TAFarm.toEarn(curCamp, ctx.earned) || [0]).length === 0) f.cur = null;   // tout est obtenu
+  // Ou plus rien ne peut l'etre avant la fin, d'apres un inventaire qui vient d'etre lu : au suivant.
+  else if (curCamp && f.cur.phase === 'farm' && now - ctx.inventoryRead < 6 * 60 * 1000 && TAFarm.tooLate(curCamp, ctx.list, ctx.stats, now)) f.cur = null;
   for (const k in f.tried) if (now - (f.tried[k].at || 0) > FARM_TRIED_MS) delete f.tried[k];
   for (const k in f.aside) if (f.aside[k].until <= now) delete f.aside[k];
   for (const k in f.none) if (now - f.none[k] > TAFarm.OFFLINE_RETRY_MS) delete f.none[k];
@@ -276,7 +278,8 @@ async function handleEarned(msg) {
 async function switchToUrgent(ctx) {
   const { farm: f, now } = ctx;
   if (farmBusy != null || f.cur.paused) return;
-  const isFirst = (r) => r.first && !ctx.plan().current.first;
+  // closing : elle ferme bientot et serait perdue, sa chaine vient de revenir en direct.
+  const isFirst = (r) => r.closing || (r.first && !ctx.plan().current.first);
   // Le premier qui n'attend pas deja son prochain essai.
   const next = await firstLive(ctx, () => ctx.plan().urgent.find((r) => (r.side && r.key === f.cur.key ? true : isFirst(r) ? now - (f.firstAt[r.id] || 0) >= FARM_FIRST_MS : now - (f.urgentAt || 0) >= FARM_URGENT_MS)));
   if (!next || (next.key !== f.cur.key && await alreadyWatched(ctx, next)) || await needsChannels(ctx, next)) return;

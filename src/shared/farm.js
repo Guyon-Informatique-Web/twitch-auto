@@ -13,6 +13,9 @@
   const SIDE_MS = 15 * 60 * 1000;              // au plus un essai par quart d'heure, toutes confondues
   const SIDE_EACH_MS = 30 * 60 * 1000;         // et un par demi-heure pour chacune
   const SIDE_SPARE_MS = 45 * 60 * 1000;        // marge laissee a l'autre : chargements, releves, coupures
+  const PART_SPARE_MS = 5 * 60 * 1000;         // marge pour gagner une derniere recompense : trouver une chaine, releve en retard
+  const TRY_MIN = 30;                          // minutes que prend au moins l'essai d'un jeu ou rien n'avance
+  const CLOSING_MS = 4 * 60 * 60 * 1000;       // une campagne commencee qui ferme dans ce delai n'est plus interrompue si elle y perdait
   const LIST_TTL_MS = 3 * 60 * 60 * 1000;      // la liste des campagnes est relue au-dela
   const LIST_FIRST_TTL_MS = 60 * 60 * 1000;    // idem avec un jeu prioritaire : sa campagne peut ne durer qu'une nuit
 
@@ -143,6 +146,21 @@
     return left != null ? left : Math.max(...(todo && todo.length ? todo : c.mins));
   }
 
+  // Minutes jusqu'a la prochaine recompense (la plus proche), meme si le reste ne peut plus etre gagne.
+  function soonMin(c, campaigns, stats, earned) {
+    const v = dropsOf(c, campaigns, stats).map((d) => d.remainingMin).filter((x) => typeof x === 'number' && x > 0);
+    const todo = toEarn(c, earned);
+    return Math.min(...(v.length ? v : todo && todo.length ? todo : c.mins));
+  }
+
+  // L'inventaire dit que meme sa prochaine recompense arrive apres la fin : plus rien a y gagner. Le
+  // pourcentage est arrondi vers le bas : le reste reel peut etre plus court de 1 % de la duree.
+  function tooLate(c, campaigns, stats, now) {
+    const drops = dropsOf(c, campaigns, stats);
+    const least = (d) => d.remainingMin - (d.percent < 100 ? d.remainingMin / (100 - d.percent) : 0);
+    return drops.length > 0 && drops.every((d) => typeof d.remainingMin === 'number' && least(d) * 60000 > c.end - now + PART_SPARE_MS);
+  }
+
   // Campagne reservee a certaines chaines. Personne en direct et mise de cote se notent alors pour elle
   // seule (none et aside a son identifiant), pas pour tout le jeu : les autres campagnes restent ouvertes.
   function reserved(c) { return !!c && Array.isArray(c.chans) && c.chans.length > 0; }
@@ -152,13 +170,35 @@
     return Number(b.first) - Number(a.first) || (manual ? a.rank - b.rank : (a.due || 0) - (b.due || 0));
   }
 
+  // r d'abord ferait perdre x : il ne resterait plus le temps de finir x ensuite.
+  function costs(r, x, now) { return (r.left + x.left) * 60000 + SIDE_SPARE_MS > x.end - now; }
+
+  // r, qu'on ne peut plus finir, ferait perdre x, qui peut l'etre.
+  function spoils(r, x, now) { return r.part && !x.part && r.first === x.first && costs(r, x, now); }
+
+  // x, commencee et qui ferme bientot, passe avant r, qui a tout le temps d'etre finie apres (vu le
+  // 28/12/2026 : un jeu reessaye pour rien 30 min a fait perdre un drop a 86 %). Un essai prend au moins
+  // TRY_MIN. Un jeu prioritaire (etoile) passe quand meme devant un jeu qui ne l'est pas.
+  function holds(x, r, now) {
+    return !!x.started && x.first >= r.first && x.end - now <= CLOSING_MS && x.left * 60000 <= x.end - now + PART_SPARE_MS &&
+      (Math.max(r.left, TRY_MIN) + x.left) * 60000 > x.end - now && !costs(x, r, now);
+  }
+
+  // Le premier a farmer parmi list, deja dans l'ordre choisi.
+  function best(list, now) {
+    const clean = list.filter((r) => !list.some((x) => x !== r && spoils(r, x, now)));
+    const top = clean[0] || list[0];
+    return clean.find((x) => x !== top && holds(x, top, now)) || top;
+  }
+
   // urgent : ce qui passe devant la campagne en cours, dans l'ordre : d'autres jeux, puis les campagnes
   // reservees du meme jeu (side).
   // Etat de chaque jeu suivi, dans l'ordre ou il sera farme : les prioritaires, puis la campagne qui
   // finit le plus tot, ou l'ordre de la liste (settings : sanitizeFarm). farm : { cur, none, aside, done } ecrit par le service worker ; earned : { ts, ids }
   // recompenses obtenues lues sur l'inventaire. status :
   //  current  en cours ; open  a farmer ; offline  personne en direct (retryAt) ; short  finit avant
-  //  qu'on ait le temps ; aside  mis de cote (until, why) ; done  plus rien a gagner ; empty.
+  //  la prochaine recompense ; aside  mis de cote (until, why) ; done  plus rien a gagner ; empty.
+  // part : pas le temps de tout gagner, left va jusqu'a la prochaine recompense.
   const ORDER = { current: 0, open: 1, offline: 1, short: 2, aside: 3, done: 4, empty: 5 };
   function plan({ settings, campaigns, farm, stats, earned }, now) {
     const f = farm || {};
@@ -172,8 +212,14 @@
       if (!open.length) return row;
       const isCur = !!f.cur && f.cur.key === k;
       const finished = (c) => { const todo = toEarn(c, earned); return !!todo && !todo.length; };
-      const todo = open.filter((c) => !U.own(f.done, c.id) && !finished(c)).map((c) => ({ ...c, left: leftMin(c, list, stats, earned) }))
-        .sort((a, b) => a.end - b.end);
+      const todo = open.filter((c) => !U.own(f.done, c.id) && !finished(c)).map((c) => {
+        const left = leftMin(c, list, stats, earned);
+        const soon = soonMin(c, list, stats, earned);
+        // En cours, elle est gardee tant que tooLate ne dit pas le contraire : pas de marge a reprendre.
+        const reach = isCur && c.id === f.cur.id ? !tooLate(c, list, stats, now) : soon * 60000 + PART_SPARE_MS <= c.end - now;
+        const part = left * 60000 > c.end - now && soon < left && reach;
+        return { ...c, left: part ? soon : left, part, started: dropsOf(c, list, stats).some((d) => Number(d.percent) > 0) };
+      }).sort((a, b) => a.end - b.end);
       if (!todo.length) return { ...row, status: 'done', sure: open.every(finished) };
       const fit = todo.filter((c) => (isCur && c.id === f.cur.id) || c.left * 60000 <= c.end - now);
       // aside : 'stuck' rien n'y avance ; 'left' ses chaines jouaient a autre chose (se dit comme hors
@@ -185,7 +231,10 @@
         return Math.max(now - at < OFFLINE_RETRY_MS ? at + OFFLINE_RETRY_MS : 0, (noted(x, true) || { until: 0 }).until);
       };
       const free = fit.filter((x) => !asideOf(x));
-      const ready = free.filter((x) => !retryOf(x));
+      // Une campagne qu'on ne peut plus finir ne passe pas devant une autre qu'elle ferait perdre.
+      const can = free.filter((x) => !retryOf(x));
+      const late = (x) => x.part && can.some((y) => !y.part && costs(x, y, now));
+      const ready = [...can.filter((x) => !late(x)), ...can.filter(late)];
       // Une campagne reservee passe avant celles ouvertes a toutes les chaines du jeu, tant qu'elles ont le
       // temps d'etre finies apres elle : son streamer n'est en direct que quelques heures.
       // Les essais sont espaces, et la moins recemment essayee passe la premiere.
@@ -199,7 +248,7 @@
       // Le rang du jeu parmi les autres suit sa campagne la plus pressee, pas celle qui passe devant.
       row.due = Math.min(c.end, ...ready.map((x) => x.end));
       row.side = !cur && c === sides[0];
-      Object.assign(row, { id: c.id, campaign: c.name, end: c.end, left: c.left, chans: c.chans });
+      Object.assign(row, { id: c.id, campaign: c.name, end: c.end, left: c.left, chans: c.chans, part: c.part, started: c.started });
       if (isCur) {
         // Celles qui peuvent interrompre la campagne en cours du meme jeu.
         return { ...row, status: 'current', sides: cur && !reserved(cur) ? sides.map((r) => ({ ...row, id: r.id, campaign: r.name, end: r.end, left: r.left, chans: r.chans, status: 'open', side: true })) : [] };
@@ -214,8 +263,14 @@
     // A la main, la liste affichee garde l'ordre choisi ; sinon les jeux a farmer remontent.
     rows.sort((a, b) => (manual ? 0 : ORDER[a.status] - ORDER[b.status]) || ahead(a, b, manual));
     const current = rows.find((r) => r.status === 'current') || null;
-    const next = rows.find((r) => r.status === 'open') || null;
-    return { rows, current, next, urgent: current ? [...rows.filter((r) => r.status === 'open' && ahead(r, current, manual) < 0), ...current.sides] : [] };
+    // Un seul ordre pour tous, campagne en cours comprise : celles qui sortent avant elle la remplacent.
+    const left = [...(current ? [current] : []), ...rows.filter((r) => r.status === 'open')].sort((a, b) => ahead(a, b, manual));
+    const order = [];
+    while (left.length) order.push(...left.splice(left.indexOf(best(left, now)), 1));
+    const next = order.find((r) => r !== current) || null;
+    const before = current ? order.slice(0, order.indexOf(current)) : [];
+    before.forEach((r) => { r.closing = holds(r, current, now); });
+    return { rows, current, next, urgent: current ? [...before, ...current.sides] : [] };
   }
 
   // Annuaire du jeu, filtre sur les drops. Slug inconnu (la page Campagnes ne le donne pas) : l'adresse
@@ -229,7 +284,7 @@
     return url + (chans && chans.length ? `&tachan=${chans.join(',')}` : skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
   }
 
-  const api = { key, reserved, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
+  const api = { key, reserved, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAFarm = api;
 })(typeof self !== 'undefined' ? self : this);
