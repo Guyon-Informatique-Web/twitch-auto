@@ -105,4 +105,62 @@ assert.strictEqual(F.plan({ settings: { games: ['Rust'] }, campaigns: [list[0]],
 const raw = (drops) => F.sanitizeCampaigns([{ id: 'x', name: 'N', game: 'Rust', start: 1, end: 2, drops }])[0];
 assert.deepStrictEqual(raw([[60, 0, 'd1'], [0, 1, 'abo'], [120, 0, 'd3']]).ids, ['d1', 'd3']); assert.strictEqual(raw([[60, 0, 'd1'], [120, 0]]).ids, undefined);
 assert.deepStrictEqual(F.sanitizeIds(['a-1', 'a-1', 5, '<b>', '']), ['a-1']); assert.deepStrictEqual(F.sanitizeIds('x'), []);
+// Pas le temps de tout gagner : la campagne reste a farmer tant que sa prochaine recompense l'est.
+{
+  const run = (l, o = {}) => F.plan({ settings: { games: ['Rust', 'Palia', 'Chess'], gamesOrder: 'manual', ...o.set }, campaigns: l, stats: { inProgress: o.cards || [] }, farm: o.farm || {} }, now);
+  const card = (id, game, percent, remainingMin) => ({ game, gameSlug: F.key(game), campaign: 'C' + id, name: 'd' + percent, percent, remainingMin });
+  const cur = (id, k) => ({ farm: { cur: { key: k, id } } });
+  const one = run([c('a', 'Rust', 0.8, [600])], { cards: [card('a', 'Rust', 86, 84), card('a', 'Rust', 95, 27)] });
+  assert.deepStrictEqual([one.rows[0].status, one.rows[0].part, one.rows[0].left, one.next.id], ['open', true, 27, 'a'], '48 min : le Rare (27 min), pas le Legendary (84)');
+  assert.strictEqual(run([c('a', 'Rust', 0.5, [600])], { cards: [card('a', 'Rust', 86, 84), card('a', 'Rust', 95, 27)] }).rows[0].status, 'short', 'marge de 5 min');
+  assert.strictEqual(run([c('a', 'Rust', 3, [60, 240])]).rows[0].left, 60, 'jamais commencee : premier palier');
+  assert.strictEqual(run([c('a', 'Rust', 3, [240])]).rows[0].status, 'short');
+  assert.strictEqual(run([c('a', 'Rust', 5, [60, 240])]).rows[0].part, false, 'le temps de tout gagner');
+  // Elle ne fait pas perdre une campagne qui, elle, peut etre finie, meme plus bas dans la liste.
+  const L2 = [c('a', 'Rust', 3, [60, 240]), c('b', 'Palia', 4, [200])];
+  assert.strictEqual(run(L2).next.id, 'b');
+  assert.strictEqual(run([L2[0], c('b', 'Palia', 40, [200])]).next.id, 'a', 'Palia peut attendre');
+  assert.deepStrictEqual(run(L2, cur('b', 'palia')).urgent, [], 'ni ne l interrompt');
+  assert.strictEqual(run([L2[0], { ...c('z', 'Rust', 4, [200]) }]).next.id, 'z', 'meme jeu');
+  // Commencee et qui ferme bientot : un jeu plus haut dans la liste attend, s'il en a le temps.
+  const T = c('b', 'Palia', 1.6, [600]); const tc = { cards: [card('b', 'Palia', 83, 90)] };
+  const urg = (l, o) => run(l, { ...tc, ...cur('b', 'palia'), ...o }).urgent.map((r) => r.id);
+  const far = c('a', 'Rust', 200, [600]);
+  assert.deepStrictEqual(urg([far, T]), []);
+  assert.strictEqual(run([far, T], tc).next.id, 'b', 'meme regle quand rien ne tourne');
+  assert.deepStrictEqual(urg([c('a', 'Rust', 11, [600]), T]), ['a'], 'l autre serait perdue : l ordre choisi');
+  assert.deepStrictEqual(urg([far, T], { set: { gamesFirst: ['Rust'] } }), ['a'], 'l etoile passe devant');
+  assert.deepStrictEqual(urg([far, T], { set: { gamesFirst: ['Palia'] } }), []);
+  assert.deepStrictEqual(urg([far, T], { cards: [] }), ['a'], 'pas commencee');
+  assert.deepStrictEqual(urg([far, c('b', 'Palia', 30, [600])]), ['a'], 'ferme dans longtemps');
+  assert.deepStrictEqual(urg([c('a', 'Rust', 200, [5]), c('b', 'Palia', 3.9, [600])]), ['a'], 'le temps de faire les deux');
+  assert.deepStrictEqual(urg([far, c('b', 'Palia', 1.6, [90])], { cards: [] }), ['a'], 'pas commencee, meme avec le temps de la finir');
+  assert.deepStrictEqual(urg([c('a', 'Rust', 400, [3000]), c('b', 'Palia', 10, [600])]), ['a'], 'elle ne ferme pas dans les 4 h');
+  assert.deepStrictEqual(urg([far, c('b', 'Palia', 1, [600])]), ['a'], 'elle ne peut plus etre finie');
+  assert.strictEqual(run(L2, { set: { gamesFirst: ['Rust'] } }).next.id, 'a', 'prioritaire, meme en partie');
+  // Plus rien a gagner avant la fin, l'inventaire le dit.
+  const late = (min, end, cards) => F.tooLate(c('b', 'Palia', end, [600]), [], { inProgress: cards || [card('b', 'Palia', 83, min)] }, now);
+  assert.deepStrictEqual([late(84, 0.8), late(50, 0.8), late(84, 2), late(0, 0.8, [])], [true, false, false, false]);
+  assert.strictEqual(late(0, 0.8, [card('b', 'Palia', 83, 84), card('b', 'Palia', 100, 0)]), false, 'arrondi a zero : elle arrive');
+  assert.strictEqual(late(0, 84.5 / 60, [card('b', 'Palia', 85, 90)]), false, 'pourcentage arrondi vers le bas : 84 a 90 min');
+  assert.strictEqual(late(0, 0.8, [card('b', 'Palia', 83, null)]), false, 'reste inconnu');
+  // Un autre jeu tourne (relecture du 28/12/2026) : le meme ordre vaut entre ceux qui veulent sa place.
+  const X = c('x', 'Chess', 300, [600]); const onX = cur('x', 'chess');
+  for (const set of [{}, { gamesOrder: 'end' }]) {
+    const p = run([...L2, X], { ...onX, set });
+    assert.deepStrictEqual([p.next.id, p.urgent[0].id], ['b', 'b'], 'la campagne finissable avant la partielle');
+  }
+  const p2 = run([far, T, X], { ...tc, ...onX });
+  assert.deepStrictEqual([p2.next.id, p2.urgent[0].id, p2.urgent[0].closing], ['b', 'b', true]);
+  assert.deepStrictEqual(run(L2, cur('a', 'rust')).urgent.map((r) => r.id), ['b'], 'la partielle en cours cede');
+  assert.deepStrictEqual(run([far, T], { ...tc, ...cur('a', 'rust') }).urgent.map((r) => [r.id, r.closing]), [['b', true]], 'de retour en direct : elle reprend la place');
+  assert.deepStrictEqual(run([far, c('b', 'Palia', 100, [600])], { ...tc, ...cur('a', 'rust') }).urgent, [], 'pas pressee : l ordre choisi');
+  // Deux campagnes qui ferment : la partielle ne double pas celle qui peut etre finie.
+  const two = [card('b', 'Palia', 86, 84), card('b', 'Palia', 95, 27), card('x', 'Chess', 20, 200)];
+  assert.strictEqual(run([far, c('b', 'Palia', 0.8, [600]), c('x', 'Chess', 3.9, [600])], { cards: two }).next.id, 'x');
+  // Moins de 5 min de marge, en cours : on finit ce qui est encore gagnable.
+  const near = run([far, c('b', 'Palia', 31 / 60, [600])], { cards: [card('b', 'Palia', 86, 84), card('b', 'Palia', 95, 27)], ...cur('b', 'palia') });
+  assert.deepStrictEqual([near.urgent, near.current.part, near.current.left], [[], true, 27]);
+  assert.deepStrictEqual(urg([c('a', 'Rust', 200, [5]), c('b', 'Palia', 96 / 60, [600])]), [], 'un essai prend 30 min, meme pour 5 min a regarder');
+}
 console.log('OK farm');
