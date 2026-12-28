@@ -76,12 +76,18 @@ const two = [c('x', 'Rust', 9, [60], 'Noel'), c('y', 'Rust', 99, [300], 'Hiver')
     // Un autre jeu, qui ne peut plus etre fini, n'en fait pas perdre une en se fiant a la plus courte.
     const sp = (l) => F.plan({ settings: { games: ['Palia', 'Rust'], gamesOrder: 'manual' }, campaigns: [c('p', 'Palia', 2, [20, 300]), ...l], farm: {} }, now).next.id;
     assert.strictEqual(sp([R('f', 2, 6)]), 'p'); assert.strictEqual(sp([R('f', 2, 6), R('e', 2, 70)]), 'f');
+    // Et la minute suivante, une fois ouverte, elle garde la place.
+    const on = (order, l, id) => F.plan({ settings: { games: ['Palia', 'Rust'], gamesOrder: order }, campaigns: [{ ...c('p', 'Palia', 1.9, [20, 300]), chans: ['p'] }, ...l], farm: { cur: { key: 'rust', id } } }, now).urgent.map((x) => x.id);
+    for (const o of ['end', 'manual']) { assert.deepStrictEqual(on(o, [R('e', 2, 70), R('f', 2, 6)], 'f'), []); assert.deepStrictEqual(on(o, [R('f', 2, 6)], 'f'), ['p']); assert.deepStrictEqual(on(o, [R('e', 2, 70), c('f', 'Rust', 2, [6])], 'f'), ['p'], 'en cours ouverte a tous : comme avant'); }
   }
-  // La campagne qui ferme ne prend pas la place si une reservee de l'autre jeu y perdrait, meme cachee derriere une plus courte.
+  // La campagne qui ferme prend la place si celle choisie pour l'autre jeu garde le temps ; une plus longue du
+  // meme jeu, dont on ne sait pas si la chaine est en direct, ne l'en empeche pas.
   {
     const R = (id, g, h, m) => ({ ...c(id, g, h, [m], id), chans: [id] });
-    const q = (l) => F.plan({ settings: { games: ['Palia', 'Rust'], gamesOrder: 'manual' }, campaigns: [R('s', 'Rust', 1, 50), ...l], farm: {}, stats: { inProgress: [{ game: 'Rust', campaign: 's', percent: 80, remainingMin: 40 }] } }, now).next.id;
-    assert.strictEqual(q([R('a', 'Palia', 4, 10)]), 's'); assert.strictEqual(q([R('a', 'Palia', 4, 10), R('b', 'Palia', 4, 180)]), 'a');
+    const q = (l, cur) => F.plan({ settings: { games: ['Palia', 'Rust'], gamesOrder: 'manual' }, campaigns: [R('s', 'Rust', 1, 50), ...l], farm: cur ? { cur } : {}, stats: { inProgress: [{ game: 'Rust', campaign: 's', percent: 80, remainingMin: 40 }] } }, now)[cur ? 'urgent' : 'next'];
+    const ab = [R('a', 'Palia', 4, 10), R('b', 'Palia', 4, 180)];
+    assert.strictEqual(q(ab.slice(0, 1)).id, 's'); assert.strictEqual(q(ab).id, 's'); assert.strictEqual(q(ab.slice(1)).id, 'b', 'elle y perdrait');
+    assert.deepStrictEqual(q(ab, { key: 'rust', id: 's' }), [], 'en cours, elle garde la place');
   }
   const urg = (l, farm = {}, id = 'g') => F.plan({ settings: { games: ['Rust'] }, campaigns: l, farm: { cur: { key: 'rust', id }, ...farm } }, now).urgent.map((x) => x.id);
   assert.deepStrictEqual(urg([all, one()]), ['s']); assert.deepStrictEqual(urg([{ ...all, end: now + 2.5 * H }, one()]), []); assert.deepStrictEqual(urg([all, one()], { none: { s: now } }), []);

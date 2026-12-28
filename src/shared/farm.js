@@ -173,19 +173,19 @@
   // r d'abord ferait perdre x : il ne resterait plus le temps de finir x ensuite.
   function costs(r, x, now) { return (r.left + x.left) * 60000 + SIDE_SPARE_MS > x.end - now; }
 
-  // Campagnes reservees du jeu qui ferment en meme temps que celle choisie : la plus courte est prise
-  // d'abord, mais il ne faut pas oublier les autres quand un autre jeu demande la place.
-  function pack(row) { return row.pack || [row]; }
+  // row.pack : campagnes reservees du jeu qui ferment en meme temps que celle choisie, elle comprise. La plus
+  // courte est prise d'abord, mais il ne faut pas oublier les autres quand un autre jeu demande la place. Vaut
+  // aussi une fois la campagne en cours : sinon l'autre jeu reprendrait la place une minute apres.
 
   // r, qu'on ne peut plus finir, ferait perdre x, qui peut l'etre.
-  function spoils(r, x, now) { return r.part && r.first === x.first && pack(x).some((c) => !c.part && costs(r, c, now)); }
+  function spoils(r, x, now) { return r.part && r.first === x.first && x.pack.some((c) => !c.part && costs(r, c, now)); }
 
   // x, commencee et qui ferme bientot, passe avant r, qui a tout le temps d'etre finie apres (vu le
   // 28/12/2026 : un jeu reessaye pour rien 30 min a fait perdre un drop a 86 %). Un essai prend au moins
   // TRY_MIN. Un jeu prioritaire (etoile) passe quand meme devant un jeu qui ne l'est pas.
   function holds(x, r, now) {
-    return x.first >= r.first && x.end - now <= CLOSING_MS && pack(x).some((c) => c.started && c.left * 60000 <= c.end - now + PART_SPARE_MS &&
-      (Math.max(r.left, TRY_MIN) + c.left) * 60000 > c.end - now && !pack(r).some((y) => costs(c, y, now)));
+    return x.first >= r.first && x.end - now <= CLOSING_MS && x.pack.some((c) => c.started && c.left * 60000 <= c.end - now + PART_SPARE_MS &&
+      (Math.max(r.left, TRY_MIN) + c.left) * 60000 > c.end - now && !costs(c, r, now));
   }
 
   // Entre campagnes reservees d'un meme jeu : la fin la plus proche ; a fin egale, celles qu'on peut finir,
@@ -261,8 +261,8 @@
       // Le rang du jeu parmi les autres suit sa campagne la plus pressee, pas celle qui passe devant.
       row.due = Math.min(c.end, ...ready.map((x) => x.end));
       row.side = !cur && c === sides[0];
-      const mates = cur ? [] : row.side ? sides : everyone.length ? [] : own;
-      if (mates.length > 1) row.pack = mates.filter((x) => x === c || (x.end === c.end && !late(x)));
+      const mates = cur ? (reserved(cur) ? ready.filter(reserved) : []) : row.side ? sides : everyone.length ? [] : own;
+      row.pack = [c, ...mates.filter((x) => x !== c && x.end === c.end && !late(x))];
       Object.assign(row, { id: c.id, campaign: c.name, end: c.end, left: c.left, chans: c.chans, part: c.part, started: c.started });
       if (isCur) {
         // Celles qui peuvent interrompre la campagne en cours du meme jeu.
