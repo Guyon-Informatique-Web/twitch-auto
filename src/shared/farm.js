@@ -173,16 +173,26 @@
   // r d'abord ferait perdre x : il ne resterait plus le temps de finir x ensuite.
   function costs(r, x, now) { return (r.left + x.left) * 60000 + SIDE_SPARE_MS > x.end - now; }
 
+  // row.pack : campagnes reservees du jeu qui ferment en meme temps que celle choisie, elle comprise. La plus
+  // courte est prise d'abord, mais il ne faut pas oublier les autres quand un autre jeu demande la place. Vaut
+  // aussi une fois la campagne en cours : sinon l'autre jeu reprendrait la place une minute apres.
+
   // r, qu'on ne peut plus finir, ferait perdre x, qui peut l'etre.
-  function spoils(r, x, now) { return r.part && !x.part && r.first === x.first && costs(r, x, now); }
+  function spoils(r, x, now) { return r.part && r.first === x.first && x.pack.some((c) => !c.part && costs(r, c, now)); }
 
   // x, commencee et qui ferme bientot, passe avant r, qui a tout le temps d'etre finie apres (vu le
   // 28/12/2026 : un jeu reessaye pour rien 30 min a fait perdre un drop a 86 %). Un essai prend au moins
   // TRY_MIN. Un jeu prioritaire (etoile) passe quand meme devant un jeu qui ne l'est pas.
   function holds(x, r, now) {
-    return !!x.started && x.first >= r.first && x.end - now <= CLOSING_MS && x.left * 60000 <= x.end - now + PART_SPARE_MS &&
-      (Math.max(r.left, TRY_MIN) + x.left) * 60000 > x.end - now && !costs(x, r, now);
+    return x.first >= r.first && x.end - now <= CLOSING_MS && x.pack.some((c) => c.started && c.left * 60000 <= c.end - now + PART_SPARE_MS &&
+      (Math.max(r.left, TRY_MIN) + c.left) * 60000 > c.end - now && !costs(c, r, now));
   }
+
+  // Entre campagnes reservees d'un meme jeu : la fin la plus proche ; a fin egale, celles qu'on peut finir,
+  // et la plus courte d'abord, pour en finir le plus possible (vu le 28/12/2026, World of Tanks : quatre
+  // fermaient a 17 h, la plus longue d'abord). Pas pour les campagnes ouvertes a toutes les chaines :
+  // elles avancent ensemble.
+  function shortFirst(a, b) { return a.end - b.end || Number(a.part) - Number(b.part) || a.left - b.left; }
 
   // Le premier a farmer parmi list, deja dans l'ordre choisi.
   function best(list, now) {
@@ -234,6 +244,7 @@
       // Une campagne qu'on ne peut plus finir ne passe pas devant une autre qu'elle ferait perdre.
       const can = free.filter((x) => !retryOf(x));
       const late = (x) => x.part && can.some((y) => !y.part && costs(x, y, now));
+      const lateLast = (a, b) => Number(late(a)) - Number(late(b));
       const ready = [...can.filter((x) => !late(x)), ...can.filter(late)];
       // Une campagne reservee passe avant celles ouvertes a toutes les chaines du jeu, tant qu'elles ont le
       // temps d'etre finies apres elle : son streamer n'est en direct que quelques heures.
@@ -243,11 +254,15 @@
       const triedAt = (x) => Number(U.own(f.firstAt, x.id)) || 0;
       const sides = !everyone.length || now - (f.sideAt || 0) < SIDE_MS ? [] : ready
         .filter((r) => reserved(r) && now - triedAt(r) >= SIDE_EACH_MS && everyone.every((x) => (x.left + r.left) * 60000 + SIDE_SPARE_MS <= x.end - now))
-        .sort((a, b) => triedAt(a) - triedAt(b));
-      const c = cur || sides[0] || everyone[0] || ready[0] || free[0] || fit[0] || todo[0];
+        .sort((a, b) => triedAt(a) - triedAt(b) || lateLast(a, b) || shortFirst(a, b));
+      // Sans campagne ouverte a tous, ready n'a que des reservees.
+      const own = [...ready].sort((a, b) => lateLast(a, b) || shortFirst(a, b));
+      const c = cur || sides[0] || everyone[0] || own[0] || free[0] || fit[0] || todo[0];
       // Le rang du jeu parmi les autres suit sa campagne la plus pressee, pas celle qui passe devant.
       row.due = Math.min(c.end, ...ready.map((x) => x.end));
       row.side = !cur && c === sides[0];
+      const mates = cur ? (reserved(cur) ? ready.filter(reserved) : []) : row.side ? sides : everyone.length ? [] : own;
+      row.pack = [c, ...mates.filter((x) => x !== c && x.end === c.end && !late(x))];
       Object.assign(row, { id: c.id, campaign: c.name, end: c.end, left: c.left, chans: c.chans, part: c.part, started: c.started });
       if (isCur) {
         // Celles qui peuvent interrompre la campagne en cours du meme jeu.
