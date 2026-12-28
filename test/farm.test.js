@@ -50,6 +50,39 @@ const two = [c('x', 'Rust', 9, [60], 'Noel'), c('y', 'Rust', 99, [300], 'Hiver')
   // Reservee d'abord, sauf si la campagne ouverte a tous n'aurait plus le temps apres.
   const all = c('g', 'Rust', 10, [60]); const one = (o) => ({ ...c('s', 'Rust', 90, [120]), chans: ['un'], ...o });
   assert.strictEqual(r({}, [all, one()]).id, 's'); assert.strictEqual(r({}, [{ ...all, end: now + 2.5 * H }, one()]).id, 'g'); assert.strictEqual(r({ none: { s: now } }, [all, one()]).id, 'g');
+  // Reservees qui ferment ensemble : la plus courte d'abord. Une fin plus proche passe toujours avant.
+  {
+    const R = (id, h, m) => ({ ...c(id, 'Rust', h, [m]), chans: [id] });
+    const four = [R('nm', 1.3, 50), R('cc', 1.3, 6), R('mc', 1.3, 19), R('sm', 1.3, 42)];
+    assert.strictEqual(r({}, four).id, 'cc'); assert.strictEqual(r({ none: { cc: now } }, four).id, 'mc', 'personne en direct : la suivante');
+    assert.strictEqual(r({}, [R('nm', 1.3, 50), R('cc', 2, 6)]).id, 'nm', 'fin plus proche');
+    assert.strictEqual(r({ cur: { key: 'rust', id: 'nm' } }, four).id, 'nm', 'celle en cours est gardee');
+    // Campagne ouverte a tous en plus : meme ordre, sauf celles deja essayees, qui attendent leur tour.
+    const more = [all, R('l', 90, 120), R('k', 90, 30)];
+    assert.strictEqual(r({}, more).id, 'k'); assert.strictEqual(r({ firstAt: { k: now - H } }, more).id, 'l');
+    // Ouvertes a toutes les chaines : l'ordre ne change pas.
+    assert.strictEqual(r({}, [c('p', 'Rust', 9, [120]), c('q', 'Rust', 9, [30])]).id, 'p');
+    // Celle qu'on ne peut plus finir reste derriere une autre qu'elle ferait perdre, meme plus courte.
+    assert.strictEqual(r({}, [{ ...c('v', 'Rust', 2, [40, 300], 'V'), chans: ['v'] }, R('w', 2, 60)]).id, 'w');
+    const V = { ...c('v', 'Rust', 1.5, [40, 300], 'V'), chans: ['v'] };
+    assert.strictEqual(r({}, [c('g', 'Rust', 50, [60]), V, R('w', 1.5, 60)]).id, 'w', 'meme a cote d une campagne ouverte a tous');
+    assert.strictEqual(r({}, [V, R('w', 2, 60)]).id, 'w', 'meme si elle ferme plus tot'); assert.strictEqual(r({}, [c('g', 'Rust', 50, [60]), V, R('w', 2, 60)]).id, 'w');
+    // A fin egale, celle qu'on peut finir passe avant le prochain palier d'une autre, meme plus proche.
+    assert.strictEqual(r({}, [{ ...c('v', 'Rust', 130 / 60, [20, 134, 400], 'V'), chans: ['v'] }, R('w', 130 / 60, 60)]).id, 'w');
+    // La plus courte est choisie, mais une autre du jeu, commencee, ferme : le jeu passe quand meme devant.
+    const S = { ...R('s', 1, 360), name: 'S' };
+    const pal = (extra, on = true) => F.plan({ settings: { games: ['Palia', 'Rust'], gamesOrder: 'manual' }, campaigns: [c('p', 'Palia', 40, [200]), ...extra], farm: { cur: { key: 'palia', id: 'p' } }, stats: { inProgress: on ? [{ game: 'Rust', campaign: 'S', percent: 86, remainingMin: 50 }] : [] } }, now).urgent.map((x) => [x.id, x.closing]);
+    assert.deepStrictEqual(pal([S]), [['s', true]]); assert.deepStrictEqual(pal([S, R('f', 1, 10)]), [['f', true]]); assert.deepStrictEqual(pal([S, R('f', 1, 10)], false), [], 'aucune commencee'); assert.deepStrictEqual(pal([{ ...S, end: now + 3 * H }, R('f', 1, 10)]), [], 'pas la meme heure');
+    // Un autre jeu, qui ne peut plus etre fini, n'en fait pas perdre une en se fiant a la plus courte.
+    const sp = (l) => F.plan({ settings: { games: ['Palia', 'Rust'], gamesOrder: 'manual' }, campaigns: [c('p', 'Palia', 2, [20, 300]), ...l], farm: {} }, now).next.id;
+    assert.strictEqual(sp([R('f', 2, 6)]), 'p'); assert.strictEqual(sp([R('f', 2, 6), R('e', 2, 70)]), 'f');
+  }
+  // La campagne qui ferme ne prend pas la place si une reservee de l'autre jeu y perdrait, meme cachee derriere une plus courte.
+  {
+    const R = (id, g, h, m) => ({ ...c(id, g, h, [m], id), chans: [id] });
+    const q = (l) => F.plan({ settings: { games: ['Palia', 'Rust'], gamesOrder: 'manual' }, campaigns: [R('s', 'Rust', 1, 50), ...l], farm: {}, stats: { inProgress: [{ game: 'Rust', campaign: 's', percent: 80, remainingMin: 40 }] } }, now).next.id;
+    assert.strictEqual(q([R('a', 'Palia', 4, 10)]), 's'); assert.strictEqual(q([R('a', 'Palia', 4, 10), R('b', 'Palia', 4, 180)]), 'a');
+  }
   const urg = (l, farm = {}, id = 'g') => F.plan({ settings: { games: ['Rust'] }, campaigns: l, farm: { cur: { key: 'rust', id }, ...farm } }, now).urgent.map((x) => x.id);
   assert.deepStrictEqual(urg([all, one()]), ['s']); assert.deepStrictEqual(urg([{ ...all, end: now + 2.5 * H }, one()]), []); assert.deepStrictEqual(urg([all, one()], { none: { s: now } }), []);
   assert.deepStrictEqual(urg([all, one(), one({ id: 's2' })], {}, 's'), [], 'une reservee n en interrompt pas une autre');
