@@ -56,7 +56,7 @@ Grace a la cle d'ID epinglee dans le manifest, le stockage (compteurs, historiqu
 - **Publication** : une version par jour au plus, vers 19 h (heure de Paris), par `.github/workflows/publication.yml`. Chaque version a ses notes dans `docs/notes/<version>.md` ; celles sorties depuis la derniere publication sont reunies. Tout de suite, ou pour un essai : onglet Actions, "Publication du soir", "Run workflow". Pour suspendre : `gh workflow disable publication.yml`.
 - **Tests** (16 suites Node, sans dependance) : `node --test test/*.test.js`. GitHub les lance a chaque push (`.github/workflows/tests.yml`).
 - **Permissions** : stockage, notifications, alarmes, telechargements (sauvegarde et mise a jour) et l'acces a `www.twitch.tv`. Rien d'autre : ni la liste de tes autres onglets, ni un autre site.
-- **Verification dans le vrai Chrome** (sans dependance, Google Chrome stable requis) : `node tools/verifier.js` rend chaque onglet du popup en FR et EN et cherche les debordements et erreurs ; `--live` lance un vrai stream twitch.tv (lecture, mise en sourdine en arriere-plan, chaine hors ligne) ; `--popup-reel` ouvre le vrai popup de la barre d'outils. Captures et rapport dans `tools/verif/<date>/` (non versionne).
+- **Verification dans le vrai Chrome** (sans dependance, Google Chrome stable requis) : `node tools/verifier.js` rend chaque onglet du popup en FR et EN et cherche les debordements et erreurs ; `--live` lance un vrai stream twitch.tv (lecture, mise en sourdine en arriere-plan, chaine hors ligne) ; `--popup-reel` ouvre le vrai popup de la barre d'outils. Captures et rapport dans `tools/verif/<date>/` (non versionne). GitHub la lance aussi a chaque push (captures dans l'execution, 7 jours).
 
 ## Licence
 
