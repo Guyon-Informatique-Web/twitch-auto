@@ -222,19 +222,21 @@
   function asideCamps(k, list, now) {
     return (list || []).filter((c) => c.start <= now && c.end > now && (reserved(c) ? c.id === k : key(c.game) === k));
   }
-  // Deux campagnes du meme nom pour un jeu : l'inventaire ne dit pas laquelle avance, on ne s'y fie pas.
-  function asideDrops(c, list, stats) {
-    const twin = (list || []).some((x) => x.id !== c.id && key(x.game) === key(c.game) && key(x.name) === key(c.name));
-    return twin ? [] : dropsOf(c, list, stats);
+  // Deux campagnes du meme nom pour un jeu (vu le 29/12/2026 : Tarkov, une ouverte et une reservee) :
+  // l'inventaire ne dit pas a laquelle est un drop, sauf par sa duree, si une seule des deux l'a encore a gagner.
+  function asideDrops(c, list, stats, earned, now) {
+    const twins = (list || []).filter((x) => x.id !== c.id && x.start <= now && x.end > now && key(x.game) === key(c.game) && key(x.name) === key(c.name));
+    const has = (x, d) => (toEarn(x, earned) || x.mins).some((m) => Math.round(m * (1 - d.percent / 100)) === d.remainingMin);
+    return dropsOf(c, list, stats).filter((d) => !twins.length || (has(c, d) && !twins.some((x) => has(x, d))));
   }
-  function asideState(c, list, stats, earned) {
-    const drops = asideDrops(c, list, stats);
+  function asideState(c, list, stats, earned, now) {
+    const drops = asideDrops(c, list, stats, earned, now);
     const todo = toEarn(c, earned);
     return { n: drops.length, sum: drops.reduce((x, d) => x + (Number(d.percent) || 0), 0), todo: todo ? todo.length : null };
   }
   function asideNote(k, n, list, stats, earned, now) {
     const was = {};
-    asideCamps(k, list, now).forEach((c) => { was[c.id] = asideState(c, list, stats, earned); });
+    asideCamps(k, list, now).forEach((c) => { was[c.id] = asideState(c, list, stats, earned, now); });
     return { until: now + ASIDE_MS, why: 'stuck', at: now, n, was };
   }
   // Fin de cette mise de cote, revue chaque minute. 0 : ca avance quand meme (un pourcentage monte, ou une
@@ -244,7 +246,7 @@
     const camps = asideCamps(k, list, now);
     const moved = camps.some((c) => {
       const was = U.own(a.was, c.id);
-      const is = asideState(c, list, stats, earned);
+      const is = asideState(c, list, stats, earned, now);
       if (was && ((is.n === was.n && is.sum > was.sum) || (is.todo != null && was.todo != null && is.todo < was.todo))) return true;
       // Drops apparus ou disparus : rien de prouve, mais c'est d'ici que la hausse suivante se mesure.
       if (!was || is.n !== was.n) a.was = { ...a.was, [c.id]: { ...is, todo: is.todo == null && was ? was.todo : is.todo } };
@@ -255,7 +257,7 @@
     const wait = ASIDE_SOON[a.n || 0];
     if (!wait) return a.until;
     const fits = (min, from, c) => from + min * 60000 + PART_SPARE_MS <= c.end;
-    const lost = camps.some((c) => asideDrops(c, list, stats).some((d) => d.percent > 0 && typeof d.remainingMin === 'number' &&
+    const lost = camps.some((c) => asideDrops(c, list, stats, earned, now).some((d) => d.percent > 0 && typeof d.remainingMin === 'number' &&
       !fits(d.remainingMin, at + ASIDE_MS, c) && fits(d.remainingMin, Math.max(now, at + wait), c)));
     return lost ? Math.min(a.until, at + wait) : a.until;
   }
