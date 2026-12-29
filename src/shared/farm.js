@@ -85,16 +85,23 @@
     return { games, gamesFirst: games.filter((g) => first.has(key(g))), gamesOrder: s && s.gamesOrder === 'manual' ? 'manual' : 'end' };
   }
 
+  // Jeux bloques : ni ajoutes tout seuls, ni proposes, ni pris par "Tout ajouter". Un jeu suivi n'est
+  // jamais bloque : l'ajouter a la main le debloque.
+  function blockedGames(s) {
+    const mine = new Set(sanitizeGames(s && s.games).map(key));
+    return sanitizeGames(s && s.gamesBlocked).filter((g) => !mine.has(key(g)));
+  }
+
   // Nouveaux jeux a suivre tout seul (settings.gamesAuto) : ceux dont une campagne est ouverte et qui n'ont
   // pas encore ete vus depuis l'activation. offered : { ready, keys } cles deja vues ; pas ready : premiere
   // lecture, on note sans rien ajouter. Un jeu retire de la liste y reste, il ne revient donc pas.
-  function autoGames(games, list, offered, now) {
+  function autoGames(s, list, offered, now) {
     const open = new Map();
     (list || []).forEach((c) => { const k = key(c.game); if (c.start <= now && c.end > now && !open.has(k)) open.set(k, c.game); });
     if (!open.size) return { add: [], offered };
     const { ready = false, keys: seen = [] } = offered || {};
     const known = new Set(seen);
-    const mine = new Set(sanitizeGames(games).map(key));
+    const mine = new Set([...sanitizeGames(s.games), ...blockedGames(s)].map(key));
     const add = !ready ? [] : [...open].filter(([k]) => !known.has(k) && !mine.has(k)).map(([, game]) => game);
     return { add, offered: { ready: true, keys: [...new Set([...known, ...open.keys()])] } };
   }
@@ -363,7 +370,7 @@
     return url + (chans && chans.length ? `&tachan=${chans.join(',')}` : skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
   }
 
-  const api = { key, reserved, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, autoGames, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, offlineWait, plan, searchUrl, bulkLeft, freshLeft, UNDO_MS, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
+  const api = { key, reserved, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, blockedGames, autoGames, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, offlineWait, plan, searchUrl, bulkLeft, freshLeft, UNDO_MS, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAFarm = api;
 })(typeof self !== 'undefined' ? self : this);

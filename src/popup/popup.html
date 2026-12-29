@@ -106,6 +106,7 @@
       </form>
       <ul id="game-list" class="found" role="listbox" data-i18n-aria="games.found" hidden></ul>
       <p id="game-msg" class="fine err" role="status"></p>
+      <div class="note"><span id="game-note" class="fine" role="status"></span><button id="game-note-act" class="add" type="button" data-fk="note" hidden></button></div>
       <div id="game-sug"></div>
       <div id="game-read"></div>
       <label id="game-auto" class="feature farm-switch game-auto" hidden>
@@ -113,6 +114,11 @@
         <span class="mini"><input type="checkbox" id="games-auto"><i></i></span>
         <small data-i18n="games.autoAddDesc"></small>
       </label>
+      <details id="game-blocked" class="blocked" hidden>
+        <summary></summary>
+        <p class="fine" data-i18n="games.blockedHint"></p>
+        <ul></ul>
+      </details>
       <div id="game-order" class="order" role="group" data-i18n-aria="games.order" hidden>
         <span class="fine" data-i18n="games.order">Ordre de passage</span>
         <button class="add" type="button" data-order="end" data-i18n="games.orderEnd">Finit le plus tôt</button>

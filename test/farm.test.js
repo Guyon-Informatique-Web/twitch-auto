@@ -20,13 +20,16 @@ assert.deepStrictEqual(F.sanitizeGames([' Rust ', 'rust', '', '!!', 3, null, 'Pa
 {
   const c = (game, start = 0, end = 100) => ({ id: game, game, name: 'C', start, end, mins: [60] });
   const list = [c('Rust'), c('Palia'), c('Chess'), c('Plus tard', 60), c('Fini', 0, 40), c('RUST')];
-  assert.deepStrictEqual(F.autoGames(['Rust'], list, null, 50), { add: [], offered: { ready: true, keys: ['rust', 'palia', 'chess'] } }, 'premiere lecture : rien a ajouter');
+  assert.deepStrictEqual(F.autoGames({ games: ['Rust'] }, list, null, 50), { add: [], offered: { ready: true, keys: ['rust', 'palia', 'chess'] } }, 'premiere lecture : rien a ajouter');
   const seen = (...keys) => ({ ready: true, keys });
-  assert.deepStrictEqual(F.autoGames([], list, { ready: false, keys: ['retire'] }, 50), { add: [], offered: seen('retire', 'rust', 'palia', 'chess') }, 'retire avant la premiere lecture : garde');
-  assert.deepStrictEqual(F.autoGames(['Rust'], list, seen('rust', 'palia'), 50), { add: ['Chess'], offered: seen('rust', 'palia', 'chess') });
-  assert.deepStrictEqual(F.autoGames(['Rust', 'chess'], list, seen('palia'), 50).add, [], 'deja suivis');
-  assert.deepStrictEqual(F.autoGames(['Rust'], list, seen('rust', 'palia', 'chess'), 70).add, ['Plus tard'], 'sa campagne vient d ouvrir');
-  assert.deepStrictEqual(F.autoGames([], [], null, 50), { add: [], offered: null }, 'page vide : pas une premiere lecture');
+  assert.deepStrictEqual(F.autoGames({}, list, { ready: false, keys: ['retire'] }, 50), { add: [], offered: seen('retire', 'rust', 'palia', 'chess') }, 'retire avant la premiere lecture : garde');
+  assert.deepStrictEqual(F.autoGames({ games: ['Rust'] }, list, seen('rust', 'palia'), 50), { add: ['Chess'], offered: seen('rust', 'palia', 'chess') });
+  assert.deepStrictEqual(F.autoGames({ games: ['Rust', 'chess'] }, list, seen('palia'), 50).add, [], 'deja suivis');
+  assert.deepStrictEqual(F.autoGames({ games: ['Rust'] }, list, seen('rust', 'palia', 'chess'), 70).add, ['Plus tard'], 'sa campagne vient d ouvrir');
+  assert.deepStrictEqual(F.autoGames({}, [], null, 50), { add: [], offered: null }, 'page vide : pas une premiere lecture');
+  assert.deepStrictEqual(F.autoGames({ games: ['Rust'], gamesBlocked: ['CHESS', 'rust'] }, list, seen(), 50).add, ['Palia'], 'bloque : jamais ajoute');
+  assert.deepStrictEqual(F.blockedGames({ games: ['Rust'], gamesBlocked: ['CHESS', 'rust', 'chess', 4, ''] }), ['CHESS'], 'un jeu suivi n est pas bloque');
+  for (const s of [null, {}, { gamesBlocked: 'x' }]) assert.deepStrictEqual(F.blockedGames(s), []);
 }
 // Ce qui peut encore etre retire d'un clic.
 {

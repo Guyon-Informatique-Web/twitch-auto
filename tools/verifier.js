@@ -445,7 +445,7 @@ async function etapePopup(nav, sortie) {
     for (const [etat, def] of Object.entries(etats)) {
       await nav.eval(pop.sid, expressionSeed({
         donnees: { ...def.donnees, games: undefined },
-        reglages: { lang, autoFarm: etat !== 'vide', games: def.donnees.games, gamesFirst: etat === 'vide' ? [] : def.donnees.games.slice(1, 2), gamesOrder: etat === 'noms-longs' || etat === 'longue-liste' ? 'manual' : 'end', autoSwitch: false, autoSwitchUrl: '', historyTtlMin: 0, enabled: true },
+        reglages: { lang, autoFarm: etat !== 'vide', gamesBlocked: etat === 'vide' ? [] : BLOQUES, games: def.donnees.games, gamesFirst: etat === 'vide' ? [] : def.donnees.games.slice(1, 2), gamesOrder: etat === 'noms-longs' || etat === 'longue-liste' ? 'manual' : 'end', autoSwitch: false, autoSwitchUrl: '', historyTtlMin: 0, enabled: true },
         retirer: ['lastError', 'update']
       }));
       nav.erreursConsole(pop.sid);
@@ -459,6 +459,7 @@ async function etapePopup(nav, sortie) {
         const nom = `popup ${lang}/${etat}/${onglet}`;
         try {
           await nav.eval(pop.sid, `document.querySelector('.tab[data-tab="${onglet}"]').click(), true`);
+          if (onglet === 'games') await nav.eval(pop.sid, `document.getElementById('game-blocked').open = true`);
           await sleep(500);
           const sonde = await nav.eval(pop.sid, SONDE);
           if (onglet === 'games' && def.donnees.farm.cur) controle(`${nom} : carte "En ce moment" affichee`, await nav.eval(pop.sid, `!document.getElementById('farm-now').hidden && document.getElementById('farm-now').textContent.includes('Tarkov')`));
@@ -483,8 +484,9 @@ async function etapePopup(nav, sortie) {
 }
 
 // Ajout de jeux, a la souris : plusieurs a la suite dans la liste, tous d'un coup, puis annulation.
+const BLOQUES = ['Tetris', 'Warhammer 40,000: Inquisitor - Prophecy Definitive Edition', 'Unjeudontlenomestecritsansaucunespaceetquidepasselalargeur'];
 async function etapeAjout(nav, pop, donnees, sortie) {
-  await nav.eval(pop.sid, expressionSeed({ donnees: { ...donnees, games: undefined, farm: {} }, reglages: { lang: 'fr', autoFarm: true, games: donnees.games, gamesFirst: [], gamesOrder: 'manual', enabled: true }, retirer: ['gamesBulk'] }));
+  await nav.eval(pop.sid, expressionSeed({ donnees: { ...donnees, games: undefined, farm: {} }, reglages: { lang: 'fr', autoFarm: true, gamesBlocked: [], games: donnees.games, gamesFirst: [], gamesOrder: 'manual', enabled: true }, retirer: ['gamesBulk'] }));
   await nav.eval(pop.sid, 'location.reload(), true');
   await sleep(900);
   await nav.eval(pop.sid, `document.querySelector('.tab[data-tab="games"]').click(), true`);
@@ -539,6 +541,44 @@ async function etapeAjout(nav, pop, donnees, sortie) {
   controle('nouveaux jeux : retires, et notes comme vus', (await suivis()).length === l.length && (await lire('gamesOffered')).keys.includes('nouveaua'));
   await cliquer(`document.querySelector('#game-auto .mini')`);
   controle('nouveaux jeux : coupe', (await lire('settings')).gamesAuto === false && await lire('gamesOffered') === null);
+  // Jeux bloques : depuis la liste a parcourir, au clavier, ou apres avoir retire un jeu ; debloques d'un clic.
+  const bloques = async () => (await lire('settings')).gamesBlocked || [];
+  const noms = () => nav.eval(pop.sid, `[...document.querySelectorAll('#game-list li')].map((x) => x.firstChild.firstChild.textContent)`);
+  await cliquer(bouton('seeAll'));
+  const libres = await noms();
+  await cliquer(`document.querySelectorAll('#game-list li')[5].querySelector('button')`, 2);
+  controle('bloquer : la liste reste ouverte, un double-clic ne bloque qu\'un jeu', (await bloques()).join() === libres[5] && (await noms()).length === libres.length - 1 && !(await suivis()).includes(libres[5]));
+  await nav.capturer(pop.sid, path.join(sortie, 'bloquer-1-liste.png'), { pleineHauteur: false });
+  for (const [key, code] of [['ArrowDown', 40], ['Delete', 46]]) { for (const type of ['keyDown', 'keyUp']) await nav.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code }, pop.sid); await sleep(300); }
+  controle('bloquer : touche Suppr sur la ligne choisie', (await bloques()).join() === [libres[5], libres[0]].join(), (await bloques()).join(' | '));
+  const parti = (await suivis())[0];
+  await cliquer(`document.querySelector('.game [data-fk^="rm:"]')`);
+  const retire = await nav.eval(pop.sid, `document.querySelector('.note').textContent`);
+  await nav.capturer(pop.sid, path.join(sortie, 'bloquer-2-retire.png'), { pleineHauteur: false });
+  await cliquer(bouton('note'));
+  controle('bloquer : propose apres avoir retire un jeu', retire.includes('Bloquer') && (await bloques()).length === 3 && !(await suivis()).includes((await bloques())[2]), `${parti} : ${retire}`);
+  await cliquer(bouton('note'));
+  controle('bloquer : annulation tout de suite', (await bloques()).length === 2);
+  await cliquer(bouton('addAll'));
+  controle('bloquer : "Tout ajouter" les laisse', (await suivis()).length > 100 && !(await suivis()).some((g) => [libres[5], libres[0]].includes(g)));
+  await cliquer(bouton('bulkUndo'));
+  await cliquer(`document.querySelector('#game-blocked summary')`);
+  await nav.eval(pop.sid, `document.querySelector('#game-blocked').scrollIntoView({ block: 'center' }), true`);
+  await nav.capturer(pop.sid, path.join(sortie, 'bloquer-3-bloques.png'), { pleineHauteur: false });
+  await nav.eval(pop.sid, `chrome.storage.local.set({ gamesOffered: { ready: true, keys: ['rust', TAFarm.key(${JSON.stringify(libres[5])})] } }).then(() => true)`);
+  await cliquer(`[...document.querySelectorAll('#game-blocked li')].find((x) => x.firstChild.textContent === ${JSON.stringify(libres[5])}).querySelector('button')`);
+  controle('debloquer : il peut de nouveau etre ajoute tout seul', (await bloques()).join() === libres[0] && (await lire('gamesOffered')).keys.join() === 'rust');
+  await cliquer(bouton('note'));
+  controle('debloquer : ajoute dans la foulee', (await suivis()).at(-1) === libres[5]);
+  // Trouve en tapant son nom : le choisir l'ajoute et le debloque.
+  await nav.eval(pop.sid, `(() => { const i = document.getElementById('game-input'); i.focus(); i.value = ${JSON.stringify(libres[0])}; i.dispatchEvent(new Event('input')); return true; })()`);
+  const dit = await nav.eval(pop.sid, `document.querySelector('#game-list li').textContent`);
+  await cliquer(`document.querySelector('#game-list li')`);
+  controle('debloquer : en l\'ajoutant a la main', dit.includes('débloque') && (await suivis()).at(-1) === libres[0] && !(await bloques()).length, dit);
+  // Sauvegarde d'avant la 1.20 : elle ne vide pas la liste des jeux bloques.
+  await nav.eval(pop.sid, `chrome.storage.local.get('settings').then(({ settings }) => chrome.storage.local.set({ settings: { ...settings, gamesBlocked: ['Chess', 'Tetris'] } })).then(() => applyImport({ settings: { games: ['Tetris', 'Rust'] } })).then(() => true)`);
+  await sleep(400);
+  controle('bloquer : garde par l\'import d\'une ancienne sauvegarde', (await bloques()).join() === 'Chess' && (await suivis()).join() === 'Tetris,Rust', (await bloques()).join());
   const erreurs = nav.erreursConsole(pop.sid);
   controle('ajout : aucune erreur console', erreurs.length === 0, erreurs.join(' | '));
 }
