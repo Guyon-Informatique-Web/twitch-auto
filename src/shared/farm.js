@@ -18,6 +18,8 @@
   const PART_SPARE_MS = 5 * 60 * 1000;         // marge pour gagner une derniere recompense : trouver une chaine, releve en retard
   const TRY_MIN = 30;                          // minutes que prend au moins l'essai d'un jeu ou rien n'avance
   const CLOSING_MS = 4 * 60 * 60 * 1000;       // une campagne commencee qui ferme dans ce delai n'est plus interrompue si elle y perdait
+  const ASIDE_MS = 12 * 60 * 60 * 1000;        // jeu ou rien n'avance : nouvel essai au-dela
+  const ASIDE_SOON = [60 * 60 * 1000, 3 * 60 * 60 * 1000];   // un drop commence serait perdu : 1 h, puis 3 h, puis 12 h
   const LIST_TTL_MS = 3 * 60 * 60 * 1000;      // la liste des campagnes est relue au-dela
   const LIST_FIRST_TTL_MS = 60 * 60 * 1000;    // idem avec un jeu prioritaire : sa campagne peut ne durer qu'une nuit
 
@@ -121,12 +123,14 @@
     return [...new Set(recent.sort((a, b) => b.at - a.at).map((x) => mine.get(key(x.game))))];
   }
 
-  // Deplace un jeu d'un cran parmi ceux de meme priorite (les prioritaires restent devant).
+  // Deplace un jeu d'un cran (step -1 ou 1), ou tout en haut (step 'top'), parmi ceux de meme priorite :
+  // les prioritaires restent devant.
   function moveGame(s, k, step) {
     const { games, gamesFirst } = sanitizeFarm(s);
     const first = new Set(gamesFirst.map(key));
     const group = games.filter((g) => first.has(key(g)) === first.has(k));
     const i = group.findIndex((g) => key(g) === k);
+    if (step === 'top') return i > 0 ? [...games.filter((g) => first.has(key(g)) !== first.has(k)), group[i], ...group.filter((g) => g !== group[i])] : games;
     if (i < 0 || !group[i + step]) return games;
     const a = games.indexOf(group[i]); const b = games.indexOf(group[i + step]);
     [games[a], games[b]] = [games[b], games[a]];
@@ -208,6 +212,42 @@
     const drops = dropsOf(c, campaigns, stats);
     const least = (d) => d.remainingMin - (d.percent < 100 ? d.remainingMin / (100 - d.percent) : 0);
     return drops.length > 0 && drops.every((d) => typeof d.remainingMin === 'number' && least(d) * 60000 > c.end - now + PART_SPARE_MS);
+  }
+
+  // Mise de cote "rien n'avance" (k : le jeu, ou l'identifiant d'une campagne reservee) : les campagnes
+  // concernees, et ou elles en sont. n : combien de fois de suite.
+  function asideCamps(k, list, now) {
+    return (list || []).filter((c) => c.start <= now && c.end > now && (reserved(c) ? c.id === k : key(c.game) === k));
+  }
+  function asideState(c, list, stats, earned) {
+    const drops = dropsOf(c, list, stats);
+    const todo = toEarn(c, earned);
+    return { n: drops.length, sum: drops.reduce((x, d) => x + (Number(d.percent) || 0), 0), todo: todo ? todo.length : null };
+  }
+  function asideNote(k, n, list, stats, earned, now) {
+    const was = {};
+    asideCamps(k, list, now).forEach((c) => { was[c.id] = asideState(c, list, stats, earned); });
+    return { until: now + ASIDE_MS, why: 'stuck', at: now, n, was };
+  }
+  // Fin de cette mise de cote, revue chaque minute. 0 : ca avance quand meme (un pourcentage monte, ou une
+  // recompense est obtenue), elle est levee. Plus tot que prevu si attendre ferait perdre un drop commence
+  // (vu le 29/12/2026 : Escape from Tarkov mis de cote 12 h avec un drop a 89 %, campagne fermee 3 h apres).
+  function asideUntil(a, k, list, stats, earned, now) {
+    const camps = asideCamps(k, list, now);
+    const moved = camps.some((c) => {
+      const was = U.own(a.was, c.id);
+      if (!was) return false;
+      const is = asideState(c, list, stats, earned);
+      return (is.n === was.n && is.sum > was.sum) || (is.todo != null && was.todo != null && is.todo < was.todo);
+    });
+    if (moved) return 0;
+    const at = a.at || a.until - ASIDE_MS;   // sans date : note par une version d'avant la 1.21
+    const wait = ASIDE_SOON[a.n || 0];
+    if (!wait) return a.until;
+    const fits = (min, from, c) => from + min * 60000 + PART_SPARE_MS <= c.end;
+    const lost = camps.some((c) => dropsOf(c, list, stats).some((d) => d.percent > 0 && typeof d.remainingMin === 'number' &&
+      !fits(d.remainingMin, at + ASIDE_MS, c) && fits(d.remainingMin, Math.max(now, at + wait), c)));
+    return lost ? Math.min(a.until, at + wait) : a.until;
   }
 
   // Delai avant de rechercher a nouveau un jeu (sa cle) sans personne en direct. Avec beaucoup de jeux hors
@@ -370,7 +410,7 @@
     return url + (chans && chans.length ? `&tachan=${chans.join(',')}` : skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
   }
 
-  const api = { key, reserved, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, blockedGames, autoGames, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, offlineWait, plan, searchUrl, bulkLeft, freshLeft, UNDO_MS, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
+  const api = { key, reserved, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, blockedGames, autoGames, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, asideNote, asideUntil, ASIDE_MS, offlineWait, plan, searchUrl, bulkLeft, freshLeft, UNDO_MS, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAFarm = api;
 })(typeof self !== 'undefined' ? self : this);

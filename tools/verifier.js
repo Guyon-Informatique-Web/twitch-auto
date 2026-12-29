@@ -541,6 +541,18 @@ async function etapeAjout(nav, pop, donnees, sortie) {
   controle('nouveaux jeux : retires, et notes comme vus', (await suivis()).length === l.length && (await lire('gamesOffered')).keys.includes('nouveaua'));
   await cliquer(`document.querySelector('#game-auto .mini')`);
   controle('nouveaux jeux : coupe', (await lire('settings')).gamesAuto === false && await lire('gamesOffered') === null);
+  // Tout en haut, a partir du troisieme ; la page ne bouge pas, un double-clic ne monte qu'un jeu.
+  const rang = async () => nav.eval(pop.sid, `[...document.querySelectorAll('.game b')].map((x) => x.textContent)`);
+  const avantHaut = await rang(); const fkHaut = `top:${await nav.eval(pop.sid, `TAFarm.key(document.querySelectorAll('.game b')[9].textContent)`)}`;
+  const premier = await nav.eval(pop.sid, `[...document.querySelectorAll('.game')].filter((x) => x.querySelector('.star').getAttribute('aria-pressed') === 'true').length`);
+  await nav.eval(pop.sid, `${bouton(fkHaut)}.scrollIntoView({ block: 'center' }), true`);
+  await nav.capturer(pop.sid, path.join(sortie, 'haut-1.png'), { pleineHauteur: false });
+  const hautY = () => nav.eval(pop.sid, `document.querySelectorAll('.game')[9].getBoundingClientRect().top`);
+  const y0 = await hautY(); await cliquer(bouton(fkHaut), 2); const y1 = await hautY();
+  const apresHaut = await rang();
+  controle('tout en haut : le jeu passe devant ceux de meme priorite, les autres gardent leur ordre', apresHaut[premier] === avantHaut[9] && apresHaut.filter((x) => x !== avantHaut[9]).join() === avantHaut.filter((x) => x !== avantHaut[9]).join(), apresHaut.slice(0, 4).join(' | '));
+  controle('tout en haut : la page ne saute pas', Math.abs(y1 - y0) < 40 && await nav.eval(pop.sid, `document.activeElement.dataset.fk.startsWith('games.up:')`), `${y0} -> ${y1}`);
+  controle('tout en haut : pas sur les deux premiers', await nav.eval(pop.sid, `[...document.querySelectorAll('.game')].slice(${premier}, ${premier} + 3).map((x) => !!x.querySelector('[data-fk^="top:"]')).join()`) === 'false,false,true');
   // Jeux bloques : depuis la liste a parcourir, au clavier, ou apres avoir retire un jeu ; debloques d'un clic.
   const bloques = async () => (await lire('settings')).gamesBlocked || [];
   const noms = () => nav.eval(pop.sid, `[...document.querySelectorAll('#game-list li')].map((x) => x.firstChild.firstChild.textContent)`);

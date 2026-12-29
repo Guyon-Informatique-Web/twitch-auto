@@ -1,10 +1,12 @@
-// Tracker : heartbeat 60s par onglet (temps de visionnage + onglets actifs)
+// Tracker : battement par onglet, chaque minute ou toutes les deux en arriere-plan (temps de visionnage + onglets actifs)
 // et snapshot des drops EN COURS sur la page inventaire (nom + pourcentage). Best-effort.
 window.TA = window.TA || {};
 TA.modules = TA.modules || {};
 TA.modules.tracker = (function () {
   const BEAT_MS = 60 * 1000;
+  const BEAT_MAX_S = 120;      // meme borne que le service worker
   let beatTimer = null;
+  let last = null;             // battement precedent, si la video jouait : { at, channel, gameSlug }
   let progressTimer = null;
 
   function send(msg) {
@@ -27,7 +29,15 @@ TA.modules.tracker = (function () {
     const playing = isPlaying();
     // Le jeu accompagne le battement : le temps de lecture est aussi compte PAR JEU.
     const gameSlug = playing ? TA.dom.currentGameSlug() : '';
-    send({ type: 'watch', channel, seconds: playing ? Math.round(BEAT_MS / 1000) : 0, gameSlug });
+    // Vu le 29/12/2026 : Chrome ne reveille un onglet de fond muet qu'une fois par minute, et le minuteur
+    // d'une minute, en retard de quelques millisecondes, attendait le reveil d'apres. Un battement toutes
+    // les deux minutes, compte pour une seule : la moitie du temps manquait. On compte le temps ecoule
+    // depuis le battement precedent si la video jouait deja, sur la meme chaine et le meme jeu.
+    const now = Date.now();
+    const same = last && last.channel === channel && last.gameSlug === gameSlug;
+    const seconds = Math.min(same ? BEAT_MAX_S : BEAT_MS / 1000, last ? Math.round((now - last.at) / 1000) : BEAT_MS / 1000);
+    last = playing ? { at: now, channel, gameSlug } : null;
+    send({ type: 'watch', channel, seconds: playing ? seconds : 0, gameSlug });
   }
 
   // Drops EN COURS de la page inventaire : nom, %, temps restant, jeu, campagne, date de fin.
@@ -109,6 +119,7 @@ TA.modules.tracker = (function () {
     settingKey: 'tracker',
     collect,            // lu par le diagnostic du popup (content.js), module demarre ou non
     start() {
+      last = null;
       beat();
       beatTimer = setInterval(beat, BEAT_MS);
       snapshotInProgress();
