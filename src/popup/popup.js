@@ -1102,10 +1102,10 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added,
       star.title = t('games.firstTip');
       star.dataset.fk = 'first:' + key;
       if ((status === 'aside' || status === 'done' || resume) && !off) {
-        const back = makeButton(t('games.resume'), 'add', () => { rm.focus(); farmSend('farmResume', key); });
+        const back = makeButton(t('games.resume'), 'add back', () => { rm.focus(); farmSend('farmResume', key); });
         back.dataset.fk = 'back:' + key;
         back.setAttribute('aria-label', t('games.resumeAria', { game }));
-        side.appendChild(back);
+        li.append(back);   // sous le nom : a cote, il ne lui laissait qu'un tiers de la ligne
       }
       // Fleches : parmi les jeux de meme priorite. aria-disabled garde le focus clavier en bout de liste.
       if (manual) [[-1, '↑', 'games.up'], [1, '↓', 'games.down']].forEach(([step, sign, label]) => {
@@ -1116,10 +1116,25 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added,
         mv.dataset.fk = label + ':' + key;
         side.appendChild(mv);
       });
+      // Tout en haut, a partir du troisieme de son groupe : avant, une fleche suffit.
+      if (manual && i > 1 && rows[i - 2][3] === first) {
+        const top = makeButton('⤒', 'ib', (e) => {
+          if (e.detail > 1) return;   // le jeu suivant a pris la place
+          // La ligne part en haut, pas la page : le focus reste ici, sur le jeu qui prend sa place.
+          document.querySelector(`#games [data-fk="games.up:${rows[i - 1][1]}"]`).focus({ preventScroll: true });
+          saveGames((s) => ({ games: TAFarm.moveGame(s, key, 'top') }));
+        });
+        top.addEventListener('mousedown', (e) => e.preventDefault());   // un double-clic reprenait le focus, perdu avec la ligne
+        top.setAttribute('aria-label', t('games.top', { game }));
+        top.title = t('games.topTip');
+        top.dataset.fk = 'top:' + key;
+        side.prepend(top);
+      }
       rm.setAttribute('aria-label', t('games.remove', { game }));
       rm.dataset.fk = 'rm:' + key;
       side.appendChild(rm);
-      li.append(star, b, s, side);
+      li.prepend(star, b, s);
+      li.append(side);
       ul.appendChild(li);
     });
     wrap.replaceChildren(ul);

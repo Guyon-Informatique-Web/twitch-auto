@@ -302,6 +302,20 @@ const names = (o) => Object.keys(o);
     store: { farm: { tab: 7, slugs: { escapefromtarkov: TK }, last: { key: 'escapefromtarkov', channel: 'chaine1' } } } });
   await d.minute(2); assert.strictEqual(d.store.farm.tab, 50); assert.strictEqual(d.store.farm.cur.phase, 'farm'); assert.deepStrictEqual(d.calls.created, []);
 
+  // Rien n'avance sur deux chaines, avec un drop commence que 12 h d'attente feraient perdre : repris au bout
+  // d'une heure, puis de trois. S'il avance entre-temps, il est repris tout de suite.
+  {
+    const drop = (percent) => ({ game: 'Fortnite', gameSlug: 'fortnite', campaign: 'Camp f', name: 'Rare', percent, remainingMin: 300 });
+    const go = () => start({ settings: { games: ['Fortnite'] }, stats: { inProgress: [drop(20)], stuck: [{ key: 'Fortnite|Camp f|Rare' }], watchByGame: {} }, store: { campaigns: { ts: T0, list: [camp('f', 'Fortnite', 16)] } } });
+    const fail = async (g) => { for (const c of ['c1', 'c2']) { await g.pick(c, 'fortnite'); await g.watch(31, 'fortnite'); } };
+    const back = async (g) => { let n = 0; while (!g.store.farm.cur && n < 900) { n++; await wait(g, 1); } return n; };   // minutes avant le nouvel essai
+    const wait = async (g, min) => { g.store.campaigns.ts = g.now() + min * 60000; g.store.inventoryRead = g.now() + min * 60000; await g.minute(min); };
+    let g = await go(); await fail(g); assert.strictEqual(g.store.farm.cur, null); assert.strictEqual(g.store.farm.aside.fortnite.why, 'stuck');
+    const waits = [await back(g)]; await fail(g); waits.push(await back(g)); assert.ok(Math.abs(waits[0] - 60) <= 2 && Math.abs(waits[1] - 180) <= 2, 'une heure, puis trois : ' + waits);
+    g = await go(); g.store.campaigns.list = [camp('f', 'Fortnite', 90)]; await fail(g); assert.ok(await back(g) > 700, 'rien a perdre : douze heures');
+    g = await go(); await fail(g); g.store.stats.inProgress = [drop(21)]; await wait(g, 2); assert.strictEqual(g.store.farm.cur.game, 'Fortnite'); assert.deepStrictEqual([g.store.farm.aside, g.store.farm.again], [{}, {}]);
+  }
+
   // Echecs gardes malgre une bascule vers une campagne plus pressee : le jeu finit bien de cote.
   d = await start(); await d.pick('', TK); await d.pick('c1', 'fortnite'); await d.watch(16, 'fortnite'); assert.strictEqual(d.store.farm.cur.fails, 1);
   await d.pick('c2', 'fortnite'); await d.minute(); assert.strictEqual(d.store.farm.cur.key, 'escapefromtarkov'); await d.pick('', TK);

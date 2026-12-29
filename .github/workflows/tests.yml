@@ -26,3 +26,23 @@ jobs:
         run: git ls-files '*.js' | xargs -n1 node --check
       - name: Tests
         run: node --test test/*.test.js
+  # Le vrai popup dans Google Chrome stable, chez GitHub : rien ne s'ouvre sur le PC de travail.
+  ecran:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Popup dans Chrome
+        run: node tools/verifier.js --out verif
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: captures
+          path: verif
+          retention-days: 7

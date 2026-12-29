@@ -5,6 +5,7 @@
 //  tab      onglet du farm ; cur  { key, game, id, phase: 'search' | 'farm', channel, slug, tok... }
 //           cur.tries : chaines a ne pas reprendre ; cur.fails : combien n'ont rien fait avancer
 //  none     { jeu: date } personne en direct ; aside { jeu: { until, why: 'stuck' | 'skip' | 'left' } } ; done { campagne: date }
+//           stuck : aussi at, n et was (TAFarm.asideNote) ; again { jeu: { n, at } } mises de cote de suite
 //           campagne reservee a certaines chaines : none et aside portent son identifiant, pas le jeu
 //  chansAt  { campagne: date } derniere relecture faite pour connaitre ses chaines
 //  seen     { campagne: date } ses drops ont ete vus en cours ; slugs { jeu: slug Twitch }
@@ -23,7 +24,8 @@ const CAMPAIGNS_URL = 'https://www.twitch.tv/drops/campaigns';
 const FARM_SHOW_MS = 5000;                   // duree d'affichage de la chaine, le temps que la video demarre
 const FARM_SHOW_MAX_MS = 12000;
 const FARM_HOLD_MS = 15 * 60 * 1000;         // onglet ferme ou repris a la main : on n'en rouvre pas un aussitot
-const FARM_ASIDE_MS = 12 * 60 * 60 * 1000;
+const FARM_ASIDE_MS = TAFarm.ASIDE_MS;
+const FARM_AGAIN_MS = 24 * 60 * 60 * 1000;   // sans nouvel echec, on repart du delai le plus court
 const FARM_SEARCH_MAX_MS = 5 * 60 * 1000;
 const FARM_READ_MAX_MS = 2 * 60 * 1000;
 const FARM_READ_RETRY_MS = 30 * 60 * 1000;
@@ -59,7 +61,7 @@ function farmQueue(fn) {
       list: data.campaigns && Array.isArray(data.campaigns.list) ? data.campaigns.list : null,
       listAt: data.campaigns ? data.campaigns.ts : 0, inventoryRead: data.inventoryRead || 0,
       earned: data.earned || null,
-      farm: { none: {}, aside: {}, done: {}, tried: {}, seen: {}, firstAt: {}, chansAt: {}, slugs: {}, ...(data.farm || {}) }
+      farm: { none: {}, aside: {}, again: {}, done: {}, tried: {}, seen: {}, firstAt: {}, chansAt: {}, slugs: {}, ...(data.farm || {}) }
     };
     await checkRestart(ctx);
     ctx.games = TAFarm.sanitizeGames(ctx.settings.games);
@@ -136,7 +138,13 @@ async function farmStep(ctx) {
   // Ou plus rien ne peut l'etre avant la fin, d'apres un inventaire qui vient d'etre lu : au suivant.
   else if (curCamp && f.cur.phase === 'farm' && now - ctx.inventoryRead < 6 * 60 * 1000 && TAFarm.tooLate(curCamp, ctx.list, ctx.stats, now)) f.cur = null;
   for (const k in f.tried) if (now - (f.tried[k].at || 0) > FARM_TRIED_MS) delete f.tried[k];
-  for (const k in f.aside) if (f.aside[k].until <= now) delete f.aside[k];
+  for (const k in f.again) if (now - f.again[k].at > FARM_AGAIN_MS) delete f.again[k];
+  for (const k in f.aside) {
+    const a = f.aside[k];
+    if (a.why === 'stuck') a.until = TAFarm.asideUntil(a, k, ctx.list, ctx.stats, ctx.earned, now);
+    if (!a.until) delete f.again[k];                                                // ca avance quand meme
+    if (a.until <= now) delete f.aside[k];
+  }
   const offline = TAFarm.offlineWait(ctx.settings, ctx.list, f.none, now);
   for (const k in f.none) if (now - f.none[k] > (ids.has(k) ? TAFarm.OFFLINE_RETRY_MS : offline(k))) delete f.none[k];
   if (f.cur && !ctx.games.some((g) => TAFarm.key(g) === f.cur.key)) f.cur = null;   // jeu retire de la liste
@@ -432,7 +440,7 @@ function handleFarmPick(msg, sender) {
     if (slug) f.slugs[f.cur.key] = slug;
     if (!channel) {
       // Rien n'avancait sur la chaine precedente, et pas d'autre : le jeu est mis de cote.
-      if (f.cur.stuck) putAside(f, f.cur, now);
+      if (f.cur.stuck) putAside(ctx, f.cur);
       else f.none[offKey(f.cur)] = now;
       f.cur = null;
       await farmStep(ctx);
@@ -531,10 +539,13 @@ function letGo(f, now, why = 'moved') {
 }
 // Ou se note une campagne sans chaine : pour elle seule si elle est reservee, sinon pour le jeu.
 function offKey(cur) { return cur.own ? cur.id : cur.key; }
-function putAside(f, cur, now) {
+function putAside({ farm: f, now, list, stats, earned }, cur) {
   const { key, id } = cur;
+  const k = offKey(cur);
+  const { n = 0 } = TAUtil.own(f.again, k) || {};
   delete f.tried[id];
-  f.aside[offKey(cur)] = { until: now + FARM_ASIDE_MS, why: 'stuck' };
+  f.aside[k] = TAFarm.asideNote(k, n, list, stats, earned, now);
+  f.again[k] = { n: n + 1, at: now };
   delete f.slugs[key];                       // adresse du jeu peut-etre fausse : relue au prochain essai
 }
 
@@ -613,7 +624,7 @@ async function checkProgress(ctx, camp, tab) {
     cur.emptySince = null;
     // Un % qui monte : la campagne se gagne bien ici, les echecs d'avant ne comptent plus.
     const pct = drops.reduce((n, d) => n + (Number(d.percent) || 0), 0);
-    if (cur.pct != null && pct > cur.pct) { cur.fails = 0; cur.tries = []; delete f.tried[camp.id]; }
+    if (cur.pct != null && pct > cur.pct) { cur.fails = 0; cur.tries = []; delete f.tried[camp.id]; delete f.again[offKey(cur)]; }
     const sec = watchedSec(ctx, cur.slug);
     if (pct !== cur.pct || !cur.still || sec < cur.still.sec) cur.still = { at: now, sec };
     cur.pct = pct;
@@ -648,7 +659,7 @@ async function changeChannel(ctx, tab, why) {
   const tries = (why === 'gone' ? cur.tries || [] : [...(cur.tries || []), cur.channel]).slice(cur.own ? -100 : -5);
   const fails = (cur.fails || 0) + (why === 'stuck' ? 1 : 0);
   if (fails >= FARM_MAX_CHANNELS) {
-    putAside(f, cur, now);
+    putAside(ctx, cur);
     f.cur = null;
     return;
   }
@@ -665,7 +676,7 @@ async function changeChannel(ctx, tab, why) {
     row.chans = (ctx.list.find((c) => c.id === cur.id) || {}).chans || [];
     row.live = await liveAmong(row.chans.filter((c) => !tries.includes(c)));
     if (!row.live.length) {                                                         // aucune autre en direct
-      if (why === 'stuck') putAside(f, cur, now);
+      if (why === 'stuck') putAside(ctx, cur);
       else { f.none[cur.id] = now; if (!fails) delete f.tried[cur.id]; }
       f.cur = null;
       return;
@@ -686,8 +697,8 @@ function handleFarmCommand(msg) {
       f.aside[k] = { until: now + FARM_ASIDE_MS, why: 'skip' };
       if (f.cur && f.cur.key === k) { f.cur = null; ctx.force = true; }
     } else {
-      delete f.aside[k]; delete f.none[k]; delete f.slugs[k];
-      (ctx.list || []).forEach((c) => { if (TAFarm.key(c.game) === k) { for (const o of [f.done, f.seen, f.tried, f.none, f.aside]) delete o[c.id]; } });
+      delete f.aside[k]; delete f.again[k]; delete f.none[k]; delete f.slugs[k];
+      (ctx.list || []).forEach((c) => { if (TAFarm.key(c.game) === k) { for (const o of [f.done, f.seen, f.tried, f.none, f.aside, f.again]) delete o[c.id]; } });
     }
     await farmStep(ctx);
   });

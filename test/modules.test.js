@@ -113,6 +113,15 @@ const flush = () => new Promise((r) => setImmediate(r));
   e.advance(60000); beat(); e.advance(60000); v.currentTime = 63; beat();
   assert.deepStrictEqual(e.sent.filter((m) => m.type === 'watch').map((m) => m.seconds), [0, 0, 60]);
 }
+{ // Onglet de fond, reveille toutes les deux minutes : tout le temps compte, sauf s'il a change de chaine ou s'est arrete
+  const e = env(); const v = video({ readyState: 2, currentTime: 0 }); e.videos = [v];
+  e.g.TA.dom.currentGameSlug = () => 'rust'; let ch = 'a'; e.g.TA.dom.currentChannel = () => ch;
+  let beat = null; e.g.setInterval = (fn, ms) => { if (ms === 60000) beat = fn; return 1; };
+  e.load('modules/tracker.js').tracker.start();
+  const go = (ms, plays = true) => { e.advance(ms); if (plays) v.currentTime += ms / 1000; beat(); };
+  go(120000); go(120000); go(60000); go(8 * 3600e3); ch = 'b'; go(120000); go(120000); go(120000, false); go(120000); go(20000);
+  assert.deepStrictEqual(e.sent.filter((m) => m.type === 'watch').map((m) => m.seconds), [0, 60, 120, 60, 120, 60, 120, 0, 60, 20]);
+}
 // --- keepalive ---
 { // en fond : relancee ; pause voulue : respectee ; premier plan : jamais touchee
   let e = env({ hidden: true }); let v = video({ paused: true }); e.videos = [v];

@@ -184,6 +184,39 @@ assert.deepStrictEqual(F.moveGame({ games: G }, 'palia', -1), ['Palia', 'Rust', 
 assert.deepStrictEqual(F.moveGame({ games: G }, 'rust', -1), G); assert.deepStrictEqual(F.moveGame({ games: G }, 'absent', 1), G);
 assert.deepStrictEqual(F.moveGame({ games: G, gamesFirst: ['Palia'] }, 'rust', 1), ['constructor', 'Palia', 'Rust']);
 assert.deepStrictEqual(F.moveGame({ games: G, gamesFirst: ['Palia'] }, 'palia', 1), G);
+// Tout en haut : devant ceux de meme priorite, les autres gardent leur ordre.
+{
+  const five = ['A', 'B', 'C', 'D', 'E'];
+  assert.deepStrictEqual(F.moveGame({ games: five }, 'd', 'top'), ['D', 'A', 'B', 'C', 'E']);
+  assert.deepStrictEqual(F.moveGame({ games: five, gamesFirst: ['B', 'E'] }, 'd', 'top'), ['D', 'B', 'A', 'C', 'E'], 'les prioritaires gardent leur place');
+  assert.deepStrictEqual(F.moveGame({ games: five, gamesFirst: ['A', 'B', 'C'] }, 'c', 'top'), ['C', 'A', 'B', 'D', 'E']);
+  for (const k of ['a', 'absent']) assert.deepStrictEqual(F.moveGame({ games: five }, k, 'top'), five);
+}
+// Mise de cote : plus courte si attendre 12 h ferait perdre un drop commence, levee des que ca avance.
+{
+  const H1 = 3600e3; const c = (o) => ({ id: 'z', name: 'C', game: 'Rust', start: 0, end: 15 * H1, mins: [60, 600], ids: ['i', 'j'], chans: [], ...o });
+  const inv = (...l) => ({ inProgress: l.map(([percent, remainingMin]) => ({ game: 'Rust', gameSlug: 'rust', campaign: 'C', name: 'Rare', percent, remainingMin })) });
+  const left = (l, stats, n = 0, o = {}) => { const a = F.asideNote('rust', n, l, stats, null, 0); return F.asideUntil(a, 'rust', l, o.stats || stats, o.earned, o.now || 0) / H1; };
+  assert.strictEqual(left([c()], inv([20, 480])), 1, 'il faut encore 8 h, il n en resterait que 3');
+  assert.deepStrictEqual([left([c()], inv([20, 480]), 1), left([c()], inv([20, 480]), 2)], [3, 12], 'de plus en plus espace');
+  assert.strictEqual(left([c()], inv([89, 30])), 12, 'le temps de le finir apres');
+  assert.strictEqual(left([c()], inv([0, 480])), 12, 'jamais commence');
+  assert.strictEqual(left([c()], inv([1, 900])), 12, 'perdu de toute facon');
+  assert.strictEqual(left([c({ end: 99 * H1 })], inv([20, 480])), 12); assert.strictEqual(left([c({ chans: ['a'] })], inv([20, 480])), 12, 'campagne reservee : notee a son nom');
+  // Deux drops du meme nom : seul un vrai progres leve la mise de cote.
+  const two = inv([54, 60], [24, 120]); assert.strictEqual(left([c()], two), 12); assert.strictEqual(left([c()], two, 0, { stats: inv([54, 60], [25, 118]) }), 0);
+  assert.strictEqual(left([c()], two, 0, { stats: inv([24, 120]) }), 12, 'un drop de moins : l inventaire ne dit pas pourquoi');
+  // Reservee et ouverte du meme nom : l'ouverte avance, la reservee reste de cote.
+  { const l = [c({ chans: ['a'] }), c({ id: 'o' })]; const a = F.asideNote('z', 0, l, inv([10, 480]), null, 0);
+    assert.strictEqual(F.asideUntil(a, 'z', l, inv([11, 475]), null, 0) / H1, 12); }
+  // Une carte apparait apres coup : c'est la hausse suivante qui leve la mise de cote (note d'avant la 1.21 comprise).
+  for (const a of [F.asideNote('rust', 2, [c()], inv(), null, 0), { until: 12 * H1, why: 'stuck' }]) {
+    const at = (p) => F.asideUntil(a, 'rust', [c()], inv([p, 30]), null, 0) / H1;
+    assert.deepStrictEqual([at(8), at(8), at(9)], [12, 12, 0]);
+  }
+  const got = F.asideNote('rust', 0, [c()], two, { ids: [] }, 0); assert.strictEqual(F.asideUntil(got, 'rust', [c()], inv([24, 120]), { ids: ['i'] }, 0), 0, 'recompense obtenue');
+  assert.strictEqual(F.asideUntil({ until: 12 * H1, why: 'stuck' }, 'rust', [c()], inv([20, 480]), null, 0) / H1, 1, 'note par une version precedente');
+}
 // Recherche : le nom exact d'abord, puis le debut, les mots, les initiales, et jamais un jeu sans rapport.
 const NAMES = ['Trust', 'Carrot Slime 2', 'Rust', 'Counter-Strike 2', "Tom Clancy's The Division: Resurgence", 'Grand Theft Auto V', 'Call of Duty: Warzone', 'Rustler', 'Pokémon GO', 'Age of Wonders 4', '原神'];
 const look = (q) => F.searchGames(q, NAMES, 'fr').map((x) => x.name);
