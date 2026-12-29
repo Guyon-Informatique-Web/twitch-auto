@@ -361,6 +361,20 @@ const names = (o) => Object.keys(o);
   d.send({ type: 'campaigns', list: [raw(), raw({ id: 'subs', drops: [[0, 1], [30, 1]] }), raw({ id: 'x', end: 'demain' }), null, 'x', raw({ id: 7 })] }, read); await flush();
   assert.deepStrictEqual(d.store.campaigns.list.map((c) => c.id), ['z']); assert.deepStrictEqual(d.calls.removed, [read.id]);
   assert.strictEqual(d.store.farm.cur.game, 'Fortnite', 'le farm demarre dans la foulee');
+  // Option "Ajouter les nouveaux jeux".
+  {
+    const three = ['Fortnite', 'escape from tarkov', 'Rocket League'];
+    const g = await start({ settings: { gamesAuto: true } });
+    const read = async (...games) => { g.send({ type: 'campaigns', list: games.map((game) => raw({ id: 'n-' + game, game })) }, { id: 77 }); await flush(); };
+    await read('Fortnite', 'Palia'); assert.deepStrictEqual([g.store.settings.games, g.store.gamesOffered], [three, ['fortnite', 'palia']], 'premiere lecture : notes, pas ajoutes');
+    await read('Fortnite', 'Palia', 'Chess'); assert.deepStrictEqual(g.store.settings.games, [...three, 'Chess']);
+    await read('Rust'); assert.deepStrictEqual([g.store.settings.games.slice(3), g.store.gamesBulk.auto, g.store.gamesBulk.games], [['Chess', 'Rust'], true, ['Chess', 'Rust']]);
+    g.store.settings.games = three; await read('Chess', 'Rust'); assert.deepStrictEqual(g.store.settings.games, three, 'retires : ils ne reviennent pas');
+    // Un ajout groupe fait a la main garde son "Annuler" ; perime, il laisse la place.
+    g.store.gamesBulk = { ts: g.now(), games: ['Palia'] }; await read('Marathon'); assert.deepStrictEqual([g.store.settings.games.length, g.store.gamesBulk.games], [4, ['Palia']]);
+    g.advance(25 * H); await read('Aion 2'); assert.deepStrictEqual(g.store.gamesBulk.games, ['Aion 2']);
+    for (const settings of [{}, { gamesAuto: true, enabled: false }]) { const o = await start({ settings, store: { gamesOffered: ['fortnite'] } }); o.send({ type: 'campaigns', list: [raw({ game: 'Palia' })] }, { id: 77 }); await flush(); assert.deepStrictEqual([o.store.settings.games, o.store.gamesOffered], [three, ['fortnite']]); }
+  }
   // Campagne reservee a certaines chaines : seules celles en direct sont cherchees, sans rien ouvrir si aucune ne l'est.
   {
     const own = (id, fin, ...chans) => ({ ...camp(id, 'Fortnite', fin), chans });

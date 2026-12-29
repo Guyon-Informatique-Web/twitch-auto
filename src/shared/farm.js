@@ -6,6 +6,7 @@
 (function (root) {
   const U = (typeof module !== 'undefined' && module.exports) ? require('./util.js') : root.TAUtil;
   const MAX_SEEN = 600;
+  const BULK_UNDO_MS = 24 * 3600 * 1000;       // un ajout groupe peut etre annule pendant ce temps
   const MAX_CHANS = 300;
   const OFFLINE_RETRY_MS = 15 * 60 * 1000;     // aucune chaine en direct : nouvel essai
   const OFFLINE_EACH_MS = 3.5 * 60 * 1000;     // par jeu hors ligne : une recherche sans personne prend 70 a 90 s, 2 min au pire
@@ -82,6 +83,19 @@
     const games = sanitizeGames(s && s.games);
     const first = new Set(sanitizeGames(s && s.gamesFirst).map(key));
     return { games, gamesFirst: games.filter((g) => first.has(key(g))), gamesOrder: s && s.gamesOrder === 'manual' ? 'manual' : 'end' };
+  }
+
+  // Nouveaux jeux a suivre tout seul (settings.gamesAuto) : ceux dont une campagne est ouverte et qui n'ont
+  // pas encore ete vus depuis l'activation. offered : cles deja vues (null : premiere lecture, on note sans
+  // rien ajouter). Un jeu retire de la liste y reste, il ne revient donc pas.
+  function autoGames(games, list, offered, now) {
+    const open = new Map();
+    (list || []).forEach((c) => { const k = key(c.game); if (c.start <= now && c.end > now && !open.has(k)) open.set(k, c.game); });
+    if (!open.size) return { add: [], offered };
+    const known = new Set(Array.isArray(offered) ? offered : open.keys());
+    const mine = new Set(sanitizeGames(games).map(key));
+    const add = [...open].filter(([k]) => !known.has(k) && !mine.has(k)).map(([, game]) => game);
+    return { add, offered: [...new Set([...known, ...open.keys()])] };
   }
 
   // Deplace un jeu d'un cran parmi ceux de meme priorite (les prioritaires restent devant).
@@ -333,7 +347,7 @@
     return url + (chans && chans.length ? `&tachan=${chans.join(',')}` : skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
   }
 
-  const api = { key, reserved, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, offlineWait, plan, searchUrl, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
+  const api = { key, reserved, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, autoGames, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, offlineWait, plan, searchUrl, BULK_UNDO_MS, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAFarm = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -524,6 +524,20 @@ async function etapeAjout(nav, pop, donnees, sortie) {
   await cliquer(bouton('bulkUndo'));
   l = await suivis();
   controle('ajout : annulation, le jeu a l\'etoile et celui rajoute a la main sont gardes', l.length === avant.length + 4 && !await nav.eval(pop.sid, `!!${bouton('bulkUndo')}`), String(l.length));
+  // Nouveaux jeux ajoutes tout seuls : l'activation note les jeux ouverts ; un jeu retire compte comme vu.
+  const lire = (cle) => nav.eval(pop.sid, `chrome.storage.local.get('${cle}').then((x) => x['${cle}'] ?? null)`);
+  await cliquer(`document.querySelector('#game-auto .mini')`);
+  const vusAuto = await lire('gamesOffered');
+  controle('nouveaux jeux : allume, les jeux deja ouverts sont notes', (await lire('settings')).gamesAuto === true && vusAuto && vusAuto.length > 100 && (await suivis()).length === l.length, String(vusAuto && vusAuto.length));
+  await nav.eval(pop.sid, `chrome.storage.local.get('settings').then(({ settings }) => chrome.storage.local.set({ settings: { ...settings, games: [...settings.games, 'Nouveau A', 'Nouveau B'] }, gamesBulk: { ts: Date.now(), auto: true, games: ['Nouveau A', 'Nouveau B'] } })).then(() => true)`);
+  await sleep(400);
+  controle('nouveaux jeux : les noms sont dits', (await nav.eval(pop.sid, `document.querySelector('.added').textContent`)).includes('Nouveau A, Nouveau B'));
+  await nav.capturer(pop.sid, path.join(sortie, 'ajout-3-auto.png'), { pleineHauteur: false });
+  await cliquer(`document.querySelector('[data-fk="rm:nouveaua"]')`);
+  await cliquer(bouton('bulkUndo'));
+  controle('nouveaux jeux : retires, et notes comme vus', (await suivis()).length === l.length && (await lire('gamesOffered')).includes('nouveaua'));
+  await cliquer(`document.querySelector('#game-auto .mini')`);
+  controle('nouveaux jeux : coupe', (await lire('settings')).gamesAuto === false && await lire('gamesOffered') === null);
   const erreurs = nav.erreursConsole(pop.sid);
   controle('ajout : aucune erreur console', erreurs.length === 0, erreurs.join(' | '));
 }

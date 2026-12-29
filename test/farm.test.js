@@ -16,6 +16,16 @@ assert.deepStrictEqual(F.sanitizeGames([' Rust ', 'rust', '', '!!', 3, null, 'Pa
   const p = F.plan({ settings: { games, gamesOrder: 'manual' }, campaigns: [{ id: 'z', name: 'Z', game: 'jeu699', start: 0, end: 2e9, mins: [60], chans: [] }], farm: {} }, 1e9);
   assert.deepStrictEqual([p.rows.length, p.next.game], [700, 'jeu699']);
 }
+// Nouveaux jeux ajoutes tout seuls : ceux ouverts pour la premiere fois depuis l'activation.
+{
+  const c = (game, start = 0, end = 100) => ({ id: game, game, name: 'C', start, end, mins: [60] });
+  const list = [c('Rust'), c('Palia'), c('Chess'), c('Plus tard', 60), c('Fini', 0, 40), c('RUST')];
+  assert.deepStrictEqual(F.autoGames(['Rust'], list, null, 50), { add: [], offered: ['rust', 'palia', 'chess'] }, 'premiere lecture : rien a ajouter');
+  assert.deepStrictEqual(F.autoGames(['Rust'], list, ['rust', 'palia'], 50), { add: ['Chess'], offered: ['rust', 'palia', 'chess'] });
+  assert.deepStrictEqual(F.autoGames(['Rust', 'chess'], list, ['palia'], 50).add, [], 'deja suivis');
+  assert.deepStrictEqual(F.autoGames(['Rust'], list, ['rust', 'palia', 'chess'], 70).add, ['Plus tard'], 'sa campagne vient d ouvrir');
+  assert.deepStrictEqual(F.autoGames([], [], null, 50), { add: [], offered: null }, 'page vide : pas une premiere lecture');
+}
 // Beaucoup de jeux sans personne en direct (2 min de recherche chacun, le pire cas) : le dernier de la liste a son tour quand
 // meme, avant que les premiers soient reessayes. Peu de jeux hors ligne : 15 min, comme avant.
 {

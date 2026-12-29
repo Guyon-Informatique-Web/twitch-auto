@@ -331,6 +331,23 @@ async function endReading(f, fail) {
   const tab = await chrome.tabs.get(id).catch(() => null);
   if (tab && !tab.active && (/^\/drops\/campaigns/.test(pathOf(tab)) || (tab.lastAccessed || 0) <= at + 3000)) await chrome.tabs.remove(id).catch(() => {});
 }
+// Option "Ajouter les nouveaux jeux" : a la fin de la liste, avec le meme "Annuler" que l'ajout groupe du
+// popup (gamesBulk), sauf si un ajout groupe fait a la main peut encore etre annule.
+function addNewGames(list, now) {
+  return TAUtil.settingsLock(async () => {
+    const { settings, gamesOffered, gamesBulk } = await chrome.storage.local.get(['settings', 'gamesOffered', 'gamesBulk']);
+    if (!settings || settings.enabled === false || settings.gamesAuto !== true) return;
+    const { add, offered } = TAFarm.autoGames(settings.games, list, gamesOffered, now);
+    if (JSON.stringify(offered) === JSON.stringify(gamesOffered)) return;
+    const set = { gamesOffered: offered };
+    if (add.length) {
+      set.settings = { ...settings, games: [...TAFarm.sanitizeGames(settings.games), ...add] };
+      const live = gamesBulk && Array.isArray(gamesBulk.games) && now - gamesBulk.ts < TAFarm.BULK_UNDO_MS ? gamesBulk : null;
+      if (!live || live.auto) set.gamesBulk = { ts: now, auto: true, games: [...(live ? live.games : []), ...add] };
+    }
+    await chrome.storage.local.set(set);
+  });
+}
 // Liste envoyee par la page (modules/campaigns.js). Ouverte par l'utilisateur, elle sert aussi.
 async function handleCampaigns(msg, sender) {
   const list = TAFarm.sanitizeCampaigns(msg.list);
@@ -348,6 +365,7 @@ async function handleCampaigns(msg, sender) {
       if (at) c.readAt = at;
     });
     await chrome.storage.local.set({ campaigns: { ts: now, list }, gamesSeen: TAFarm.rememberGames(gamesSeen, list) });
+    await addNewGames(list, now);
   }
   return farmQueue(async (ctx) => {
     const { farm: f } = ctx;
