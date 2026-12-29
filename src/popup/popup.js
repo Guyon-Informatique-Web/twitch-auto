@@ -1124,6 +1124,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added,
           document.querySelector(`#games [data-fk="games.up:${rows[i - 1][1]}"]`).focus({ preventScroll: true });
           saveGames((s) => ({ games: TAFarm.moveGame(s, key, 'top') }));
         });
+        top.addEventListener('mousedown', (e) => e.preventDefault());   // un double-clic reprenait le focus, perdu avec la ligne
         top.setAttribute('aria-label', t('games.top', { game }));
         top.title = t('games.topTip');
         top.dataset.fk = 'top:' + key;

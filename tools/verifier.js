@@ -551,7 +551,8 @@ async function etapeAjout(nav, pop, donnees, sortie) {
   const y0 = await hautY(); await cliquer(bouton(fkHaut), 2); const y1 = await hautY();
   const apresHaut = await rang();
   controle('tout en haut : le jeu passe devant ceux de meme priorite, les autres gardent leur ordre', apresHaut[premier] === avantHaut[9] && apresHaut.filter((x) => x !== avantHaut[9]).join() === avantHaut.filter((x) => x !== avantHaut[9]).join(), apresHaut.slice(0, 4).join(' | '));
-  controle('tout en haut : la page ne saute pas', Math.abs(y1 - y0) < 40 && await nav.eval(pop.sid, `document.activeElement.dataset.fk.startsWith('games.up:')`), `${y0} -> ${y1}`);
+  controle('tout en haut : la page ne saute pas', Math.abs(y1 - y0) < 40 && await nav.eval(pop.sid, `(document.activeElement.dataset.fk || '').startsWith('games.up:')`), `${y0} -> ${y1}`);
+  await nav.capturer(pop.sid, path.join(sortie, 'haut-2.png'), { pleineHauteur: false });
   controle('tout en haut : pas sur les deux premiers', await nav.eval(pop.sid, `[...document.querySelectorAll('.game')].slice(${premier}, ${premier} + 3).map((x) => !!x.querySelector('[data-fk^="top:"]')).join()`) === 'false,false,true');
   // Jeux bloques : depuis la liste a parcourir, au clavier, ou apres avoir retire un jeu ; debloques d'un clic.
   const bloques = async () => (await lire('settings')).gamesBlocked || [];
