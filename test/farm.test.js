@@ -222,6 +222,8 @@ assert.deepStrictEqual(F.moveGame({ games: G, gamesFirst: ['Palia'] }, 'palia', 
     assert.deepStrictEqual([until(note('rust'), 'rust', now(1, 0)), until(note('z'), 'z', now(1, 0))], [0, 12], 'l ouverte avance');
     assert.deepStrictEqual([until(note('rust'), 'rust', now(0, 1)), until(note('z'), 'z', now(0, 1))], [12, 0], 'la reservee avance');
   }
+  // Meme nom, mais pas encore ouverte ou deja fermee : elle ne gene pas.
+  for (const t of [{ start: 24 * H1, end: 48 * H1 }, { start: -48 * H1, end: 0 }]) assert.strictEqual(left([c(), c({ id: 'y', ...t })], inv([20, 480])), 1);
   // Une carte apparait apres coup : c'est la hausse suivante qui leve la mise de cote (note d'avant la 1.21 comprise).
   for (const a of [F.asideNote('rust', 2, [c()], inv(), null, 0), { until: 12 * H1, why: 'stuck' }]) {
     const at = (p) => F.asideUntil(a, 'rust', [c()], inv([p, 30]), null, 0) / H1;
