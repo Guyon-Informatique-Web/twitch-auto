@@ -188,8 +188,8 @@ assert.deepStrictEqual(F.moveGame({ games: G, gamesFirst: ['Palia'] }, 'palia', 
 {
   const five = ['A', 'B', 'C', 'D', 'E'];
   assert.deepStrictEqual(F.moveGame({ games: five }, 'd', 'top'), ['D', 'A', 'B', 'C', 'E']);
-  const { games, gamesFirst } = F.sanitizeFarm({ games: F.moveGame({ games: five, gamesFirst: ['B', 'E'] }, 'd', 'top'), gamesFirst: ['B', 'E'] });
-  assert.deepStrictEqual([gamesFirst, games.filter((g) => !gamesFirst.includes(g))], [['B', 'E'], ['D', 'A', 'C']]);
+  assert.deepStrictEqual(F.moveGame({ games: five, gamesFirst: ['B', 'E'] }, 'd', 'top'), ['D', 'B', 'A', 'C', 'E'], 'les prioritaires gardent leur place');
+  assert.deepStrictEqual(F.moveGame({ games: five, gamesFirst: ['A', 'B', 'C'] }, 'c', 'top'), ['C', 'A', 'B', 'D', 'E']);
   for (const k of ['a', 'absent']) assert.deepStrictEqual(F.moveGame({ games: five }, k, 'top'), five);
 }
 // Mise de cote : plus courte si attendre 12 h ferait perdre un drop commence, levee des que ca avance.
@@ -206,6 +206,14 @@ assert.deepStrictEqual(F.moveGame({ games: G, gamesFirst: ['Palia'] }, 'palia', 
   // Deux drops du meme nom : seul un vrai progres leve la mise de cote.
   const two = inv([54, 60], [24, 120]); assert.strictEqual(left([c()], two), 12); assert.strictEqual(left([c()], two, 0, { stats: inv([54, 60], [25, 118]) }), 0);
   assert.strictEqual(left([c()], two, 0, { stats: inv([24, 120]) }), 12, 'un drop de moins : l inventaire ne dit pas pourquoi');
+  // Reservee et ouverte du meme nom : l'ouverte avance, la reservee reste de cote.
+  { const l = [c({ chans: ['a'] }), c({ id: 'o' })]; const a = F.asideNote('z', 0, l, inv([10, 480]), null, 0);
+    assert.strictEqual(F.asideUntil(a, 'z', l, inv([11, 475]), null, 0) / H1, 12); }
+  // Une carte apparait apres coup : c'est la hausse suivante qui leve la mise de cote (note d'avant la 1.21 comprise).
+  for (const a of [F.asideNote('rust', 2, [c()], inv(), null, 0), { until: 12 * H1, why: 'stuck' }]) {
+    const at = (p) => F.asideUntil(a, 'rust', [c()], inv([p, 30]), null, 0) / H1;
+    assert.deepStrictEqual([at(8), at(8), at(9)], [12, 12, 0]);
+  }
   const got = F.asideNote('rust', 0, [c()], two, { ids: [] }, 0); assert.strictEqual(F.asideUntil(got, 'rust', [c()], inv([24, 120]), { ids: ['i'] }, 0), 0, 'recompense obtenue');
   assert.strictEqual(F.asideUntil({ until: 12 * H1, why: 'stuck' }, 'rust', [c()], inv([20, 480]), null, 0) / H1, 1, 'note par une version precedente');
 }
