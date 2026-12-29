@@ -559,13 +559,20 @@
     return { progress, stuck };
   }
 
+  // Le popup et le service worker modifient tous deux les reglages (lire, changer, ecrire) : chacun son
+  // tour, sinon le dernier effacerait le changement de l'autre.
+  function settingsLock(fn) {
+    const locks = typeof navigator !== 'undefined' && navigator.locks;
+    return locks ? locks.request('ta-settings', fn) : fn();
+  }
+
   // --- Import d'une sauvegarde : liste blanche des cles ET des valeurs ---------------------
   // Un fichier bricole (ou partage par un ami) ne doit rien pouvoir poser d'autre que des
   // reglages valides : pas d'URL arbitraire pour l'auto-switch, pas d'adresse d'envoi d'erreurs
   // (errorEndpoint n'est jamais importable), pas de type inattendu qui casserait le rendu.
   const BOOL_SETTINGS = ['enabled', 'points', 'drops', 'reload', 'lowQuality', 'antiAfk',
     'muteBackground', 'keepAlive', 'autoInventory', 'notifications', 'autoSwitch', 'tracker',
-    'autoReloadTabs', 'autoWatch', 'autoFarm'];
+    'autoReloadTabs', 'autoWatch', 'autoFarm', 'gamesAuto'];
   const TTL_MAX_MIN = 525600;   // un an : au-dela, la valeur n'a pas de sens
   function sanitizeSettings(input, reserved) {
     const out = {};
@@ -654,7 +661,7 @@
     groupDropsByGame, gameNameFromHref, gameSlugFromHref, gameKey, participateUrl,
     dayKey, groupHistoryByDay, parseEndDate, campaignRemainingMin, nextFallback,
     dropKey, trackProgress, STUCK_MS,
-    isInventoryPath, isClaimPage, videoPlaying, playingVideo, durationMin, isProgressText, progressTotalMin, own, channelSlug, parseCount, sanitizeSettings, sanitizeStats, sanitizeHistory
+    isInventoryPath, isClaimPage, videoPlaying, playingVideo, durationMin, isProgressText, progressTotalMin, own, channelSlug, parseCount, sanitizeSettings, sanitizeStats, sanitizeHistory, settingsLock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAUtil = api;

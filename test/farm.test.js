@@ -16,6 +16,27 @@ assert.deepStrictEqual(F.sanitizeGames([' Rust ', 'rust', '', '!!', 3, null, 'Pa
   const p = F.plan({ settings: { games, gamesOrder: 'manual' }, campaigns: [{ id: 'z', name: 'Z', game: 'jeu699', start: 0, end: 2e9, mins: [60], chans: [] }], farm: {} }, 1e9);
   assert.deepStrictEqual([p.rows.length, p.next.game], [700, 'jeu699']);
 }
+// Nouveaux jeux ajoutes tout seuls : ceux ouverts pour la premiere fois depuis l'activation.
+{
+  const c = (game, start = 0, end = 100) => ({ id: game, game, name: 'C', start, end, mins: [60] });
+  const list = [c('Rust'), c('Palia'), c('Chess'), c('Plus tard', 60), c('Fini', 0, 40), c('RUST')];
+  assert.deepStrictEqual(F.autoGames(['Rust'], list, null, 50), { add: [], offered: { ready: true, keys: ['rust', 'palia', 'chess'] } }, 'premiere lecture : rien a ajouter');
+  const seen = (...keys) => ({ ready: true, keys });
+  assert.deepStrictEqual(F.autoGames([], list, { ready: false, keys: ['retire'] }, 50), { add: [], offered: seen('retire', 'rust', 'palia', 'chess') }, 'retire avant la premiere lecture : garde');
+  assert.deepStrictEqual(F.autoGames(['Rust'], list, seen('rust', 'palia'), 50), { add: ['Chess'], offered: seen('rust', 'palia', 'chess') });
+  assert.deepStrictEqual(F.autoGames(['Rust', 'chess'], list, seen('palia'), 50).add, [], 'deja suivis');
+  assert.deepStrictEqual(F.autoGames(['Rust'], list, seen('rust', 'palia', 'chess'), 70).add, ['Plus tard'], 'sa campagne vient d ouvrir');
+  assert.deepStrictEqual(F.autoGames([], [], null, 50), { add: [], offered: null }, 'page vide : pas une premiere lecture');
+}
+// Ce qui peut encore etre retire d'un clic.
+{
+  const DAY = 24 * 3600e3; const s = { games: ['Rust', 'Palia', 'Chess', 'Aion 2'], gamesFirst: ['Chess'] };
+  assert.deepStrictEqual(F.bulkLeft(s, { ts: 0, games: ['palia', 'Chess', 'Parti'] }, DAY - 1), ['Palia'], 'ni l etoile, ni un jeu retire');
+  for (const bulk of [null, {}, { ts: 0, games: ['Palia'] }]) assert.deepStrictEqual(F.bulkLeft(s, bulk, DAY), []);
+  const fresh = [{ game: 'Rust', at: 0 }, { game: 'palia', at: 5 }, { game: 'Aion 2', at: 9 }, { game: 'Chess', at: 9 }, null];
+  assert.deepStrictEqual(F.freshLeft(s, fresh, DAY - 1), ['Aion 2', 'Palia', 'Rust'], 'le plus recent d abord');
+  assert.deepStrictEqual(F.freshLeft(s, fresh, DAY + 5), ['Aion 2'], 'chacun ses 24 h'); assert.deepStrictEqual(F.freshLeft(s, null, 0), []);
+}
 // Beaucoup de jeux sans personne en direct (2 min de recherche chacun, le pire cas) : le dernier de la liste a son tour quand
 // meme, avant que les premiers soient reessayes. Peu de jeux hors ligne : 15 min, comme avant.
 {

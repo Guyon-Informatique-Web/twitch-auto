@@ -21,6 +21,7 @@ const DEFAULT_SETTINGS = {
   autoFarm: false,        // jeux suivis : ouvre tout seul une chaine participante (opt-in)
   games: [],              // jeux suivis (noms, sans limite)
   gamesFirst: [],         // ceux qui passent devant les autres
+  gamesAuto: false,       // ajoute tout seul un jeu dont une campagne ouvre pour la premiere fois (opt-in)
   gamesOrder: 'end',      // 'end' : la campagne qui finit le plus tot ; 'manual' : l'ordre de la liste
   historyTtlMin: 0,       // vidage auto de l'historique apres X min (0 / vide = jamais)
   dropRetryMin: 60,       // drop en erreur (refuse par Twitch) : pas de nouvel essai avant X min

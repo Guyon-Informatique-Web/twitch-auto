@@ -524,6 +524,21 @@ async function etapeAjout(nav, pop, donnees, sortie) {
   await cliquer(bouton('bulkUndo'));
   l = await suivis();
   controle('ajout : annulation, le jeu a l\'etoile et celui rajoute a la main sont gardes', l.length === avant.length + 4 && !await nav.eval(pop.sid, `!!${bouton('bulkUndo')}`), String(l.length));
+  // Nouveaux jeux ajoutes tout seuls : l'activation note les jeux ouverts ; un jeu retire compte comme vu.
+  const lire = (cle) => nav.eval(pop.sid, `chrome.storage.local.get('${cle}').then((x) => x['${cle}'] ?? null)`);
+  await cliquer(`document.querySelector('#game-auto .mini')`);
+  const lecture = await attendre(async () => (await nav.cibles()).find((c) => /twitch\.tv\/drops\/campaigns/.test(c.url)), 5000, 200);
+  controle('nouveaux jeux : allume, la page Campagnes est relue', (await lire('settings')).gamesAuto === true && (await lire('gamesOffered')).ready === false && !!lecture && (await suivis()).length === l.length);
+  await nav.eval(pop.sid, `chrome.storage.local.get('settings').then(({ settings }) => chrome.storage.local.set({ settings: { ...settings, games: [...settings.games, 'Nouveau A', 'Nouveau B'] }, gamesNew: [{ game: 'Nouveau A', at: Date.now() - 1000 }, { game: 'Nouveau B', at: Date.now() }] })).then(() => true)`);
+  await sleep(400);
+  controle('nouveaux jeux : les noms sont dits', (await nav.eval(pop.sid, `document.querySelector('.added').textContent`)).includes('Nouveau B, Nouveau A'));
+  await nav.capturer(pop.sid, path.join(sortie, 'ajout-3-auto.png'), { pleineHauteur: false });
+  await cliquer(`document.querySelector('[data-fk="rm:nouveaua"]')`);
+  controle('nouveaux jeux : celui qu\'on retire n\'est plus cite', !(await nav.eval(pop.sid, `document.querySelector('.added').textContent`)).includes('Nouveau A'));
+  await cliquer(bouton('freshUndo'));
+  controle('nouveaux jeux : retires, et notes comme vus', (await suivis()).length === l.length && (await lire('gamesOffered')).keys.includes('nouveaua'));
+  await cliquer(`document.querySelector('#game-auto .mini')`);
+  controle('nouveaux jeux : coupe', (await lire('settings')).gamesAuto === false && await lire('gamesOffered') === null);
   const erreurs = nav.erreursConsole(pop.sid);
   controle('ajout : aucune erreur console', erreurs.length === 0, erreurs.join(' | '));
 }
