@@ -1,0 +1,74 @@
+# Publication du soir : au plus une version par jour pour ceux qui utilisent l'extension, avec les notes
+# de tout ce qui a change depuis la derniere. Rien a publier : le passage ne fait rien.
+# 19 h a Paris, ete comme hiver : deux horaires UTC, et l'heure locale tranche.
+# A la main (onglet Actions) : publie tout de suite, ou essaie avec un brouillon aussitot efface.
+name: Publication du soir
+on:
+  schedule:
+    - cron: '7 17 * * *'
+    - cron: '7 18 * * *'
+  workflow_dispatch:
+    inputs:
+      essai:
+        description: Essai seulement (brouillon cree puis efface, rien de publie)
+        type: boolean
+        default: true
+permissions:
+  contents: write
+concurrency:
+  group: publication
+  cancel-in-progress: false
+jobs:
+  publier:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ESSAI: ${{ inputs.essai || false }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Faut-il publier ?
+        id: choix
+        run: |
+          heure=$(TZ=Europe/Paris date +%-H)
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$heure" -lt 19 ]; then echo "Il est $heure h a Paris : le prochain passage s'en charge."; exit 0; fi
+          derniere=$(gh release view --json tagName --jq .tagName)
+          if [ "$ESSAI" = true ]; then derniere=v0.0.0; fi
+          version=$(node tools/publication.js "$derniere" "$RUNNER_TEMP/notes.md")
+          if [ -z "$version" ]; then echo "$derniere est deja la derniere version."; exit 0; fi
+          echo "A publier : $version (derniere : $derniere)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Tests
+        if: steps.choix.outputs.version
+        run: |
+          git ls-files '*.js' | xargs -n1 node --check
+          node --test test/*.test.js
+      - name: Zip
+        if: steps.choix.outputs.version
+        env:
+          VERSION: ${{ steps.choix.outputs.version }}
+        run: |
+          git ls-files | grep -vE '^(\.|assets/|docs/|test/|tools/)' | zip -X -q "$RUNNER_TEMP/twitch-auto-v$VERSION.zip" -@
+          unzip -l "$RUNNER_TEMP/twitch-auto-v$VERSION.zip"
+      - name: Essai
+        if: steps.choix.outputs.version && env.ESSAI == 'true'
+        env:
+          VERSION: ${{ steps.choix.outputs.version }}
+        run: |
+          gh release create "essai-$GITHUB_RUN_ID" "$RUNNER_TEMP/twitch-auto-v$VERSION.zip" --draft --target "$GITHUB_SHA" --title "Essai" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release delete "essai-$GITHUB_RUN_ID" --yes
+      - name: Publier
+        if: steps.choix.outputs.version && env.ESSAI != 'true'
+        env:
+          VERSION: ${{ steps.choix.outputs.version }}
+        run: |
+          gh release create "v$VERSION" "$RUNNER_TEMP/twitch-auto-v$VERSION.zip" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
+          mkdir "$RUNNER_TEMP/relu" && gh release download "v$VERSION" --dir "$RUNNER_TEMP/relu"
+          cmp "$RUNNER_TEMP/relu/twitch-auto-v$VERSION.zip" "$RUNNER_TEMP/twitch-auto-v$VERSION.zip"
