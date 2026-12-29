@@ -977,8 +977,8 @@ function farmSend(type, key) {
   } catch (e) { /* contexte invalide */ }
 }
 async function loadGames() {
-  const { settings = {}, campaigns, farm = {}, stats = {}, gamesSeen, earned, gamesBulk } = await chrome.storage.local.get(['settings', 'campaigns', 'farm', 'stats', 'gamesSeen', 'earned', 'gamesBulk']);
-  renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, gamesSeen, earned, gamesBulk, Date.now());
+  const { settings = {}, campaigns, farm = {}, stats = {}, gamesSeen, earned, gamesBulk, gamesNew } = await chrome.storage.local.get(['settings', 'campaigns', 'farm', 'stats', 'gamesSeen', 'earned', 'gamesBulk', 'gamesNew']);
+  renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, gamesSeen, earned, { gamesBulk, gamesNew }, Date.now());
 }
 function rowText(r, farming, firstOpen, now) {
   const when = r.end ? TAUtil.formatRelativeFuture(r.end, now, currentLang) : '';
@@ -1015,7 +1015,7 @@ function nowCard(settings, list, farm, p, now) {
 }
 function readFailKey(farm) { return farm.readFail && farm.readFail.why === 'login' ? 'games.failLogin' : 'games.failRead'; }
 
-function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, gamesBulk, now) {
+function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added, now) {
   const { games, gamesFirst, gamesOrder } = TAFarm.sanitizeFarm(settings);
   const manual = gamesOrder === 'manual';
   followed = games;
@@ -1037,13 +1037,14 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, gamesB
   knownGames = TAFarm.rememberGames(gamesSeen, list).map((g) => openGames.find((x) => TAFarm.key(x) === TAFarm.key(g)) || g);
   listRead = !!list;
   const others = openGames.filter((g) => !mine.has(TAFarm.key(g)));
-  const bulk = bulkLeft({ games, gamesFirst }, gamesBulk, now);
-  const fresh = !!campaigns && now - campaigns.ts < 2 * TAFarm.LIST_TTL_MS;
-  const read = farm.reading ? 'reading' : fresh ? '' : farm.readFail && farm.readFail.at > ((campaigns && campaigns.ts) || 0) ? readFailKey(farm) : campaigns ? 'games.old' : 'games.none';
+  const bulk = TAFarm.bulkLeft(settings, added.gamesBulk, now);
+  const fresh = TAFarm.freshLeft(settings, added.gamesNew, now);
+  const recent = !!campaigns && now - campaigns.ts < 2 * TAFarm.LIST_TTL_MS;
+  const read = farm.reading ? 'reading' : recent ? '' : farm.readFail && farm.readFail.at > ((campaigns && campaigns.ts) || 0) ? readFailKey(farm) : campaigns ? 'games.old' : 'games.none';
 
   // Rien de change a l'ecran : on ne touche a rien (focus, lecteur d'ecran, saisie en cours).
   const ago = campaigns ? TAUtil.formatRelativeTime(campaigns.ts, now, currentLang) : '';
-  const sig = JSON.stringify([currentLang, off, manual, card, rows, others, bulk, settings.gamesAuto === true, read, read ? ago : '', gameMsg]);
+  const sig = JSON.stringify([currentLang, off, manual, card, rows, others, bulk.length, fresh, settings.gamesAuto === true, read, read ? ago : '', gameMsg]);
   if (sig === gamesSig) return;
   gamesSig = sig;
   const root = document.getElementById('tab-games');
@@ -1067,7 +1068,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, gamesB
   // Lecteur d'ecran : le changement de jeu ou d'etat seulement, pas les minutes qui defilent.
   setText(document.getElementById('farm-say'), card ? t(card.eyebrow) + ' : ' + card.title : '');
 
-  document.getElementById('game-auto').hidden = !rows.length;
+  document.getElementById('game-auto').hidden = !rows.length && settings.gamesAuto !== true;   // allumee, on doit pouvoir la couper
   document.getElementById('games-auto').checked = settings.gamesAuto === true;
   document.getElementById('games-auto').disabled = off;
   document.getElementById('game-order').hidden = rows.length < 2;
@@ -1122,14 +1123,17 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, gamesB
   if (finder.open) renderFinder();
   const sug = document.getElementById('game-sug');
   sug.replaceChildren();
-  if (bulk.length) {
+  // Ajoutes tout seuls, puis ajoutes d'un coup : dits et annulables chacun de son cote.
+  const names = fresh.slice(0, 3).join(', ') + (fresh.length > 3 ? '…' : '');
+  [[fresh, 'fresh', { n: fresh.length, names }, 'gamesNew'], [bulk, 'bulk', { n: bulk.length }, 'gamesBulk']].forEach(([left, id, vars, store]) => {
+    if (!left.length) return;
     const line = document.createElement('div'); line.className = 'sug added';
-    const e = document.createElement('span'); e.className = 'fine'; e.textContent = gamesBulk.auto ? t('games.bulkAuto', { n: bulk.length, names: bulk.slice(0, 3).join(', ') + (bulk.length > 3 ? '…' : '') }) : t('games.bulk', { n: bulk.length });
-    const undo = makeButton(t('games.bulkUndo'), 'add', () => { gameInput.focus(); undoBulk(); });
-    undo.dataset.fk = 'bulkUndo';
+    const e = document.createElement('span'); e.className = 'fine'; e.textContent = t('games.' + id, vars);
+    const undo = makeButton(t(`games.${id}Undo`), 'add', () => { gameInput.focus(); undoAdded(store); });
+    undo.dataset.fk = id + 'Undo';
     line.append(e, undo);
     sug.appendChild(line);
-  }
+  });
   if (others.length) {
     const e = document.createElement('p'); e.className = 'fine'; e.textContent = t('games.others');
     const chips = document.createElement('div'); chips.className = 'sug';
@@ -1174,10 +1178,10 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, gamesB
 function saveGames(change, more) {
   gameMsg = null;
   settingsChain = settingsChain.then(() => TAUtil.settingsLock(async () => {
-    const { settings = {}, gamesBulk = null, gamesOffered = null } = await chrome.storage.local.get(['settings', 'gamesBulk', 'gamesOffered']);
+    const { settings = {}, gamesBulk = null, gamesNew = null, gamesOffered = null } = await chrome.storage.local.get(['settings', 'gamesBulk', 'gamesNew', 'gamesOffered']);
     const farm = TAFarm.sanitizeFarm(settings);
-    const next = change(farm, settings, gamesBulk);
-    await chrome.storage.local.set({ settings: { ...settings, ...next, ...TAFarm.sanitizeFarm({ ...farm, ...next }) }, ...(more && more({ gamesBulk, gamesOffered })) });
+    const next = change(farm, settings, { gamesBulk, gamesNew });
+    await chrome.storage.local.set({ settings: { ...settings, ...next, ...TAFarm.sanitizeFarm({ ...farm, ...next }) }, ...(more && more({ gamesBulk, gamesNew, gamesOffered })) });
   })).catch(() => {});
 }
 // Ajout groupe : tous les jeux qui ont une campagne ouverte, apres ceux de la liste. Annulable d'un clic
@@ -1187,17 +1191,15 @@ function addAllGames(names) {
 }
 // Un jeu retire ou rajoute a la main ne fait plus partie de l'ajout groupe : l'annuler n'y touche pas. Il
 // compte aussi comme deja vu : l'ajout automatique ne le remettra pas.
-const outOfBulk = (k) => ({ gamesBulk, gamesOffered }) => ({
+const outOfBulk = (k) => ({ gamesBulk, gamesNew, gamesOffered }) => ({
+  gamesNew: Array.isArray(gamesNew) ? gamesNew.filter((x) => TAFarm.key(x.game) !== k) : null,
   gamesBulk: gamesBulk && Array.isArray(gamesBulk.games) ? { ...gamesBulk, games: gamesBulk.games.filter((g) => TAFarm.key(g) !== k) } : null,
   gamesOffered: Array.isArray(gamesOffered) ? [...new Set([...gamesOffered, k])] : null
 });
-function bulkLeft(s, bulk, now) {
-  if (!bulk || !Array.isArray(bulk.games) || !(now - bulk.ts < TAFarm.BULK_UNDO_MS)) return [];
-  const added = new Set(TAFarm.sanitizeGames(bulk.games).map(TAFarm.key));
-  return s.games.filter((g) => added.has(TAFarm.key(g)) && !s.gamesFirst.includes(g));
-}
-function undoBulk() {
-  saveGames((s, all, bulk) => { const out = new Set(bulkLeft(s, bulk, Date.now())); return { games: s.games.filter((g) => !out.has(g)) }; }, () => ({ gamesBulk: null }));
+// store : 'gamesBulk' (Tout ajouter) ou 'gamesNew' (ajoutes tout seuls).
+function undoAdded(store) {
+  const left = store === 'gamesNew' ? TAFarm.freshLeft : TAFarm.bulkLeft;
+  saveGames((s, all, added) => { const out = new Set(left(s, added[store], Date.now())); return { games: s.games.filter((g) => !out.has(g)) }; }, () => ({ [store]: null }));
 }
 function addGame(name) {
   const k = TAFarm.key(name);
@@ -1307,12 +1309,12 @@ document.querySelectorAll('#game-order [data-order]').forEach((b) => {
   }));
 });
 document.getElementById('auto-farm').addEventListener('change', (e) => update('autoFarm', e.target.checked));
-// Allumee : les jeux deja ouverts sont notes comme vus, seuls les suivants seront ajoutes. Campagnes pas
-// encore lues : la premiere lecture les notera (null).
+// Allumee : la page Campagnes est relue tout de suite, et ses jeux sont notes comme deja vus (gamesOffered
+// vide : la prochaine lecture note sans rien ajouter). La liste gardee ici peut dater de plusieurs jours.
 document.getElementById('games-auto').addEventListener('change', (e) => {
   const on = e.target.checked;
-  const seen = on && listRead && openGames.length ? openGames.map(TAFarm.key) : null;
-  saveGames(() => ({ gamesAuto: on }), () => ({ gamesOffered: seen }));
+  saveGames(() => ({ gamesAuto: on }), () => ({ gamesOffered: null }));
+  if (on) settingsChain.then(() => farmSend('readCampaigns'));
 });
 
 // ---------------------------------------------------------------------------
@@ -1443,7 +1445,7 @@ async function applyImport(data) {
       if (g.length || !data.settings.games.length) Object.assign(clean, TAFarm.sanitizeFarm(data.settings));
     }
     n = Object.keys(clean).length;
-    if (clean.games) await chrome.storage.local.remove('gamesBulk');   // une autre liste : l'ajout groupe ne la concerne pas
+    if (clean.games) await chrome.storage.local.remove(['gamesBulk', 'gamesNew']);   // une autre liste : l'ajout groupe ne la concerne pas
     if (n) await patchSettings(clean);
   }
   const hasStats = (data.stats && typeof data.stats === 'object') || Array.isArray(data.history);
