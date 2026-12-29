@@ -229,6 +229,11 @@ assert.strictEqual(nextFallback(['a', 'b', 'c'], 'c'), '', 'bout de la liste : o
 assert.strictEqual(nextFallback([], 'a'), '');
 assert.strictEqual(nextFallback(null, 'a'), '');
 
+{ // Quatre drops du meme nom, deux campagnes du meme nom : le dernier de la liste ne bouge pas, un autre si.
+  const four = (a) => [a, 30, 80, 40].map((percent) => ({ game: 'Rust', gameSlug: 'rust', campaign: 'C', name: 'Rare', percent, remainingMin: 60 }));
+  const M = 60000; const run = (b) => { let r = trackProgress({}, four(10), 0, { rust: 0 }); r = trackProgress(r.progress, four(b), 20 * M, { rust: 1200 }); return trackProgress(r.progress, four(b), 40 * M, { rust: 2400 }).stuck.length; };
+  assert.deepStrictEqual([run(11), run(10)], [0, 1]);
+}
 // trackProgress : un drop est BLOQUE si son % ne bouge plus depuis 30 min ALORS qu'on regarde
 // SON jeu (temps de lecture compte par jeu : { slug: secondes })
 {

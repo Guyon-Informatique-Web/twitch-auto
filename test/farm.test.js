@@ -209,6 +209,19 @@ assert.deepStrictEqual(F.moveGame({ games: G, gamesFirst: ['Palia'] }, 'palia', 
   // Reservee et ouverte du meme nom : l'ouverte avance, la reservee reste de cote.
   { const l = [c({ chans: ['a'] }), c({ id: 'o' })]; const a = F.asideNote('z', 0, l, inv([10, 480]), null, 0);
     assert.strictEqual(F.asideUntil(a, 'z', l, inv([11, 475]), null, 0) / H1, 12); }
+  // Tarkov, 29/12/2026 : ouverte et reservee du meme nom, meme fin, mise de cote notee avant la 1.21. La duree
+  // dit a qui est un drop, s'il n'est plus a gagner que dans une des deux.
+  {
+    const mins = [540, 600, 60, 120, 180, 240, 300, 360, 420, 480]; const own = [60, 120, 180, 240, 300];
+    const o = c({ id: 'o', end: 15.3 * H1, mins, ids: mins.map((m) => 'o' + m) }); const r = c({ end: 15.3 * H1, mins: own, ids: own.map((m) => 'r' + m), chans: ['a'] });
+    const card = (m, p) => [p, Math.round(m * (1 - p / 100))]; const earned = { ids: ['o60', 'o120', 'r60'] };
+    const now = (n, m) => inv(...[[600, 21], [180, 72], [240, 54], [300, 43], [360, 36], [420, 30], [480, 27], [540, 24]].map(([x, p]) => card(x, p + n)), ...[[120, 80], [180, 53], [240, 40], [300, 32]].map(([x, p]) => card(x, p + m)));
+    const until = (a, k, st) => F.asideUntil(a, k, [o, r], st, earned, 9.4 * H1) / H1;
+    assert.strictEqual(until({ until: 12 * H1, why: 'stuck', was: { o: { n: 0, sum: 0, todo: 8 } } }, 'rust', now(0, 0)), 1, 'des drops commences seraient perdus');
+    const note = (k) => F.asideNote(k, 2, [o, r], now(0, 0), earned, 0);
+    assert.deepStrictEqual([until(note('rust'), 'rust', now(1, 0)), until(note('z'), 'z', now(1, 0))], [0, 12], 'l ouverte avance');
+    assert.deepStrictEqual([until(note('rust'), 'rust', now(0, 1)), until(note('z'), 'z', now(0, 1))], [12, 0], 'la reservee avance');
+  }
   // Une carte apparait apres coup : c'est la hausse suivante qui leve la mise de cote (note d'avant la 1.21 comprise).
   for (const a of [F.asideNote('rust', 2, [c()], inv(), null, 0), { until: 12 * H1, why: 'stuck' }]) {
     const at = (p) => F.asideUntil(a, 'rust', [c()], inv([p, 30]), null, 0) / H1;

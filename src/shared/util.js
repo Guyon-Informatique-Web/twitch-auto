@@ -530,14 +530,18 @@
     // Lecture "propre" : un jeu nomme "constructor" ne doit pas lire Object.prototype.
     const watchOf = (slug) => (slug ? (Object.prototype.hasOwnProperty.call(games, slug) ? Number(games[slug]) || 0 : 0) : null);
     const items = (Array.isArray(list) ? list : []).filter((d) => d && typeof d === 'object');
+    // Des drops du meme nom (Tarkov en a cinq "Rare") partagent leur suivi : c'est leur total qui bouge.
+    const sums = new Map();
+    items.forEach((d) => sums.set(dropKey(d), (sums.get(dropKey(d)) || 0) + (Number(d.percent) || 0)));
     items.forEach((d) => {
       const key = dropKey(d);
+      const pct = sums.get(key);
       const p = prev && Object.prototype.hasOwnProperty.call(prev, key) ? prev[key] : null;
       // Meme % : on garde le suivi. Jeu inconnu au premier releve (watch null) puis lu : le
       // compteur de lecture part de maintenant, la date du dernier mouvement est gardee.
-      progress[key] = (p && p.pct === d.percent && p.watch !== undefined)
+      progress[key] = (p && p.pct === pct && p.watch !== undefined)
         ? { ...p, watch: p.watch == null ? watchOf(d.gameSlug) : p.watch }
-        : { pct: d.percent, since: now, watch: watchOf(d.gameSlug), notified: false };
+        : { pct, since: now, watch: watchOf(d.gameSlug), notified: false };
     });
     const moving = new Set();
     items.forEach((d) => { if (now - progress[dropKey(d)].since < STUCK_MS) moving.add((d.game || '') + '|' + (d.campaign || '')); });
@@ -549,6 +553,7 @@
       const perPct = typeof d.remainingMin === 'number' && d.percent < 100 ? d.remainingMin / (100 - d.percent) : 0;
       const thr = Math.max(STUCK_MS, 2 * perPct * 60000);
       const watched = watchOf(d.gameSlug) - e.watch;
+      if (stuck.some((x) => x.key === key)) return;                       // une alerte par nom
       if (now - e.since >= thr && watched >= (thr / 1000) * STUCK_WATCH_RATIO) {
         stuck.push({
           key, name: d.name || '', game: d.game || '', campaign: d.campaign || '', gameSlug: d.gameSlug,
