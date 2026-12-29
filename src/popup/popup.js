@@ -961,6 +961,7 @@ document.getElementById('diag-test-btn').addEventListener('click', async () => {
 // liste affichee est exactement celle qu'il suit.
 // ---------------------------------------------------------------------------
 const GAME_SUGGESTIONS = 3;
+const BULK_UNDO_MS = 24 * 3600 * 1000;   // un ajout groupe peut etre annule pendant ce temps
 let gamesSig = '';
 let followed = [];
 let shown = [];          // les memes, dans l'ordre affiche
@@ -977,8 +978,8 @@ function farmSend(type, key) {
   } catch (e) { /* contexte invalide */ }
 }
 async function loadGames() {
-  const { settings = {}, campaigns, farm = {}, stats = {}, gamesSeen, earned } = await chrome.storage.local.get(['settings', 'campaigns', 'farm', 'stats', 'gamesSeen', 'earned']);
-  renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, gamesSeen, earned, Date.now());
+  const { settings = {}, campaigns, farm = {}, stats = {}, gamesSeen, earned, gamesBulk } = await chrome.storage.local.get(['settings', 'campaigns', 'farm', 'stats', 'gamesSeen', 'earned', 'gamesBulk']);
+  renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, gamesSeen, earned, gamesBulk, Date.now());
 }
 function rowText(r, farming, firstOpen, now) {
   const when = r.end ? TAUtil.formatRelativeFuture(r.end, now, currentLang) : '';
@@ -1015,7 +1016,7 @@ function nowCard(settings, list, farm, p, now) {
 }
 function readFailKey(farm) { return farm.readFail && farm.readFail.why === 'login' ? 'games.failLogin' : 'games.failRead'; }
 
-function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, now) {
+function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, gamesBulk, now) {
   const { games, gamesFirst, gamesOrder } = TAFarm.sanitizeFarm(settings);
   const manual = gamesOrder === 'manual';
   followed = games;
@@ -1037,12 +1038,13 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, now) {
   knownGames = TAFarm.rememberGames(gamesSeen, list).map((g) => openGames.find((x) => TAFarm.key(x) === TAFarm.key(g)) || g);
   listRead = !!list;
   const others = openGames.filter((g) => !mine.has(TAFarm.key(g)));
+  const bulk = bulkLeft({ games, gamesFirst }, gamesBulk, now);
   const fresh = !!campaigns && now - campaigns.ts < 2 * TAFarm.LIST_TTL_MS;
   const read = farm.reading ? 'reading' : fresh ? '' : farm.readFail && farm.readFail.at > ((campaigns && campaigns.ts) || 0) ? readFailKey(farm) : campaigns ? 'games.old' : 'games.none';
 
   // Rien de change a l'ecran : on ne touche a rien (focus, lecteur d'ecran, saisie en cours).
   const ago = campaigns ? TAUtil.formatRelativeTime(campaigns.ts, now, currentLang) : '';
-  const sig = JSON.stringify([currentLang, off, manual, card, rows, others.slice(0, GAME_SUGGESTIONS), others.length, read, read ? ago : '', gameMsg]);
+  const sig = JSON.stringify([currentLang, off, manual, card, rows, others, bulk.length, read, read ? ago : '', gameMsg]);
   if (sig === gamesSig) return;
   gamesSig = sig;
   const root = document.getElementById('tab-games');
@@ -1082,7 +1084,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, now) {
       const side = document.createElement('span'); side.className = 'side';
       const rm = makeButton('×', 'ib', () => {
         document.getElementById('game-input').focus();   // la ligne disparait, pas le focus
-        saveGames((s) => ({ games: s.games.filter((x) => TAFarm.key(x) !== key) }));
+        saveGames((s) => ({ games: s.games.filter((x) => TAFarm.key(x) !== key) }), outOfBulk(key));
       });
       const star = makeButton(first ? '★' : '☆', 'ib star', () => saveGames((s) => ({
         gamesFirst: s.gamesFirst.includes(game) ? s.gamesFirst.filter((x) => x !== game) : [...s.gamesFirst, game] })));
@@ -1118,6 +1120,14 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, now) {
   if (finder.open) renderFinder();
   const sug = document.getElementById('game-sug');
   sug.replaceChildren();
+  if (bulk.length) {
+    const line = document.createElement('div'); line.className = 'sug added';
+    const e = document.createElement('span'); e.className = 'fine'; e.textContent = t('games.bulk', { n: bulk.length });
+    const undo = makeButton(t('games.bulkUndo'), 'add', () => { gameInput.focus(); undoBulk(); });
+    undo.dataset.fk = 'bulkUndo';
+    line.append(e, undo);
+    sug.appendChild(line);
+  }
   if (others.length) {
     const e = document.createElement('p'); e.className = 'fine'; e.textContent = t('games.others');
     const chips = document.createElement('div'); chips.className = 'sug';
@@ -1129,7 +1139,12 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, now) {
     });
     sug.append(e, chips);
     if (others.length > GAME_SUGGESTIONS) {
-      const more = document.createElement('p'); more.className = 'fine'; more.textContent = t('games.othersMore', { n: others.length - GAME_SUGGESTIONS });
+      const more = document.createElement('div'); more.className = 'sug';
+      const see = makeButton(t('games.seeAll', { n: others.length }), 'add', () => { gameInput.value = ''; gameInput.focus(); openFinder(); });
+      see.dataset.fk = 'seeAll';
+      const all = makeButton(t('games.addAll', { n: others.length }), 'add', () => { gameInput.focus(); addAllGames(others); });
+      all.dataset.fk = 'addAll';
+      more.append(see, all);
       sug.appendChild(more);
     }
   }
@@ -1153,22 +1168,37 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, now) {
   restoreFocus(root, focusKey);
 }
 // Modification de la liste, des priorites ou de l'ordre, en file comme les autres reglages.
-function saveGames(change) {
+// bulkOf : ce que devient le dernier ajout groupe (gamesBulk), ecrit en meme temps que la liste.
+function saveGames(change, bulkOf) {
   gameMsg = null;
   settingsChain = settingsChain.then(async () => {
-    const { settings = {} } = await chrome.storage.local.get('settings');
+    const { settings = {}, gamesBulk = null } = await chrome.storage.local.get(['settings', 'gamesBulk']);
     const farm = TAFarm.sanitizeFarm(settings);
-    const next = change(farm, settings);
-    await chrome.storage.local.set({ settings: { ...settings, ...next, ...TAFarm.sanitizeFarm({ ...farm, ...next }) } });
+    const next = change(farm, settings, gamesBulk);
+    await chrome.storage.local.set({ settings: { ...settings, ...next, ...TAFarm.sanitizeFarm({ ...farm, ...next }) }, ...(bulkOf && { gamesBulk: bulkOf(gamesBulk) }) });
   }).catch(() => {});
+}
+// Ajout groupe : tous les jeux qui ont une campagne ouverte, apres ceux de la liste. Annulable d'un clic
+// pendant 24 h ; un jeu qui a recu l'etoile entre-temps est garde.
+function addAllGames(names) {
+  saveGames((s) => ({ games: [...s.games, ...names] }), () => ({ ts: Date.now(), games: names }));
+}
+// Un jeu retire ou rajoute a la main ne fait plus partie de l'ajout groupe : l'annuler n'y touche pas.
+const outOfBulk = (k) => (bulk) => (bulk && Array.isArray(bulk.games) ? { ...bulk, games: bulk.games.filter((g) => TAFarm.key(g) !== k) } : null);
+function bulkLeft(s, bulk, now) {
+  if (!bulk || !Array.isArray(bulk.games) || !(now - bulk.ts < BULK_UNDO_MS)) return [];
+  const added = new Set(TAFarm.sanitizeGames(bulk.games).map(TAFarm.key));
+  return s.games.filter((g) => added.has(TAFarm.key(g)) && !s.gamesFirst.includes(g));
+}
+function undoBulk() {
+  saveGames((s, all, bulk) => { const out = new Set(bulkLeft(s, bulk, Date.now())); return { games: s.games.filter((g) => !out.has(g)) }; }, () => null);
 }
 function addGame(name) {
   const k = TAFarm.key(name);
   if (!k) return false;
   const known = knownGames.find((x) => TAFarm.key(x) === k);
   if (followed.some((g) => TAFarm.key(g) === k)) { gameMsg = { key: 'games.dup', vars: { game: name.slice(0, 60) } }; loadGames(); return true; }
-  if (followed.length >= TAFarm.MAX_GAMES) { gameMsg = { key: 'games.full', vars: { n: TAFarm.MAX_GAMES } }; loadGames(); return false; }
-  saveGames((s) => ({ games: [...s.games, known || name] }));   // nom officiel si connu
+  saveGames((s) => ({ games: [...s.games, known || name] }), outOfBulk(k));   // nom officiel si connu
   if (listRead && !gameEnds.has(k)) gameMsg = { key: known ? 'games.noneOpen' : 'games.unknownName', vars: { game: (known || name).slice(0, 60) } };
   farmSend('farmResume', k);   // un jeu passe puis rajoute repart de zero
   return true;
@@ -1179,8 +1209,14 @@ const finder = { open: false, at: -1, items: [] };
 const gameInput = document.getElementById('game-input');
 const gameList = document.getElementById('game-list');
 function closeFinder() { finder.open = false; finder.at = -1; renderFinder(); }
-function openFinder() { finder.open = true; finder.at = -1; renderFinder(); }
-function pickGame(name) { if (addGame(name)) gameInput.value = ''; gameInput.focus(); closeFinder(); }
+function openFinder() { finder.open = true; finder.at = -1; gameList.scrollTop = 0; renderFinder(); }
+// Liste parcourue sans rien taper : elle reste ouverte, pour en ajouter plusieurs a la suite.
+function pickGame(name) {
+  const browsing = finder.open && !gameInput.value.trim();
+  if (addGame(name)) gameInput.value = '';
+  gameInput.focus();
+  if (!browsing) closeFinder();
+}
 function renderFinder() {
   const typed = gameInput.value.trim();
   const mine = new Set(followed.map(TAFarm.key));
@@ -1189,10 +1225,13 @@ function renderFinder() {
   finder.items = found.map((x) => ({ ...x, end: gameEnds.get(TAFarm.key(x.name)) }));
   // Rien d'exact : on peut quand meme suivre ce qui est tape, pour un jeu que l'extension n'a jamais vu.
   if (found.length && TAFarm.key(typed) && !mine.has(TAFarm.key(typed)) && found[0].rank > 0) finder.items.push({ name: typed, raw: true });
-  finder.at = was ? finder.items.findIndex((x) => x.name === was.name && !x.raw === !was.raw) : -1;
+  const same = was ? finder.items.findIndex((x) => x.name === was.name && !x.raw === !was.raw) : -1;
+  // Celui qui vient d'etre ajoute quitte la liste : le suivant prend sa place.
+  finder.at = was && same < 0 && !typed ? Math.min(finder.at, finder.items.length - 1) : same;
   gameList.hidden = !finder.items.length;
   gameInput.setAttribute('aria-expanded', String(!gameList.hidden));
   const now = Date.now();
+  const top = gameList.scrollTop;
   gameList.replaceChildren(...finder.items.map((x, i) => {
     const li = document.createElement('li');
     li.id = 'game-opt-' + i;
@@ -1204,10 +1243,11 @@ function renderFinder() {
       s.textContent = x.end ? t('games.ends', { when: TAUtil.formatRelativeFuture(x.end, now, currentLang) }) : t('games.st.empty');
       li.append(s);
     }
-    li.addEventListener('mousedown', (e) => e.preventDefault());   // le champ garde le focus
-    li.addEventListener('click', () => pickGame(x.name));
+    // Double-clic : le second tomberait sur le jeu suivant, qui a pris la place.
+    li.addEventListener('click', (e) => { if (e.detail < 2) pickGame(x.name); });
     return li;
   }));
+  gameList.scrollTop = top;
   const on = gameList.children[finder.at];
   if (on) { gameInput.setAttribute('aria-activedescendant', on.id); on.scrollIntoView({ block: 'nearest' }); }
   else gameInput.removeAttribute('aria-activedescendant');
@@ -1215,6 +1255,12 @@ function renderFinder() {
 gameInput.addEventListener('input', () => { gameMsg = null; setText(document.getElementById('game-msg'), ''); openFinder(); });
 gameInput.addEventListener('click', openFinder);
 gameInput.addEventListener('blur', closeFinder);
+gameList.addEventListener('mousedown', (e) => e.preventDefault());   // le champ garde le focus, meme en tirant la barre de defilement
+// Bouton clique sous la liste ouverte : elle ne se referme qu'apres le clic. Sinon la page remonte entre
+// l'appui et le relachement, et le clic tombe a cote.
+const outside = (e) => finder.open && !gameList.contains(e.target) && e.target.closest('button, label, input') && e.target !== gameInput;
+document.addEventListener('mousedown', (e) => { if (outside(e)) e.preventDefault(); });
+document.addEventListener('click', (e) => { if (outside(e) && e.target.dataset.fk !== 'seeAll') closeFinder(); });
 gameInput.addEventListener('keydown', (e) => {
   if (e.isComposing) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -1384,6 +1430,7 @@ async function applyImport(data) {
       if (g.length || !data.settings.games.length) Object.assign(clean, TAFarm.sanitizeFarm(data.settings));
     }
     n = Object.keys(clean).length;
+    if (clean.games) await chrome.storage.local.remove('gamesBulk');   // une autre liste : l'ajout groupe ne la concerne pas
     if (n) await patchSettings(clean);
   }
   const hasStats = (data.stats && typeof data.stats === 'object') || Array.isArray(data.history);
