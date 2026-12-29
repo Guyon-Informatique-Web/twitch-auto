@@ -337,7 +337,7 @@ function addNewGames(list, now) {
   return TAUtil.settingsLock(async () => {
     const { settings, gamesOffered, gamesNew } = await chrome.storage.local.get(['settings', 'gamesOffered', 'gamesNew']);
     if (!settings || settings.enabled === false || settings.gamesAuto !== true) return;
-    const { add, offered } = TAFarm.autoGames(settings.games, list, gamesOffered, now);
+    const { add, offered } = TAFarm.autoGames(settings, list, gamesOffered, now);
     if (JSON.stringify(offered) === JSON.stringify(gamesOffered)) return;
     const set = { gamesOffered: offered };
     if (add.length) {

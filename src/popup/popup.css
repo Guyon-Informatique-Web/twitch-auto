@@ -239,12 +239,25 @@ section h2::after { content: ""; flex: 1; height: 1px; background: var(--line); 
 .found { list-style: none; margin: 6px 0 0; padding: 4px; max-height: 196px; overflow-y: auto; border: 1px solid #4b3a7a; border-radius: 8px; background: var(--surface); }
 .found[hidden] { display: none; }
 .found li { padding: 6px 8px; border-radius: 6px; font-size: 12px; cursor: pointer; overflow-wrap: anywhere; }
+.found li { display: flex; align-items: center; gap: 8px; }
+.found li > span { flex: 1; min-width: 0; }
+.found li .add, .blocked li .add { flex: none; }
 .found li small { display: block; font-size: 11px; line-height: 1.4; color: #a3a3ae; }
 .found li:hover, .found li[aria-selected="true"] { background: #2b2440; }
 .found li[aria-selected="true"] { outline: 2px solid var(--cyan); outline-offset: -2px; }
 .sug { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .game-auto { margin-top: 14px; }
 .game-auto[hidden] { display: none; }
+.note { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.note .fine { min-width: 0; overflow-wrap: anywhere; }
+.note .add { margin-top: 8px; }
+.blocked { margin-top: 12px; }
+.blocked summary { min-height: 28px; line-height: 28px; font-size: 12px; font-weight: 600; cursor: pointer; border-radius: 6px; }
+.blocked summary:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+.blocked .fine { margin: 2px 0 6px; }
+.blocked ul { list-style: none; margin: 0; padding: 0; max-height: 196px; overflow-y: auto; }
+.blocked li { display: flex; align-items: center; gap: 8px; padding: 5px 2px; font-size: 12px; border-bottom: 1px solid var(--line); }
+.blocked li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .added { align-items: center; }
 .added .fine { margin: 0; }
 .add { min-height: 28px; max-width: 100%; font-size: 11px; padding: 3px 9px; border-radius: 6px; border: 1px solid #4b3a7a; background: #1f1a2e; color: #c9b4ff; cursor: pointer; overflow-wrap: anywhere; }

@@ -969,6 +969,8 @@ let gameEnds = new Map(); // fin de la premiere campagne de chacun
 let knownGames = [];     // les memes, plus ceux deja vus sur la page Campagnes
 let listRead = false;    // campagnes deja lues au moins une fois
 let gameMsg = null;      // { key, vars } sous le champ d'ajout
+let gameNote = null;     // { what: 'removed' | 'blocked' | 'unblocked', game } : ce qui vient d'etre fait, avec la suite en un clic
+let blocked = [];        // jeux jamais ajoutes tout seuls
 
 function farmSend(type, key) {
   try {
@@ -1019,6 +1021,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added,
   const { games, gamesFirst, gamesOrder } = TAFarm.sanitizeFarm(settings);
   const manual = gamesOrder === 'manual';
   followed = games;
+  blocked = TAFarm.blockedGames(settings);
   const list = campaigns ? campaigns.list : null;
   const off = settings.enabled === false;
   const auto = document.getElementById('auto-farm');
@@ -1036,7 +1039,8 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added,
   openGames = [...new Map(soon.map((c) => [TAFarm.key(c.game), c.game])).values()];
   knownGames = TAFarm.rememberGames(gamesSeen, list).map((g) => openGames.find((x) => TAFarm.key(x) === TAFarm.key(g)) || g);
   listRead = !!list;
-  const others = openGames.filter((g) => !mine.has(TAFarm.key(g)));
+  const no = new Set(blocked.map(TAFarm.key));
+  const others = openGames.filter((g) => !mine.has(TAFarm.key(g)) && !no.has(TAFarm.key(g)));
   const bulk = TAFarm.bulkLeft(settings, added.gamesBulk, now);
   const fresh = TAFarm.freshLeft(settings, added.gamesNew, now);
   const recent = !!campaigns && now - campaigns.ts < 2 * TAFarm.LIST_TTL_MS;
@@ -1044,7 +1048,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added,
 
   // Rien de change a l'ecran : on ne touche a rien (focus, lecteur d'ecran, saisie en cours).
   const ago = campaigns ? TAUtil.formatRelativeTime(campaigns.ts, now, currentLang) : '';
-  const sig = JSON.stringify([currentLang, off, manual, card, rows, others, bulk.length, fresh, settings.gamesAuto === true, read, read ? ago : '', gameMsg]);
+  const sig = JSON.stringify([currentLang, off, manual, card, rows, others, bulk.length, fresh, settings.gamesAuto === true, read, read ? ago : '', gameMsg, gameNote, blocked]);
   if (sig === gamesSig) return;
   gamesSig = sig;
   const root = document.getElementById('tab-games');
@@ -1071,6 +1075,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added,
   document.getElementById('game-auto').hidden = !rows.length && settings.gamesAuto !== true;   // allumee, on doit pouvoir la couper
   document.getElementById('games-auto').checked = settings.gamesAuto === true;
   document.getElementById('games-auto').disabled = off;
+  renderBlocked();
   document.getElementById('game-order').hidden = rows.length < 2;
   document.querySelectorAll('#game-order [data-order]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.order === 'manual') === manual)));
   document.getElementById('game-first').hidden = rows.length < 2;
@@ -1088,6 +1093,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added,
       const rm = makeButton('×', 'ib', () => {
         document.getElementById('game-input').focus();   // la ligne disparait, pas le focus
         saveGames((s) => ({ games: s.games.filter((x) => TAFarm.key(x) !== key) }), outOfBulk(key));
+        gameNote = { what: 'removed', game };
       });
       const star = makeButton(first ? '★' : '☆', 'ib star', () => saveGames((s) => ({
         gamesFirst: s.gamesFirst.includes(game) ? s.gamesFirst.filter((x) => x !== game) : [...s.gamesFirst, game] })));
@@ -1119,6 +1125,11 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added,
     wrap.replaceChildren(ul);
   }
   setText(document.getElementById('game-msg'), gameMsg ? t(gameMsg.key, gameMsg.vars) : '');
+
+  setText(document.getElementById('game-note'), gameNote ? t('games.note.' + gameNote.what, { game: gameNote.game }) : '');
+  const act = document.getElementById('game-note-act');
+  act.hidden = !gameNote;
+  if (gameNote) setText(act, t({ removed: 'games.block', blocked: 'games.undo', unblocked: 'games.addBtn' }[gameNote.what]));
 
   if (finder.open) renderFinder();
   const sug = document.getElementById('game-sug');
@@ -1173,15 +1184,39 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added,
   }
   restoreFocus(root, focusKey);
 }
+function renderBlocked() {
+  const box = document.getElementById('game-blocked');
+  box.hidden = !blocked.length;
+  setText(box.querySelector('summary'), t('games.blocked', { n: blocked.length }));
+  const ul = box.querySelector('ul');
+  const top = ul.scrollTop;
+  ul.replaceChildren(...[...blocked].sort((a, b) => a.localeCompare(b, currentLang, { sensitivity: 'base', numeric: true })).map((game) => {
+    const li = document.createElement('li');
+    const name = document.createElement('span'); name.textContent = game;
+    const btn = makeButton(t('games.unblock'), 'add', (e) => {
+      if (e.detail > 1) return;   // la ligne du dessous a pris la place
+      (blocked.length > 1 ? box.querySelector('summary') : gameInput).focus();   // la ligne disparait, pas le focus
+      unblockGame(game, true);
+    });
+    btn.setAttribute('aria-label', t('games.unblockAria', { game }));
+    btn.dataset.fk = 'unblock:' + TAFarm.key(game);
+    li.append(name, btn);
+    return li;
+  }));
+  ul.scrollTop = top;
+}
 // Modification de la liste, des priorites ou de l'ordre, en file comme les autres reglages.
 // more : autres cles du stockage a ecrire en meme temps, d'apres celles qui y sont.
 function saveGames(change, more) {
   gameMsg = null;
+  gameNote = null;
   settingsChain = settingsChain.then(() => TAUtil.settingsLock(async () => {
     const { settings = {}, gamesBulk = null, gamesNew = null, gamesOffered = null } = await chrome.storage.local.get(['settings', 'gamesBulk', 'gamesNew', 'gamesOffered']);
     const farm = TAFarm.sanitizeFarm(settings);
     const next = change(farm, settings, { gamesBulk, gamesNew });
-    await chrome.storage.local.set({ settings: { ...settings, ...next, ...TAFarm.sanitizeFarm({ ...farm, ...next }) }, ...(more && more({ gamesBulk, gamesNew, gamesOffered })) });
+    const kept = TAFarm.sanitizeFarm({ ...farm, ...next });
+    const gamesBlocked = TAFarm.blockedGames({ games: kept.games, gamesBlocked: next.gamesBlocked || TAFarm.blockedGames(settings) });
+    await chrome.storage.local.set({ settings: { ...settings, ...next, ...kept, gamesBlocked }, ...(more && more({ gamesBulk, gamesNew, gamesOffered })) });
   })).catch(() => {});
 }
 // Ajout groupe : tous les jeux qui ont une campagne ouverte, apres ceux de la liste. Annulable d'un clic
@@ -1195,6 +1230,29 @@ const outOfBulk = (k) => ({ gamesBulk, gamesNew, gamesOffered }) => ({
   gamesNew: Array.isArray(gamesNew) ? gamesNew.filter((x) => TAFarm.key(x.game) !== k) : null,
   gamesBulk: gamesBulk && Array.isArray(gamesBulk.games) ? { ...gamesBulk, games: gamesBulk.games.filter((g) => TAFarm.key(g) !== k) } : null,
   gamesOffered: gamesOffered ? { ...gamesOffered, keys: [...new Set([...gamesOffered.keys, k])] } : null
+});
+function blockGame(game) {
+  const k = TAFarm.key(game);
+  saveGames((s, all) => ({ games: s.games.filter((g) => TAFarm.key(g) !== k), gamesBlocked: [...TAFarm.blockedGames(all), game] }),
+    (d) => { const { gamesBulk, gamesNew } = outOfBulk(k)(d); return { gamesBulk, gamesNew }; });
+  gameNote = { what: 'blocked', game };
+}
+// fresh : le jeu n'est plus compte comme deja vu, l'ajout automatique peut donc le reprendre. Sans lui,
+// on annule un blocage fait a l'instant : le jeu redevient ce qu'il etait.
+function unblockGame(game, fresh) {
+  const k = TAFarm.key(game);
+  saveGames((s, all) => ({ gamesBlocked: TAFarm.blockedGames(all).filter((g) => TAFarm.key(g) !== k) }),
+    ({ gamesOffered }) => (fresh && gamesOffered ? { gamesOffered: { ...gamesOffered, keys: gamesOffered.keys.filter((x) => x !== k) } } : {}));
+  if (fresh) gameNote = { what: 'unblocked', game };
+}
+// Double-clic : le second annulerait ce que le premier vient de faire.
+document.getElementById('game-note-act').addEventListener('click', (e) => {
+  if (!gameNote || e.detail > 1) return;
+  const { what, game } = gameNote;
+  gameInput.focus();   // le bouton change ou disparait, pas le focus
+  if (what === 'removed') blockGame(game);
+  else if (what === 'blocked') unblockGame(game, false);
+  else addGame(game);
 });
 // store : 'gamesBulk' (Tout ajouter) ou 'gamesNew' (ajoutes tout seuls).
 function undoAdded(store) {
@@ -1228,9 +1286,10 @@ function pickGame(name) {
 function renderFinder() {
   const typed = gameInput.value.trim();
   const mine = new Set(followed.map(TAFarm.key));
+  const no = new Set(blocked.map(TAFarm.key));   // bloques : trouves en tapant leur nom, pas dans la liste a parcourir
   const was = finder.items[finder.at];   // la liste peut changer pendant la saisie : on suit le nom, pas la ligne
-  const found = finder.open ? TAFarm.searchGames(typed, typed ? knownGames : openGames, currentLang).filter((x) => !mine.has(TAFarm.key(x.name))) : [];
-  finder.items = found.map((x) => ({ ...x, end: gameEnds.get(TAFarm.key(x.name)) }));
+  const found = finder.open ? TAFarm.searchGames(typed, typed ? [...knownGames, ...blocked.filter((g) => !knownGames.some((x) => TAFarm.key(x) === TAFarm.key(g)))] : openGames, currentLang).filter((x) => !mine.has(TAFarm.key(x.name)) && (typed || !no.has(TAFarm.key(x.name)))) : [];
+  finder.items = found.map((x) => ({ ...x, end: gameEnds.get(TAFarm.key(x.name)), blocked: no.has(TAFarm.key(x.name)) }));
   // Rien d'exact : on peut quand meme suivre ce qui est tape, pour un jeu que l'extension n'a jamais vu.
   if (found.length && TAFarm.key(typed) && !mine.has(TAFarm.key(typed)) && found[0].rank > 0) finder.items.push({ name: typed, raw: true });
   const same = was ? finder.items.findIndex((x) => x.name === was.name && !x.raw === !was.raw) : -1;
@@ -1245,11 +1304,21 @@ function renderFinder() {
     li.id = 'game-opt-' + i;
     li.setAttribute('role', 'option');
     li.setAttribute('aria-selected', String(i === finder.at));
-    li.textContent = x.raw ? t('games.asTyped', { game: x.name }) : x.name;
+    const txt = document.createElement('span'); txt.textContent = x.raw ? t('games.asTyped', { game: x.name }) : x.name;
+    li.append(txt);
     if (!x.raw) {
       const s = document.createElement('small');
-      s.textContent = x.end ? t('games.ends', { when: TAUtil.formatRelativeFuture(x.end, now, currentLang) }) : t('games.st.empty');
-      li.append(s);
+      s.textContent = x.blocked ? t('games.blockedPick') : x.end ? t('games.ends', { when: TAUtil.formatRelativeFuture(x.end, now, currentLang) }) : t('games.st.empty');
+      txt.append(s);
+      li.setAttribute('aria-label', x.name + ', ' + s.textContent);
+    }
+    if (!x.raw && !x.blocked) {
+      // Un bouton dans une option n'est pas lu par un lecteur d'ecran : au clavier, c'est la touche Suppr.
+      const no = makeButton(t('games.block'), 'add', (e) => { e.stopPropagation(); if (e.detail < 2) blockGame(x.name); });
+      no.tabIndex = -1;
+      no.title = t('games.blockTip', { game: x.name });
+      li.setAttribute('aria-keyshortcuts', 'Delete');
+      li.append(no);
     }
     // Double-clic : le second tomberait sur le jeu suivant, qui a pris la place.
     li.addEventListener('click', (e) => { if (e.detail < 2) pickGame(x.name); });
@@ -1260,7 +1329,7 @@ function renderFinder() {
   if (on) { gameInput.setAttribute('aria-activedescendant', on.id); on.scrollIntoView({ block: 'nearest' }); }
   else gameInput.removeAttribute('aria-activedescendant');
 }
-gameInput.addEventListener('input', () => { gameMsg = null; setText(document.getElementById('game-msg'), ''); openFinder(); });
+gameInput.addEventListener('input', () => { gameMsg = null; gameNote = null; setText(document.getElementById('game-note'), ''); document.getElementById('game-note-act').hidden = true; setText(document.getElementById('game-msg'), ''); openFinder(); });
 gameInput.addEventListener('click', openFinder);
 gameInput.addEventListener('blur', closeFinder);
 gameList.addEventListener('mousedown', (e) => e.preventDefault());   // le champ garde le focus, meme en tirant la barre de defilement
@@ -1268,7 +1337,7 @@ gameList.addEventListener('mousedown', (e) => e.preventDefault());   // le champ
 // l'appui et le relachement, et le clic tombe a cote.
 const outside = (e) => finder.open && !gameList.contains(e.target) && e.target.closest('button, label, input') && e.target !== gameInput;
 document.addEventListener('mousedown', (e) => { if (outside(e)) e.preventDefault(); });
-document.addEventListener('click', (e) => { if (outside(e) && e.target.dataset.fk !== 'seeAll') closeFinder(); });
+document.addEventListener('click', (e) => { if (outside(e) && !['seeAll', 'note'].includes(e.target.dataset.fk)) closeFinder(); });
 gameInput.addEventListener('keydown', (e) => {
   if (e.isComposing) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -1277,6 +1346,10 @@ gameInput.addEventListener('keydown', (e) => {
     const n = finder.items.length;
     if (n) finder.at = e.key === 'ArrowDown' ? (finder.at + 1) % n : (finder.at <= 0 ? n : finder.at) - 1;
     renderFinder();
+  } else if (e.key === 'Delete' && finder.open && finder.at >= 0 && gameInput.selectionStart === gameInput.value.length) {
+    const x = finder.items[finder.at];
+    e.preventDefault();
+    if (!e.repeat && x && !x.raw && !x.blocked) blockGame(x.name);   // touche gardee enfoncee : un seul jeu
   } else if (e.key === 'Escape' && !gameList.hidden) {
     e.preventDefault();   // ferme la liste, pas le popup
     closeFinder();
@@ -1444,7 +1517,16 @@ async function applyImport(data) {
       const g = TAFarm.sanitizeGames(data.settings.games);
       if (g.length || !data.settings.games.length) Object.assign(clean, TAFarm.sanitizeFarm(data.settings));
     }
+    if (Array.isArray(data.settings.gamesBlocked)) {
+      const g = TAFarm.sanitizeGames(data.settings.gamesBlocked);
+      if (g.length || !data.settings.gamesBlocked.length) clean.gamesBlocked = g;
+    }
     n = Object.keys(clean).length;
+    // Une sauvegarde d'avant les jeux bloques garde ceux d'ici ; un jeu suivi n'est jamais bloque.
+    if (clean.games || clean.gamesBlocked) {
+      const { settings: here = {} } = await chrome.storage.local.get('settings');
+      clean.gamesBlocked = TAFarm.blockedGames({ games: clean.games || here.games, gamesBlocked: clean.gamesBlocked || here.gamesBlocked });
+    }
     if (clean.games) await chrome.storage.local.remove(['gamesBulk', 'gamesNew']);   // une autre liste : l'ajout groupe ne la concerne pas
     if (n) await patchSettings(clean);
   }

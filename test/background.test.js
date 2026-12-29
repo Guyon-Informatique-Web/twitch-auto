@@ -371,6 +371,11 @@ const names = (o) => Object.keys(o);
     await read('Rust'); assert.deepStrictEqual([g.store.settings.games.slice(3), g.store.gamesNew.map((x) => x.game)], [['Chess', 'Rust'], ['Chess', 'Rust']]);
     g.store.settings.games = three; await read('Chess', 'Rust'); assert.deepStrictEqual(g.store.settings.games, three, 'retires : ils ne reviennent pas');
     g.advance(25 * H); await read('Aion 2'); assert.deepStrictEqual(g.store.gamesNew, [{ game: 'Aion 2', at: g.now() }], 'les anciens ne sont plus notes');
+    // Bloque : pas ajoute a l'ouverture de sa campagne. Debloque (le popup retire sa cle) : ajoute a la lecture suivante.
+    const n = g.store.settings.games.length; g.store.settings.gamesBlocked = ['Madden NFL 27'];
+    await read('Madden NFL 27', 'Tetris'); assert.deepStrictEqual(g.store.settings.games.slice(n), ['Tetris']);
+    g.store.settings.gamesBlocked = []; g.store.gamesOffered.keys = g.store.gamesOffered.keys.filter((k) => k !== 'maddennfl27');
+    await read('Madden NFL 27', 'Tetris'); assert.deepStrictEqual(g.store.settings.games.slice(n), ['Tetris', 'Madden NFL 27']);
     for (const settings of [{}, { gamesAuto: true, enabled: false }]) { const o = await start({ settings, store: { gamesOffered: { ready: true, keys: ['fortnite'] } } }); o.send({ type: 'campaigns', list: [raw({ game: 'Palia' })] }, { id: 77 }); await flush(); assert.deepStrictEqual([o.store.settings.games, o.store.gamesOffered], [three, { ready: true, keys: ['fortnite'] }]); }
   }
   // Campagne reservee a certaines chaines : seules celles en direct sont cherchees, sans rien ouvrir si aucune ne l'est.
