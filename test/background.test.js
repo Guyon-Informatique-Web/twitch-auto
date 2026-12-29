@@ -415,6 +415,15 @@ const names = (o) => Object.keys(o);
     g = await go(['a'], [bare(own('x', 20))]); assert.deepStrictEqual(g.calls.created, ['https://www.twitch.tv/drops/campaigns']); await g.minute(); assert.strictEqual(g.calls.created.length, 1);
     const rd = g.tabs[g.tabs.length - 1]; const seen = (chans) => [{ id: 'x', name: 'N', game: 'Fortnite', start: T0 - H, end: T0 + 99 * H, drops: [[60, 0]], ...(chans ? { chans } : {}) }];
     g.send({ type: 'campaigns', list: seen(['A']) }, rd); await flush(); assert.ok(g.calls.created[1].includes('tachan=a'), g.calls.created.join()); g.send({ type: 'campaigns', list: seen() }, { id: 77 }); await flush(); assert.deepStrictEqual(g.store.campaigns.list[0].chans, ['a']);
+    // Date du dernier depliage : notee meme si les chaines sont illisibles, gardee si la carte n'a pas ete depliee.
+    assert.ok(!('readAt' in g.store.campaigns.list[0])); g.send({ type: 'campaigns', list: seen(['A']).map((c) => ({ ...c, asked: true })) }, { id: 77 }); await flush();
+    const read = g.store.campaigns.list[0].readAt; assert.ok(read > 0 && !('asked' in g.store.campaigns.list[0])); await g.minute();
+    g.send({ type: 'campaigns', list: seen() }, { id: 77 }); await flush(); assert.strictEqual(g.store.campaigns.list[0].readAt, read);
+    g.send({ type: 'campaigns', list: seen().map((c) => ({ ...c, asked: true })) }, { id: 77 }); await flush(); assert.ok(g.store.campaigns.list[0].readAt > read); assert.deepStrictEqual(g.store.campaigns.list[0].chans, ['a']);
+    g.send({ type: 'campaigns', list: seen().map((c) => ({ ...c, id: 'neuve', asked: true })) }, { id: 77 }); await flush(); assert.ok(g.store.campaigns.list[0].readAt > 0 && !g.store.campaigns.list[0].chans, 'illisible des le premier essai : notee quand meme');
+    // Beaucoup de jeux hors ligne : la note n'est pas effacee au bout de 15 min.
+    { const many = Array.from({ length: 20 }, (_, i) => 'Jeu ' + i); g = await start({ settings: { games: many }, store: { campaigns: { ts: T0, list: many.map((x, i) => camp('m' + i, x, 90)) }, farm: { none: Object.fromEntries(many.map((x, i) => ['jeu' + i, T0])) } } });
+      await g.minute(68); assert.deepStrictEqual([Object.keys(g.store.farm.none).length, g.calls.created.length], [20, 0]); await g.minute(4); assert.strictEqual(g.calls.created.length, 1); }
     g = await go([], [bare(own('x', 20))]); await g.minute(3); assert.strictEqual(g.store.farm.readFail.why, 'unreadable'); assert.ok(g.store.farm.cur, 'illisible : comme avant, une chaine de l annuaire');
   }
   // Un onglet gagne deja ce jeu : jamais de deuxieme stream (vu par Valentin le 23/12/2026).

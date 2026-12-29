@@ -137,7 +137,8 @@ async function farmStep(ctx) {
   else if (curCamp && f.cur.phase === 'farm' && now - ctx.inventoryRead < 6 * 60 * 1000 && TAFarm.tooLate(curCamp, ctx.list, ctx.stats, now)) f.cur = null;
   for (const k in f.tried) if (now - (f.tried[k].at || 0) > FARM_TRIED_MS) delete f.tried[k];
   for (const k in f.aside) if (f.aside[k].until <= now) delete f.aside[k];
-  for (const k in f.none) if (now - f.none[k] > TAFarm.OFFLINE_RETRY_MS) delete f.none[k];
+  const offline = TAFarm.offlineWait(ctx.settings, ctx.list, f.none, now);
+  for (const k in f.none) if (now - f.none[k] > (ids.has(k) ? TAFarm.OFFLINE_RETRY_MS : offline(k))) delete f.none[k];
   if (f.cur && !ctx.games.some((g) => TAFarm.key(g) === f.cur.key)) f.cur = null;   // jeu retire de la liste
   if (f.cur) await followCurrent(ctx);
   if (f.cur && f.cur.phase === 'farm') await switchToUrgent(ctx);
@@ -336,9 +337,17 @@ async function handleCampaigns(msg, sender) {
   if (!msg.login) {
     const { gamesSeen, campaigns } = await chrome.storage.local.get(['gamesSeen', 'campaigns']);
     // Page ouverte par l'utilisateur : ses cartes ne sont pas depliees, on garde les chaines deja lues.
-    const known = new Map(((campaigns && campaigns.list) || []).map((c) => [c.id, c.chans]));
-    list.forEach((c) => { if (!c.chans && known.get(c.id)) c.chans = known.get(c.id); });
-    await chrome.storage.local.set({ campaigns: { ts: Date.now(), list }, gamesSeen: TAFarm.rememberGames(gamesSeen, list) });
+    // readAt : derniere fois que sa carte a ete depliee, lisible ou non. La page commence par les plus anciennes.
+    const now = Date.now();
+    const known = new Map(((campaigns && campaigns.list) || []).map((c) => [c.id, c]));
+    list.forEach((c) => {
+      const old = known.get(c.id) || {};
+      if (!c.chans && old.chans) c.chans = old.chans;
+      const at = c.asked ? now : old.readAt;
+      delete c.asked;
+      if (at) c.readAt = at;
+    });
+    await chrome.storage.local.set({ campaigns: { ts: now, list }, gamesSeen: TAFarm.rememberGames(gamesSeen, list) });
   }
   return farmQueue(async (ctx) => {
     const { farm: f } = ctx;

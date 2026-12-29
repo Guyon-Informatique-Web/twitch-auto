@@ -5,10 +5,12 @@
 // Campagnes ecrit "Tom Clancy's The Division", le lien du stream "tom-clancys-the-division".
 (function (root) {
   const U = (typeof module !== 'undefined' && module.exports) ? require('./util.js') : root.TAUtil;
-  const MAX_GAMES = 30;
+  const MAX_GAMES = 100;                       // la page Campagnes compte 116 a 132 jeux ouverts (decembre 2026)
   const MAX_SEEN = 600;
   const MAX_CHANS = 300;
   const OFFLINE_RETRY_MS = 15 * 60 * 1000;     // aucune chaine en direct : nouvel essai
+  const OFFLINE_EACH_MS = 3.5 * 60 * 1000;     // par jeu hors ligne : une recherche sans personne prend 70 a 90 s, 2 min au pire
+  const OFFLINE_PRESS_MS = 5 * 60 * 1000;      // idem entre les jeux qui n'attendent pas (etoile, fin proche)
   // Campagne reservee qui passe devant une campagne ouverte a toutes les chaines du meme jeu.
   const SIDE_MS = 15 * 60 * 1000;              // au plus un essai par quart d'heure, toutes confondues
   const SIDE_EACH_MS = 30 * 60 * 1000;         // et un par demi-heure pour chacune
@@ -19,9 +21,19 @@
   const LIST_TTL_MS = 3 * 60 * 60 * 1000;      // la liste des campagnes est relue au-dela
   const LIST_FIRST_TTL_MS = 60 * 60 * 1000;    // idem avec un jeu prioritaire : sa campagne peut ne durer qu'une nuit
 
-  const key = U.gameKey;
+  // Les memes noms reviennent des milliers de fois par passe avec cent jeux suivis : gardes en memoire.
+  const keys = new Map();
+  function key(name) {
+    if (typeof name !== 'string') return U.gameKey(name);
+    let k = keys.get(name);
+    if (k === undefined) {
+      if (keys.size >= 5000) keys.clear();
+      keys.set(name, k = U.gameKey(name));
+    }
+    return k;
+  }
 
-  // Liste de jeux saisie ou importee : textes courts, sans doublon, 30 au plus.
+  // Liste de jeux saisie ou importee : textes courts, sans doublon, 100 au plus.
   function sanitizeGames(list) {
     const out = [];
     const seen = new Set();
@@ -105,6 +117,7 @@
       seen.add(id);
       const camp = { id, name: str(c.name, 120), game, start, end, mins };
       if (ids.length === mins.length) camp.ids = ids;
+      if (c.asked === true) camp.asked = true;
       if (Array.isArray(c.chans)) {
         const chans = [...new Set(c.chans.filter((x) => typeof x === 'string').map((x) => x.toLowerCase()).filter((x) => /^[a-z0-9_]{1,25}$/.test(x)))].slice(0, MAX_CHANS);
         if (chans.length || !c.chans.length) camp.chans = chans;   // noms illisibles : pas "toutes les chaines"
@@ -161,6 +174,21 @@
     return drops.length > 0 && drops.every((d) => typeof d.remainingMin === 'number' && least(d) * 60000 > c.end - now + PART_SPARE_MS);
   }
 
+  // Delai avant de rechercher a nouveau un jeu (sa cle) sans personne en direct. Avec beaucoup de jeux hors
+  // ligne, les premiers seraient deja a reessayer avant que les derniers aient eu leur tour : il s'allonge.
+  // Un jeu prioritaire ou dont une campagne ferme bientot n'attend pas les autres, seulement ses semblables ;
+  // ceux-la prennent alors moins de la moitie du temps de recherche.
+  // Une campagne reservee (notee a son identifiant) se verifie sans ouvrir de page : elle ne compte pas.
+  function offlineWait(settings, campaigns, none, now) {
+    const { games, gamesFirst } = sanitizeFarm(settings);
+    const press = new Set(gamesFirst.map(key));
+    (campaigns || []).forEach((c) => { if (!reserved(c) && c.start <= now && c.end > now && c.end - now <= CLOSING_MS) press.add(key(c.game)); });
+    const off = games.map(key).filter((k) => U.own(none, k));
+    const pressed = Math.max(OFFLINE_RETRY_MS, off.filter((k) => press.has(k)).length * OFFLINE_PRESS_MS);
+    const others = Math.max(OFFLINE_RETRY_MS, off.length * OFFLINE_EACH_MS);
+    return (k) => (press.has(k) ? Math.min(pressed, others) : others);
+  }
+
   // Campagne reservee a certaines chaines. Personne en direct et mise de cote se notent alors pour elle
   // seule (none et aside a son identifiant), pas pour tout le jeu : les autres campagnes restent ouvertes.
   function reserved(c) { return !!c && Array.isArray(c.chans) && c.chans.length > 0; }
@@ -215,6 +243,7 @@
     const list = campaigns || [];
     const { games, gamesFirst, gamesOrder } = sanitizeFarm(settings);
     const manual = gamesOrder === 'manual';
+    const offline = offlineWait(settings, list, f.none, now);
     const rows = games.map((game, rank) => {
       const k = key(game);
       const row = { game, key: k, status: 'empty', first: gamesFirst.includes(game), rank };
@@ -238,7 +267,8 @@
       const asideOf = (x) => noted(x, false);
       const retryOf = (x) => {
         const at = Number(U.own(f.none, reserved(x) ? x.id : k)) || 0;
-        return Math.max(now - at < OFFLINE_RETRY_MS ? at + OFFLINE_RETRY_MS : 0, (noted(x, true) || { until: 0 }).until);
+        const wait = reserved(x) ? OFFLINE_RETRY_MS : offline(k);
+        return Math.max(now - at < wait ? at + wait : 0, (noted(x, true) || { until: 0 }).until);
       };
       const free = fit.filter((x) => !asideOf(x));
       // Une campagne qu'on ne peut plus finir ne passe pas devant une autre qu'elle ferait perdre.
@@ -299,7 +329,7 @@
     return url + (chans && chans.length ? `&tachan=${chans.join(',')}` : skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
   }
 
-  const api = { key, reserved, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
+  const api = { key, reserved, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, offlineWait, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAFarm = api;
 })(typeof self !== 'undefined' ? self : this);

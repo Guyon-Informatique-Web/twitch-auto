@@ -99,6 +99,8 @@
     var out = {};
     var card = null;
     var tries = 0;
+    // Carte absente, ou dont les chaines sont illisibles : null, pour ne pas passer devant a chaque lecture.
+    function giveUp() { games.shift()[1].forEach(function (id) { if (!out[id]) out[id] = null; }); }
     var step = setInterval(function () {
       try {
         if (card) {
@@ -107,13 +109,13 @@
           if (!late && !games[0][1].every(function (id) { return out[id]; }) && ++tries < 12) return;
           card.click();
           card = null;
-          games.shift();
-          if (late) games = [];
+          // Coupee par le delai : pas jugee, elle repassera la premiere.
+          if (late) games = []; else giveUp();
         }
         // La carte suivante est depliee dans la foulee : un seul reveil par jeu.
         for (tries = 0; games.length && !card; ) {
           card = cardOf(games[0][0]);
-          if (card) card.click(); else games.shift();
+          if (card) card.click(); else giveUp();
         }
         if (!games.length) { clearInterval(step); done(out); }
       } catch (e) { clearInterval(step); done(out); }

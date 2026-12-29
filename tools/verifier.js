@@ -361,6 +361,13 @@ function fixtures(now, { long = false } = {}) {
   return { stats, history, campaigns, farm, games: campaigns.list.slice(0, 3).map((x) => x.game).concat(['Garry\'s Mod', 'Trackmania']) };
 }
 
+// Liste pleine : cent jeux suivis, un sur dix sans campagne, et une page Campagnes de 130 jeux.
+function centJeux(base, now) {
+  const noms = Array.from({ length: 130 }, (_, i) => `Jeu numero ${i + 1}`);
+  const list = noms.filter((_, i) => i % 10 !== 9).map((game, i) => ({ id: 'n' + i, game, name: 'Campagne ' + (i + 1), start: now - 3600e3, end: now + (30 + i) * 3600e3, mins: [60, 120], chans: [] }));
+  return { ...base, campaigns: { ts: base.campaigns.ts, list: [...base.campaigns.list, ...list] }, games: [...base.games, ...noms].slice(0, 100) };
+}
+
 // Ecrit un etat dans le stockage de l'extension depuis une cible qui a l'API chrome.* (popup ou
 // service worker). Les reglages sont fusionnes avec ceux qui existent deja.
 function expressionSeed({ donnees = {}, reglages = {}, retirer = [] }) {
@@ -431,13 +438,14 @@ async function etapePopup(nav, sortie) {
   const etats = {
     vide: { donnees: { stats: {}, history: [], campaigns: null, farm: {}, games: [] } },
     plein: { donnees: fixtures(now) },
-    'noms-longs': { donnees: fixtures(now, { long: true }) }
+    'noms-longs': { donnees: fixtures(now, { long: true }) },
+    'cent-jeux': { donnees: centJeux(fixtures(now), now) }
   };
   for (const lang of ['fr', 'en']) {
     for (const [etat, def] of Object.entries(etats)) {
       await nav.eval(pop.sid, expressionSeed({
         donnees: { ...def.donnees, games: undefined },
-        reglages: { lang, autoFarm: etat !== 'vide', games: def.donnees.games, gamesFirst: etat === 'vide' ? [] : def.donnees.games.slice(1, 2), gamesOrder: etat === 'noms-longs' ? 'manual' : 'end', autoSwitch: false, autoSwitchUrl: '', historyTtlMin: 0, enabled: true },
+        reglages: { lang, autoFarm: etat !== 'vide', games: def.donnees.games, gamesFirst: etat === 'vide' ? [] : def.donnees.games.slice(1, 2), gamesOrder: etat === 'noms-longs' || etat === 'cent-jeux' ? 'manual' : 'end', autoSwitch: false, autoSwitchUrl: '', historyTtlMin: 0, enabled: true },
         retirer: ['lastError', 'update']
       }));
       nav.erreursConsole(pop.sid);
@@ -454,6 +462,7 @@ async function etapePopup(nav, sortie) {
           await sleep(500);
           const sonde = await nav.eval(pop.sid, SONDE);
           if (onglet === 'games' && def.donnees.farm.cur) controle(`${nom} : carte "En ce moment" affichee`, await nav.eval(pop.sid, `!document.getElementById('farm-now').hidden && document.getElementById('farm-now').textContent.includes('Tarkov')`));
+          if (onglet === 'games' && etat === 'cent-jeux') controle(`${nom} : cent lignes`, await nav.eval(pop.sid, `document.querySelectorAll('.game').length === 100`));
           // Le defilement horizontal du document n'est pas un controle ici : a 360 px emules, la
           // barre verticale (contenu > 600 px) rogne la largeur utile. Le vrai popup, lui, est
           // elargi par Chrome ; c'est l'etape --popup-reel qui le mesure.
