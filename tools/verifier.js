@@ -361,11 +361,11 @@ function fixtures(now, { long = false } = {}) {
   return { stats, history, campaigns, farm, games: campaigns.list.slice(0, 3).map((x) => x.game).concat(['Garry\'s Mod', 'Trackmania']) };
 }
 
-// Liste pleine : cent jeux suivis, un sur dix sans campagne, et une page Campagnes de 130 jeux.
-function centJeux(base, now) {
-  const noms = Array.from({ length: 130 }, (_, i) => `Jeu numero ${i + 1}`);
+// Longue liste : 150 jeux suivis, un sur dix sans campagne, et une page Campagnes de 200 jeux.
+function longueListe(base, now, suivis = 150) {
+  const noms = Array.from({ length: 200 }, (_, i) => `Jeu numero ${i + 1}`);
   const list = noms.filter((_, i) => i % 10 !== 9).map((game, i) => ({ id: 'n' + i, game, name: 'Campagne ' + (i + 1), start: now - 3600e3, end: now + (30 + i) * 3600e3, mins: [60, 120], chans: [] }));
-  return { ...base, campaigns: { ts: base.campaigns.ts, list: [...base.campaigns.list, ...list] }, games: [...base.games, ...noms].slice(0, 100) };
+  return { ...base, campaigns: { ts: base.campaigns.ts, list: [...base.campaigns.list, ...list] }, games: [...base.games, ...noms].slice(0, suivis) };
 }
 
 // Ecrit un etat dans le stockage de l'extension depuis une cible qui a l'API chrome.* (popup ou
@@ -439,13 +439,13 @@ async function etapePopup(nav, sortie) {
     vide: { donnees: { stats: {}, history: [], campaigns: null, farm: {}, games: [] } },
     plein: { donnees: fixtures(now) },
     'noms-longs': { donnees: fixtures(now, { long: true }) },
-    'cent-jeux': { donnees: centJeux(fixtures(now), now) }
+    'longue-liste': { donnees: longueListe(fixtures(now), now) }
   };
   for (const lang of ['fr', 'en']) {
     for (const [etat, def] of Object.entries(etats)) {
       await nav.eval(pop.sid, expressionSeed({
         donnees: { ...def.donnees, games: undefined },
-        reglages: { lang, autoFarm: etat !== 'vide', games: def.donnees.games, gamesFirst: etat === 'vide' ? [] : def.donnees.games.slice(1, 2), gamesOrder: etat === 'noms-longs' || etat === 'cent-jeux' ? 'manual' : 'end', autoSwitch: false, autoSwitchUrl: '', historyTtlMin: 0, enabled: true },
+        reglages: { lang, autoFarm: etat !== 'vide', games: def.donnees.games, gamesFirst: etat === 'vide' ? [] : def.donnees.games.slice(1, 2), gamesOrder: etat === 'noms-longs' || etat === 'longue-liste' ? 'manual' : 'end', autoSwitch: false, autoSwitchUrl: '', historyTtlMin: 0, enabled: true },
         retirer: ['lastError', 'update']
       }));
       nav.erreursConsole(pop.sid);
@@ -462,7 +462,7 @@ async function etapePopup(nav, sortie) {
           await sleep(500);
           const sonde = await nav.eval(pop.sid, SONDE);
           if (onglet === 'games' && def.donnees.farm.cur) controle(`${nom} : carte "En ce moment" affichee`, await nav.eval(pop.sid, `!document.getElementById('farm-now').hidden && document.getElementById('farm-now').textContent.includes('Tarkov')`));
-          if (onglet === 'games' && etat === 'cent-jeux') controle(`${nom} : cent lignes`, await nav.eval(pop.sid, `document.querySelectorAll('.game').length === 100`));
+          if (onglet === 'games' && etat === 'longue-liste') controle(`${nom} : 150 lignes`, await nav.eval(pop.sid, `document.querySelectorAll('.game').length === 150`));
           // Le defilement horizontal du document n'est pas un controle ici : a 360 px emules, la
           // barre verticale (contenu > 600 px) rogne la largeur utile. Le vrai popup, lui, est
           // elargi par Chrome ; c'est l'etape --popup-reel qui le mesure.
@@ -478,7 +478,52 @@ async function etapePopup(nav, sortie) {
       }
     }
   }
+  await etapeAjout(nav, pop, longueListe(fixtures(now), now, 30), sortie);
   await nav.fermerCible(pop);
+}
+
+// Ajout de jeux, a la souris : plusieurs a la suite dans la liste, tous d'un coup, puis annulation.
+async function etapeAjout(nav, pop, donnees, sortie) {
+  await nav.eval(pop.sid, expressionSeed({ donnees: { ...donnees, games: undefined, farm: {} }, reglages: { lang: 'fr', autoFarm: true, games: donnees.games, gamesFirst: [], gamesOrder: 'manual', enabled: true }, retirer: ['gamesBulk'] }));
+  await nav.eval(pop.sid, 'location.reload(), true');
+  await sleep(900);
+  await nav.eval(pop.sid, `document.querySelector('.tab[data-tab="games"]').click(), true`);
+  await sleep(500);
+  const suivis = () => nav.eval(pop.sid, `chrome.storage.local.get('settings').then((x) => x.settings.games)`);
+  // Vrai clic au centre de l'element : le champ garde ou perd le focus comme chez l'utilisateur.
+  const cliquer = async (js, fois = 1) => {
+    const p = await nav.eval(pop.sid, `(() => { const e = ${js}; if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    if (!p) throw new Error('introuvable : ' + js);
+    for (let n = 1; n <= fois; n++) for (const type of ['mousePressed', 'mouseReleased']) await nav.send('Input.dispatchMouseEvent', { type, ...p, button: 'left', clickCount: n }, pop.sid);
+    await sleep(400);
+  };
+  const bouton = (cle) => `document.querySelector('[data-fk="${cle}"]')`;
+  const avant = await suivis();
+  await nav.capturer(pop.sid, path.join(sortie, 'ajout-0-boutons.png'), { pleineHauteur: false });
+  await cliquer(bouton('seeAll'));
+  const vus = await nav.eval(pop.sid, `document.querySelectorAll('#game-list li').length`);
+  await nav.capturer(pop.sid, path.join(sortie, 'ajout-1-liste.png'), { pleineHauteur: false });
+  await cliquer(`document.querySelectorAll('#game-list li')[40]`);
+  const pos = await nav.eval(pop.sid, `[document.getElementById('game-list').hidden, document.getElementById('game-list').scrollTop, document.activeElement.id]`);
+  await cliquer(`document.querySelectorAll('#game-list li')[40]`, 2);
+  let l = await suivis();
+  controle('ajout : la liste reste ouverte et a sa place', !pos[0] && pos[1] > 500 && pos[2] === 'game-input', JSON.stringify(pos));
+  controle('ajout : deux jeux a la suite, un double-clic ne compte qu\'une fois', l.length === avant.length + 2, `${avant.length} -> ${l.length}`);
+  controle('ajout : la liste montre tous les jeux ouverts non suivis', vus > 100 && await nav.eval(pop.sid, `document.querySelectorAll('#game-list li').length`) === vus - 2, String(vus));
+  await nav.eval(pop.sid, `document.getElementById('game-input').blur(), true`);
+  await sleep(200);
+  await cliquer(bouton('addAll'));
+  l = await suivis();
+  controle('ajout : tous d\'un coup, apres ceux de la liste', l.length === avant.length + vus && avant.every((g, i) => l[i] === g), String(l.length));
+  await nav.capturer(pop.sid, path.join(sortie, 'ajout-2-tous.png'), { pleineHauteur: false });
+  // Une etoile donnee entre-temps protege le jeu de l'annulation.
+  await nav.eval(pop.sid, `[...document.querySelectorAll('.game')].at(-1).querySelector('.star').click(), true`);
+  await sleep(400);
+  await cliquer(bouton('bulkUndo'));
+  l = await suivis();
+  controle('ajout : annulation, le jeu a l\'etoile est garde', l.length === avant.length + 3 && !await nav.eval(pop.sid, `!!${bouton('bulkUndo')}`), String(l.length));
+  const erreurs = nav.erreursConsole(pop.sid);
+  controle('ajout : aucune erreur console', erreurs.length === 0, erreurs.join(' | '));
 }
 
 // ------------------------------------------------------------------ etape --live

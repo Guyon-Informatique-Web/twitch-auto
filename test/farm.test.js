@@ -9,8 +9,13 @@ assert.strictEqual(F.key('%E5%8E%9F%E7%A5%9E'), F.key('原神'));
 assert.strictEqual(F.key('100% Orange Juice'), '100orangejuice');
 assert.strictEqual(F.key(null), '');
 assert.deepStrictEqual(F.sanitizeGames([' Rust ', 'rust', '', '!!', 3, null, 'Palia']), ['Rust', 'Palia']);
-assert.strictEqual(F.MAX_GAMES, 100);
-assert.strictEqual(F.sanitizeGames(Array.from({ length: 150 }, (_, i) => 'jeu' + i)).length, F.MAX_GAMES);
+// Pas de limite (demande de Valentin du 29/12/2026) : le dernier d'une longue liste est garde, et farme.
+{
+  const games = Array.from({ length: 700 }, (_, i) => 'jeu' + i);
+  assert.deepStrictEqual(F.sanitizeGames(games), games);
+  const p = F.plan({ settings: { games, gamesOrder: 'manual' }, campaigns: [{ id: 'z', name: 'Z', game: 'jeu699', start: 0, end: 2e9, mins: [60], chans: [] }], farm: {} }, 1e9);
+  assert.deepStrictEqual([p.rows.length, p.next.game], [700, 'jeu699']);
+}
 // Beaucoup de jeux sans personne en direct (2 min de recherche chacun, le pire cas) : le dernier de la liste a son tour quand
 // meme, avant que les premiers soient reessayes. Peu de jeux hors ligne : 15 min, comme avant.
 {

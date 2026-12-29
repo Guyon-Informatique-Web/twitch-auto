@@ -5,7 +5,6 @@
 // Campagnes ecrit "Tom Clancy's The Division", le lien du stream "tom-clancys-the-division".
 (function (root) {
   const U = (typeof module !== 'undefined' && module.exports) ? require('./util.js') : root.TAUtil;
-  const MAX_GAMES = 100;                       // la page Campagnes compte 116 a 132 jeux ouverts (decembre 2026)
   const MAX_SEEN = 600;
   const MAX_CHANS = 300;
   const OFFLINE_RETRY_MS = 15 * 60 * 1000;     // aucune chaine en direct : nouvel essai
@@ -21,7 +20,7 @@
   const LIST_TTL_MS = 3 * 60 * 60 * 1000;      // la liste des campagnes est relue au-dela
   const LIST_FIRST_TTL_MS = 60 * 60 * 1000;    // idem avec un jeu prioritaire : sa campagne peut ne durer qu'une nuit
 
-  // Les memes noms reviennent des milliers de fois par passe avec cent jeux suivis : gardes en memoire.
+  // Les memes noms reviennent des milliers de fois par passe avec plus de cent jeux suivis : gardes en memoire.
   const keys = new Map();
   function key(name) {
     if (typeof name !== 'string') return U.gameKey(name);
@@ -33,14 +32,14 @@
     return k;
   }
 
-  // Liste de jeux saisie ou importee : textes courts, sans doublon, 100 au plus.
+  // Liste de jeux saisie ou importee : textes courts, sans doublon, autant qu'on veut.
   function sanitizeGames(list) {
     const out = [];
     const seen = new Set();
     (Array.isArray(list) ? list : []).forEach((x) => {
       const name = typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
       const k = key(name);
-      if (!k || seen.has(k) || out.length >= MAX_GAMES) return;
+      if (!k || seen.has(k)) return;
       seen.add(k);
       out.push(name);
     });
@@ -244,20 +243,25 @@
     const { games, gamesFirst, gamesOrder } = sanitizeFarm(settings);
     const manual = gamesOrder === 'manual';
     const offline = offlineWait(settings, list, f.none, now);
+    // Ranger les campagnes par jeu une fois : la liste n'a pas de limite, et le popup refait ce calcul a chaque affichage.
+    const byGame = new Map();
+    list.forEach((c) => { const k = key(c.game); if (byGame.has(k)) byGame.get(k).push(c); else byGame.set(k, [c]); });
+    const stars = new Set(gamesFirst);
     const rows = games.map((game, rank) => {
       const k = key(game);
-      const row = { game, key: k, status: 'empty', first: gamesFirst.includes(game), rank };
-      const open = list.filter((c) => key(c.game) === k && c.end > now && c.start <= now);
+      const row = { game, key: k, status: 'empty', first: stars.has(game), rank };
+      const mine = byGame.get(k) || [];
+      const open = mine.filter((c) => c.end > now && c.start <= now);
       if (!open.length) return row;
       const isCur = !!f.cur && f.cur.key === k;
       const finished = (c) => { const todo = toEarn(c, earned); return !!todo && !todo.length; };
       const todo = open.filter((c) => !U.own(f.done, c.id) && !finished(c)).map((c) => {
-        const left = leftMin(c, list, stats, earned);
-        const soon = soonMin(c, list, stats, earned);
+        const left = leftMin(c, mine, stats, earned);
+        const soon = soonMin(c, mine, stats, earned);
         // En cours, elle est gardee tant que tooLate ne dit pas le contraire : pas de marge a reprendre.
-        const reach = isCur && c.id === f.cur.id ? !tooLate(c, list, stats, now) : soon * 60000 + PART_SPARE_MS <= c.end - now;
+        const reach = isCur && c.id === f.cur.id ? !tooLate(c, mine, stats, now) : soon * 60000 + PART_SPARE_MS <= c.end - now;
         const part = left * 60000 > c.end - now && soon < left && reach;
-        return { ...c, left: part ? soon : left, part, started: dropsOf(c, list, stats).some((d) => Number(d.percent) > 0) };
+        return { ...c, left: part ? soon : left, part, started: dropsOf(c, mine, stats).some((d) => Number(d.percent) > 0) };
       }).sort((a, b) => a.end - b.end);
       if (!todo.length) return { ...row, status: 'done', sure: open.every(finished) };
       const fit = todo.filter((c) => (isCur && c.id === f.cur.id) || c.left * 60000 <= c.end - now);
@@ -329,7 +333,7 @@
     return url + (chans && chans.length ? `&tachan=${chans.join(',')}` : skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
   }
 
-  const api = { key, reserved, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, offlineWait, plan, searchUrl, MAX_GAMES, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
+  const api = { key, reserved, sanitizeIds, toEarn, sanitizeGames, sanitizeFarm, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, offlineWait, plan, searchUrl, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAFarm = api;
 })(typeof self !== 'undefined' ? self : this);

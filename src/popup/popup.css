@@ -243,6 +243,8 @@ section h2::after { content: ""; flex: 1; height: 1px; background: var(--line); 
 .found li:hover, .found li[aria-selected="true"] { background: #2b2440; }
 .found li[aria-selected="true"] { outline: 2px solid var(--cyan); outline-offset: -2px; }
 .sug { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.added { align-items: center; }
+.added .fine { margin: 0; }
 .add { min-height: 28px; max-width: 100%; font-size: 11px; padding: 3px 9px; border-radius: 6px; border: 1px solid #4b3a7a; background: #1f1a2e; color: #c9b4ff; cursor: pointer; overflow-wrap: anywhere; }
 .add:hover { border-color: var(--purple); }
 .fine { font-size: 11px; line-height: 1.45; color: #a3a3ae; margin: 8px 0 0; }
