@@ -510,8 +510,7 @@ async function etapeAjout(nav, pop, donnees, sortie) {
   controle('ajout : la liste reste ouverte et a sa place', !pos[0] && pos[1] > 500 && pos[2] === 'game-input', JSON.stringify(pos));
   controle('ajout : deux jeux a la suite, un double-clic ne compte qu\'une fois', l.length === avant.length + 2, `${avant.length} -> ${l.length}`);
   controle('ajout : la liste montre tous les jeux ouverts non suivis', vus > 100 && await nav.eval(pop.sid, `document.querySelectorAll('#game-list li').length`) === vus - 2, String(vus));
-  await nav.eval(pop.sid, `document.getElementById('game-input').blur(), true`);
-  await sleep(200);
+  // La liste est encore ouverte : elle ne doit pas se refermer sous la souris et faire rater le bouton.
   await cliquer(bouton('addAll'));
   l = await suivis();
   controle('ajout : tous d\'un coup, apres ceux de la liste', l.length === avant.length + vus && avant.every((g, i) => l[i] === g), String(l.length));
@@ -519,9 +518,12 @@ async function etapeAjout(nav, pop, donnees, sortie) {
   // Une etoile donnee entre-temps protege le jeu de l'annulation.
   await nav.eval(pop.sid, `[...document.querySelectorAll('.game')].at(-1).querySelector('.star').click(), true`);
   await sleep(400);
+  // Un jeu de l'ajout groupe, retire puis rajoute a la main, reste aussi.
+  await cliquer(`[...document.querySelectorAll('.game')].at(-2).querySelector('[data-fk^="rm:"]')`);
+  await cliquer(`document.querySelector('#game-sug [data-fk^="add:"]')`);
   await cliquer(bouton('bulkUndo'));
   l = await suivis();
-  controle('ajout : annulation, le jeu a l\'etoile est garde', l.length === avant.length + 3 && !await nav.eval(pop.sid, `!!${bouton('bulkUndo')}`), String(l.length));
+  controle('ajout : annulation, le jeu a l\'etoile et celui rajoute a la main sont gardes', l.length === avant.length + 4 && !await nav.eval(pop.sid, `!!${bouton('bulkUndo')}`), String(l.length));
   const erreurs = nav.erreursConsole(pop.sid);
   controle('ajout : aucune erreur console', erreurs.length === 0, erreurs.join(' | '));
 }

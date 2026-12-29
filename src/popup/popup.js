@@ -1044,7 +1044,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, gamesB
 
   // Rien de change a l'ecran : on ne touche a rien (focus, lecteur d'ecran, saisie en cours).
   const ago = campaigns ? TAUtil.formatRelativeTime(campaigns.ts, now, currentLang) : '';
-  const sig = JSON.stringify([currentLang, off, manual, card, rows, others.slice(0, GAME_SUGGESTIONS), others.length, bulk.length, read, read ? ago : '', gameMsg]);
+  const sig = JSON.stringify([currentLang, off, manual, card, rows, others, bulk.length, read, read ? ago : '', gameMsg]);
   if (sig === gamesSig) return;
   gamesSig = sig;
   const root = document.getElementById('tab-games');
@@ -1084,7 +1084,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, gamesB
       const side = document.createElement('span'); side.className = 'side';
       const rm = makeButton('×', 'ib', () => {
         document.getElementById('game-input').focus();   // la ligne disparait, pas le focus
-        saveGames((s) => ({ games: s.games.filter((x) => TAFarm.key(x) !== key) }));
+        saveGames((s) => ({ games: s.games.filter((x) => TAFarm.key(x) !== key) }), outOfBulk(key));
       });
       const star = makeButton(first ? '★' : '☆', 'ib star', () => saveGames((s) => ({
         gamesFirst: s.gamesFirst.includes(game) ? s.gamesFirst.filter((x) => x !== game) : [...s.gamesFirst, game] })));
@@ -1168,36 +1168,37 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, gamesB
   restoreFocus(root, focusKey);
 }
 // Modification de la liste, des priorites ou de l'ordre, en file comme les autres reglages.
-// extra : autres cles du stockage, ecrites en meme temps.
-function saveGames(change, extra) {
+// bulkOf : ce que devient le dernier ajout groupe (gamesBulk), ecrit en meme temps que la liste.
+function saveGames(change, bulkOf) {
   gameMsg = null;
   settingsChain = settingsChain.then(async () => {
-    const { settings = {} } = await chrome.storage.local.get('settings');
+    const { settings = {}, gamesBulk = null } = await chrome.storage.local.get(['settings', 'gamesBulk']);
     const farm = TAFarm.sanitizeFarm(settings);
-    const next = change(farm, settings);
-    await chrome.storage.local.set({ settings: { ...settings, ...next, ...TAFarm.sanitizeFarm({ ...farm, ...next }) }, ...extra });
+    const next = change(farm, settings, gamesBulk);
+    await chrome.storage.local.set({ settings: { ...settings, ...next, ...TAFarm.sanitizeFarm({ ...farm, ...next }) }, ...(bulkOf && { gamesBulk: bulkOf(gamesBulk) }) });
   }).catch(() => {});
 }
 // Ajout groupe : tous les jeux qui ont une campagne ouverte, apres ceux de la liste. Annulable d'un clic
 // pendant 24 h ; un jeu qui a recu l'etoile entre-temps est garde.
 function addAllGames(names) {
-  saveGames((s) => ({ games: [...s.games, ...names] }), { gamesBulk: { ts: Date.now(), games: names } });
+  saveGames((s) => ({ games: [...s.games, ...names] }), () => ({ ts: Date.now(), games: names }));
 }
+// Un jeu retire ou rajoute a la main ne fait plus partie de l'ajout groupe : l'annuler n'y touche pas.
+const outOfBulk = (k) => (bulk) => (bulk && Array.isArray(bulk.games) ? { ...bulk, games: bulk.games.filter((g) => TAFarm.key(g) !== k) } : null);
 function bulkLeft(s, bulk, now) {
   if (!bulk || !Array.isArray(bulk.games) || !(now - bulk.ts < BULK_UNDO_MS)) return [];
   const added = new Set(TAFarm.sanitizeGames(bulk.games).map(TAFarm.key));
   return s.games.filter((g) => added.has(TAFarm.key(g)) && !s.gamesFirst.includes(g));
 }
-async function undoBulk() {
-  const { gamesBulk } = await chrome.storage.local.get('gamesBulk');
-  saveGames((s) => { const out = new Set(bulkLeft(s, gamesBulk, Date.now())); return { games: s.games.filter((g) => !out.has(g)) }; }, { gamesBulk: null });
+function undoBulk() {
+  saveGames((s, all, bulk) => { const out = new Set(bulkLeft(s, bulk, Date.now())); return { games: s.games.filter((g) => !out.has(g)) }; }, () => null);
 }
 function addGame(name) {
   const k = TAFarm.key(name);
   if (!k) return false;
   const known = knownGames.find((x) => TAFarm.key(x) === k);
   if (followed.some((g) => TAFarm.key(g) === k)) { gameMsg = { key: 'games.dup', vars: { game: name.slice(0, 60) } }; loadGames(); return true; }
-  saveGames((s) => ({ games: [...s.games, known || name] }));   // nom officiel si connu
+  saveGames((s) => ({ games: [...s.games, known || name] }), outOfBulk(k));   // nom officiel si connu
   if (listRead && !gameEnds.has(k)) gameMsg = { key: known ? 'games.noneOpen' : 'games.unknownName', vars: { game: (known || name).slice(0, 60) } };
   farmSend('farmResume', k);   // un jeu passe puis rajoute repart de zero
   return true;
@@ -1255,6 +1256,11 @@ gameInput.addEventListener('input', () => { gameMsg = null; setText(document.get
 gameInput.addEventListener('click', openFinder);
 gameInput.addEventListener('blur', closeFinder);
 gameList.addEventListener('mousedown', (e) => e.preventDefault());   // le champ garde le focus, meme en tirant la barre de defilement
+// Bouton clique sous la liste ouverte : elle ne se referme qu'apres le clic. Sinon la page remonte entre
+// l'appui et le relachement, et le clic tombe a cote.
+const outside = (e) => finder.open && !gameList.contains(e.target) && e.target.closest('button, label, input') && e.target !== gameInput;
+document.addEventListener('mousedown', (e) => { if (outside(e)) e.preventDefault(); });
+document.addEventListener('click', (e) => { if (outside(e) && e.target.dataset.fk !== 'seeAll') closeFinder(); });
 gameInput.addEventListener('keydown', (e) => {
   if (e.isComposing) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -1424,6 +1430,7 @@ async function applyImport(data) {
       if (g.length || !data.settings.games.length) Object.assign(clean, TAFarm.sanitizeFarm(data.settings));
     }
     n = Object.keys(clean).length;
+    if (clean.games) await chrome.storage.local.remove('gamesBulk');   // une autre liste : l'ajout groupe ne la concerne pas
     if (n) await patchSettings(clean);
   }
   const hasStats = (data.stats && typeof data.stats === 'object') || Array.isArray(data.history);
