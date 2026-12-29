@@ -50,7 +50,7 @@ Choix de Valentin le 23 décembre 2026 sur maquette interactive (privée) : http
 
 - Twitch ne compte qu'un stream à la fois : suivre plus de jeux ne fait pas gagner plus vite. Les jeux du bas de la liste ne tournent que quand ceux du haut n'ont plus rien à gagner ou personne en direct.
 - « Tout ajouter » ne prend que les campagnes ouvertes à ce moment-là : un jeu dont la campagne ouvre plus tard reste à ajouter, à la main ou avec l'option « Ajouter les nouveaux jeux ».
-- « Ajouter les nouveaux jeux » dépend de la lecture de la page Campagnes : le farm doit être allumé, avec au moins un jeu suivi.
+- « Ajouter les nouveaux jeux » dépend de la lecture de la page Campagnes : elle n'est relue toute seule que si le farm est allumé, avec au moins un jeu suivi.
 - « Chaîne à drops auto » (réglage à part) peut encore ouvrir un stream à côté du farm, pour un jeu non suivi dont le drop est bloqué.
 - Une lecture de la page Campagnes déplie 25 à 50 cartes selon la vitesse de Twitch. Avec plus de jeux, leurs chaînes sont relues en plusieurs lectures, les plus anciennes d'abord (`readAt` de chaque campagne, noté même si la carte était absente ou illisible) : avec 120 jeux suivis, il faut trois à cinq lectures pour toutes les voir, et une liste changée en cours de campagne peut être vue plusieurs heures plus tard (une lecture toutes les 3 h, toutes les heures avec un jeu prioritaire).
 - Chaînes d'une campagne illisibles (page changée, page trop lente) : l'extension prend une chaîne de l'annuaire, en essaie une deuxième, puis met le jeu de côté 12 h.

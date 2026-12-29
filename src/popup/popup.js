@@ -1194,7 +1194,7 @@ function addAllGames(names) {
 const outOfBulk = (k) => ({ gamesBulk, gamesNew, gamesOffered }) => ({
   gamesNew: Array.isArray(gamesNew) ? gamesNew.filter((x) => TAFarm.key(x.game) !== k) : null,
   gamesBulk: gamesBulk && Array.isArray(gamesBulk.games) ? { ...gamesBulk, games: gamesBulk.games.filter((g) => TAFarm.key(g) !== k) } : null,
-  gamesOffered: Array.isArray(gamesOffered) ? [...new Set([...gamesOffered, k])] : null
+  gamesOffered: gamesOffered ? { ...gamesOffered, keys: [...new Set([...gamesOffered.keys, k])] } : null
 });
 // store : 'gamesBulk' (Tout ajouter) ou 'gamesNew' (ajoutes tout seuls).
 function undoAdded(store) {
@@ -1309,11 +1309,11 @@ document.querySelectorAll('#game-order [data-order]').forEach((b) => {
   }));
 });
 document.getElementById('auto-farm').addEventListener('change', (e) => update('autoFarm', e.target.checked));
-// Allumee : la page Campagnes est relue tout de suite, et ses jeux sont notes comme deja vus (gamesOffered
-// vide : la prochaine lecture note sans rien ajouter). La liste gardee ici peut dater de plusieurs jours.
+// Allumee : la page Campagnes est relue tout de suite, et ses jeux sont notes comme deja vus (pas
+// ready : la prochaine lecture note sans rien ajouter). La liste gardee ici peut dater de plusieurs jours.
 document.getElementById('games-auto').addEventListener('change', (e) => {
   const on = e.target.checked;
-  saveGames(() => ({ gamesAuto: on }), () => ({ gamesOffered: null }));
+  saveGames(() => ({ gamesAuto: on }), () => ({ gamesOffered: on ? { ready: false, keys: [] } : null }));
   if (on) settingsChain.then(() => farmSend('readCampaigns'));
 });
 

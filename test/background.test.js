@@ -366,12 +366,12 @@ const names = (o) => Object.keys(o);
     const three = ['Fortnite', 'escape from tarkov', 'Rocket League'];
     const g = await start({ settings: { gamesAuto: true } });
     const read = async (...games) => { g.send({ type: 'campaigns', list: games.map((game) => raw({ id: 'n-' + game, game })) }, { id: 77 }); await flush(); };
-    await read('Fortnite', 'Palia'); assert.deepStrictEqual([g.store.settings.games, g.store.gamesOffered], [three, ['fortnite', 'palia']], 'premiere lecture : notes, pas ajoutes');
+    await read('Fortnite', 'Palia'); assert.deepStrictEqual([g.store.settings.games, g.store.gamesOffered], [three, { ready: true, keys: ['fortnite', 'palia'] }], 'premiere lecture : notes, pas ajoutes');
     await read('Fortnite', 'Palia', 'Chess'); assert.deepStrictEqual(g.store.settings.games, [...three, 'Chess']);
     await read('Rust'); assert.deepStrictEqual([g.store.settings.games.slice(3), g.store.gamesNew.map((x) => x.game)], [['Chess', 'Rust'], ['Chess', 'Rust']]);
     g.store.settings.games = three; await read('Chess', 'Rust'); assert.deepStrictEqual(g.store.settings.games, three, 'retires : ils ne reviennent pas');
     g.advance(25 * H); await read('Aion 2'); assert.deepStrictEqual(g.store.gamesNew, [{ game: 'Aion 2', at: g.now() }], 'les anciens ne sont plus notes');
-    for (const settings of [{}, { gamesAuto: true, enabled: false }]) { const o = await start({ settings, store: { gamesOffered: ['fortnite'] } }); o.send({ type: 'campaigns', list: [raw({ game: 'Palia' })] }, { id: 77 }); await flush(); assert.deepStrictEqual([o.store.settings.games, o.store.gamesOffered], [three, ['fortnite']]); }
+    for (const settings of [{}, { gamesAuto: true, enabled: false }]) { const o = await start({ settings, store: { gamesOffered: { ready: true, keys: ['fortnite'] } } }); o.send({ type: 'campaigns', list: [raw({ game: 'Palia' })] }, { id: 77 }); await flush(); assert.deepStrictEqual([o.store.settings.games, o.store.gamesOffered], [three, { ready: true, keys: ['fortnite'] }]); }
   }
   // Campagne reservee a certaines chaines : seules celles en direct sont cherchees, sans rien ouvrir si aucune ne l'est.
   {

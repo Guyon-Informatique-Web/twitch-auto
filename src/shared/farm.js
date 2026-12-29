@@ -86,16 +86,17 @@
   }
 
   // Nouveaux jeux a suivre tout seul (settings.gamesAuto) : ceux dont une campagne est ouverte et qui n'ont
-  // pas encore ete vus depuis l'activation. offered : cles deja vues (null : premiere lecture, on note sans
-  // rien ajouter). Un jeu retire de la liste y reste, il ne revient donc pas.
+  // pas encore ete vus depuis l'activation. offered : { ready, keys } cles deja vues ; pas ready : premiere
+  // lecture, on note sans rien ajouter. Un jeu retire de la liste y reste, il ne revient donc pas.
   function autoGames(games, list, offered, now) {
     const open = new Map();
     (list || []).forEach((c) => { const k = key(c.game); if (c.start <= now && c.end > now && !open.has(k)) open.set(k, c.game); });
     if (!open.size) return { add: [], offered };
-    const known = new Set(Array.isArray(offered) ? offered : open.keys());
+    const { ready = false, keys: seen = [] } = offered || {};
+    const known = new Set(seen);
     const mine = new Set(sanitizeGames(games).map(key));
-    const add = [...open].filter(([k]) => !known.has(k) && !mine.has(k)).map(([, game]) => game);
-    return { add, offered: [...new Set([...known, ...open.keys()])] };
+    const add = !ready ? [] : [...open].filter(([k]) => !known.has(k) && !mine.has(k)).map(([, game]) => game);
+    return { add, offered: { ready: true, keys: [...new Set([...known, ...open.keys()])] } };
   }
 
   // Ce qu'on peut encore retirer d'un clic, sauf les jeux qui ont recu une etoile. bulk : dernier "Tout
