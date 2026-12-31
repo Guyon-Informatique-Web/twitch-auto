@@ -103,6 +103,10 @@ const video = (o) => ({ paused: false, ended: false, readyState: 4, currentTime:
   p.advance(30000);
   const s = p.ask('liveState');
   assert.deepStrictEqual([s.playing, s.frozen, s.autoReload], [false, true, false]);
+  // Etat du lecteur, seulement quand il est arrete.
+  p.videos = [video({ paused: true, muted: true, currentTime: 61.4, error: { code: 3 } })];
+  const q = p.ask('liveState').player; assert.deepStrictEqual(JSON.parse(JSON.stringify(q)), { v: ['1 ' + p.videos[0].readyState + ' 0 3 1 61 1'], ad: false, txt: '' });
+  p.videos = [video()]; assert.strictEqual(p.ask('liveState').player, null);
 }
 console.log('OK content');
 })().catch((e) => { console.error(e); process.exit(1); });

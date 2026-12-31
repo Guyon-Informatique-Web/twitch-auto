@@ -19,7 +19,7 @@
 //  askedAt  debut de l'attente de la premiere lecture de l'inventaire
 //  urgentAt derniere bascule vers une campagne qui passe devant ; firstAt { campagne: date } idem pour
 //           un jeu prioritaire ou une campagne reservee du meme jeu ; sideAt  derniere de ces bascules
-//  seq  numero de la derniere recherche
+//  seq  numero de la derniere recherche ; stops  derniers arrets d'image { at, ch, back, v, ad, txt } (content.js, playerState)
 const CAMPAIGNS_URL = 'https://www.twitch.tv/drops/campaigns';
 const FARM_SHOW_MS = 5000;                   // duree d'affichage de la chaine, le temps que la video demarre
 const FARM_SHOW_MAX_MS = 12000;
@@ -34,6 +34,7 @@ const FARM_STUCK_MIN = 30;
 const FARM_MAX_CHANNELS = 2;                 // chaines essayees avant de mettre le jeu de cote
 const FARM_MAX_SHOWS = 3;
 const FARM_RAN_MIN = 10;                     // minutes de lecture d'affilee apres un affichage : il a bien relance l'image
+const FARM_STOPS = 30;                       // arrets d'image gardes, pour en chercher la cause
 const FARM_MAX_DEAD = 5;                     // chaines de suite dont l'image s'arrete : le jeu passe son tour
 const FARM_DEAF_MIN = 3;                     // minutes sans reponse (onglet gele par Chrome) avant de le recharger
 const FARM_DONE_MS = 12 * 60 * 60 * 1000;    // "termine" est une deduction : reverifie ensuite
@@ -631,6 +632,8 @@ async function followCurrent(ctx) {
     if (moved && cur.own && !camp.chans.includes(snap.channel) && touchedByUser(tab, f)) { letGo(f, now); return; }
     if (moved) { Object.assign(cur, { channel: snap.channel, relit: false, shows: 0, ran: 0 }); f.last = { key: cur.key, channel: snap.channel }; }   // raid
     if (cur.own && !camp.chans.includes(snap.channel)) { await changeChannel(ctx, tab, 'gone'); return; }
+    const stop = (f.stops || []).slice(-1)[0];
+    if (stop && !stop.back && stop.ch === cur.channel) stop.back = now;            // reparti
     cur.left = 0;
     return checkProgress(ctx, camp, tab);
   }
@@ -646,6 +649,7 @@ async function followCurrent(ctx) {
   // Image arretee : l'onglet est affiche une fois. Si elle s'arrete encore, la campagne continue sur une autre
   // chaine (demande de Valentin du 31/12/2026). Seule une campagne reservee sans autre chaine en direct insiste.
   const stopped = same && !snap.offline && !otherGame;
+  if (stopped && cur.bad === 2) f.stops = [...(f.stops || []), { at: now, ch: cur.channel, ...(snap.player || {}) }].slice(-FARM_STOPS);
   if (stopped && !tab.active && (cur.shows || 0) < FARM_MAX_SHOWS && (!cur.relit || (cur.own && !(await liveAmong(camp.chans.filter((c) => c !== cur.channel && !(cur.tries || []).includes(c)))).length))) {
     cur.relit = true;
     cur.shows = (cur.shows || 0) + 1;

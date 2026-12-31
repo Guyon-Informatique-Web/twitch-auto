@@ -1,5 +1,7 @@
 # Changelog
 
+- v1.24.2 : **les arrets d'image sont notes** (31/12/2026). Chez Valentin, l'image du stream de fond s'arretait environ toutes les 15 min, sans qu'on sache pourquoi. L'extension garde les 30 derniers arrets du farm (heure, chaine, etat du lecteur, pub affichee ou non, message du lecteur, heure de reprise), sur l'ordinateur seulement, pour trouver la cause.
+
 - v1.24.1 : **un stream dont l'image s'arrete n'ecarte plus la campagne** (demande de Valentin du 31/12/2026). L'extension relance l'image une fois ; si elle s'arrete encore, la campagne continue sur un autre stream, et s'il n'y en a plus, elle passe a un autre jeu. Avant, chaque arret comptait comme un echec de la campagne : au deuxieme, ou sans autre chaine, elle etait mise de cote 12 h (vu sur Escape from Tarkov). Une campagne reservee sans autre chaine en direct est relancee jusqu'a trois fois. Une campagne sans autre stream, ou apres cinq streams arretes de suite, est reessayee une heure apres. L'onglet Jeux dit maintenant « Aucun stream disponible » au lieu de « Personne en direct ».
 
 - v1.24.0 : **comptes de jeu non relies** (31/12/2026). Twitch ne donne pas les drops d'un jeu dont le compte n'est pas relie, meme regardes en entier, et l'extension ne le voyait pas : le jeu etait farme comme les autres, puis affiche « Termine ». Il passe maintenant apres les autres (sauf etoile), et sa ligne le dit avec un bouton pour relier le compte. Lu dans `self.isAccountConnected` et `accountLinkURL` de la page Campagnes.
