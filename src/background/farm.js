@@ -33,7 +33,7 @@ const FARM_EMPTY_MIN = 15;                   // minutes regardees sans aucun dro
 const FARM_STUCK_MIN = 30;
 const FARM_MAX_CHANNELS = 2;                 // chaines essayees avant de mettre le jeu de cote
 const FARM_MAX_SHOWS = 3;
-const FARM_RAN_MIN = 5;                      // minutes de lecture apres un affichage : il a bien relance l'image
+const FARM_RAN_MIN = 10;                     // minutes de lecture d'affilee apres un affichage : il a bien relance l'image
 const FARM_MAX_DEAD = 5;                     // chaines de suite dont l'image s'arrete : le jeu passe son tour
 const FARM_DEAF_MIN = 3;                     // minutes sans reponse (onglet gele par Chrome) avant de le recharger
 const FARM_DONE_MS = 12 * 60 * 60 * 1000;    // "termine" est une deduction : reverifie ensuite
@@ -418,7 +418,7 @@ async function openGame(ctx, row, other) {
   const last = f.last;
   const { tries = [], fails = 0, left = 0, dead = 0 } = TAUtil.own(f.tried, row.id) || {};
   const own = TAFarm.reserved(row);
-  const cur = { key: row.key, game: row.game, id: row.id, own, at: now, slug, channel: '', tries, fails, left, dead, stuck: other === 'stuck', phase: 'search' };
+  const cur = { key: row.key, game: row.game, id: row.id, own, at: now, slug, channel: '', tries, fails, left, dead, stuck: other === 'stuck', frozen: other === 'dead', phase: 'search' };
   let tab = f.tab != null ? await chrome.tabs.get(f.tab).catch(() => null) : null;
   // Autre campagne du MEME jeu, chaine toujours en direct : on reste dessus.
   if (tab && !other && last && last.key === row.key && (!own || row.chans.includes(last.channel))) {
@@ -468,10 +468,8 @@ function handleFarmPick(msg, sender) {
     if (!channel) {
       // Rien n'avancait sur la chaine precedente, et pas d'autre : le jeu est mis de cote.
       if (f.cur.stuck) putAside(ctx, f.cur);
-      else {
-        f.none[offKey(f.cur)] = now;
-        if (!f.cur.fails) delete f.tried[f.cur.id];      // celles dont l'image s'arretait peuvent etre reparties
-      }
+      else if (f.cur.frozen) pauseCamp(f, f.cur, now);
+      else f.none[offKey(f.cur)] = now;
       f.cur = null;
       await farmStep(ctx);
       return;
@@ -569,6 +567,13 @@ function letGo(f, now, why = 'moved') {
 }
 // Ou se note une campagne sans chaine : pour elle seule si elle est reservee, sinon pour le jeu.
 function offKey(cur) { return cur.own ? cur.id : cur.key; }
+// L'image s'arretait et il n'y a pas d'autre chaine : un autre jeu, et nouvel essai dans une heure, sur toutes
+// les chaines. Un echec "aucun drop n'avancait" reste compte.
+function pauseCamp(f, cur, now) {
+  if (cur.fails) f.tried[cur.id] = { tries: [], fails: cur.fails, at: now }; else delete f.tried[cur.id];
+  f.aside[offKey(cur)] = { until: now + FARM_LEFT_MS, why: 'left' };
+  f.cur = null;
+}
 function putAside({ farm: f, now, list, stats, earned }, cur) {
   const { key, id } = cur;
   const k = offKey(cur);
@@ -624,7 +629,7 @@ async function followCurrent(ctx) {
     const moved = snap.channel !== cur.channel;
     // Autre chaine qui ne compte pas, choisie par l'utilisateur ou arrivee sous ses yeux : il garde l'onglet.
     if (moved && cur.own && !camp.chans.includes(snap.channel) && touchedByUser(tab, f)) { letGo(f, now); return; }
-    if (moved) { cur.channel = snap.channel; f.last = { key: cur.key, channel: snap.channel }; }   // raid
+    if (moved) { Object.assign(cur, { channel: snap.channel, relit: false, shows: 0, ran: 0 }); f.last = { key: cur.key, channel: snap.channel }; }   // raid
     if (cur.own && !camp.chans.includes(snap.channel)) { await changeChannel(ctx, tab, 'gone'); return; }
     cur.left = 0;
     return checkProgress(ctx, camp, tab);
@@ -705,14 +710,13 @@ async function changeChannel(ctx, tab, why) {
   }
   const left = why === 'left' ? (cur.left || 0) + 1 : 0;
   const dead = (cur.dead || 0) + (why === 'dead' ? 1 : 0);
-  // Son tour passe : un autre jeu, et nouvel essai dans une heure.
-  const pause = () => { f.aside[offKey(cur)] = { until: now + FARM_LEFT_MS, why: 'left' }; f.cur = null; };
   if (cur.own && left >= FARM_MAX_LEFT) {
     f.tried[cur.id] = { tries, fails, at: now };
-    pause();
+    f.aside[cur.id] = { until: now + FARM_LEFT_MS, why: 'left' };
+    f.cur = null;
     return;
   }
-  if (dead >= FARM_MAX_DEAD) { delete f.tried[cur.id]; pause(); return; }
+  if (dead >= FARM_MAX_DEAD) { pauseCamp(f, cur, now); return; }
   f.tried[cur.id] = { tries, fails, left, dead, at: now };
   const row = { key: cur.key, game: cur.game, id: cur.id };
   if (cur.own) {
@@ -720,7 +724,7 @@ async function changeChannel(ctx, tab, why) {
     row.live = await liveAmong(row.chans.filter((c) => !tries.includes(c)));
     if (!row.live.length) {                                                         // aucune autre en direct
       if (why === 'stuck') putAside(ctx, cur);
-      else if (why === 'dead') { delete f.tried[cur.id]; pause(); }
+      else if (why === 'dead') pauseCamp(f, cur, now);
       else { f.none[cur.id] = now; if (!fails) delete f.tried[cur.id]; }
       f.cur = null;
       return;

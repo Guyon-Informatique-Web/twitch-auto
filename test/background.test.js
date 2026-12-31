@@ -473,14 +473,27 @@ const names = (o) => Object.keys(o);
     assert.strictEqual(g.store.farm.cur.id, 'p'); assert.strictEqual(g.store.farm.aside.x.why, 'left'); assert.strictEqual(g.store.farm.aside.x.until - g.now(), H); assert.deepStrictEqual(g.store.farm.again, {}); assert.ok(!g.store.farm.tried.x);
     // Seule chaine de la campagne, que chaque relance fait repartir : gardee.
     g = await go(['a'], [own('x', 50, 'a'), camp('p', 'Palia', 90)]); await g.pick('a', 'fortnite');
-    for (let i = 0; i < 6; i++) { stop(g); await g.minute(2); g.farmTab().live.playing = true; await g.minute(6); } assert.deepStrictEqual([g.store.farm.cur.id, g.store.farm.cur.channel, g.store.farm.aside], ['x', 'a', {}]);
+    for (let i = 0; i < 6; i++) { stop(g); await g.minute(2); g.farmTab().live.playing = true; await g.minute(11); } assert.deepStrictEqual([g.store.farm.cur.id, g.store.farm.cur.channel, g.store.farm.aside], ['x', 'a', {}]);
     // Ouverte a toutes les chaines : une autre apres chaque arret, jamais comptee comme un echec ; cinq de suite, un autre jeu.
     g = await go([], [camp('g', 'Fortnite', 50), camp('p', 'Palia', 90)]); assert.strictEqual(g.store.farm.cur.id, 'g');
     for (const c of ['c1', 'c2', 'c3', 'c4', 'c5']) { assert.deepStrictEqual([g.store.farm.cur.id, g.store.farm.cur.phase, g.store.farm.cur.fails], ['g', 'search', 0]); assert.ok(c === 'c1' || g.farmTab().url.includes('taskip=')); await g.pick(c, 'fortnite'); stop(g); await g.minute(4); }
     assert.strictEqual(g.store.farm.cur.id, 'p'); assert.strictEqual(g.store.farm.aside.fortnite.why, 'left');
     // Plus personne d'autre sur la campagne : un autre jeu tout de suite, sans mise de cote ni chaine ecartee ensuite.
     g = await go([], [camp('g', 'Fortnite', 50), camp('p', 'Palia', 90)]); await g.pick('c1', 'fortnite'); stop(g); await g.minute(4); await g.pick('', 'fortnite');
-    assert.strictEqual(g.store.farm.cur.id, 'p'); assert.deepStrictEqual([g.store.farm.aside, g.store.farm.tried], [{}, {}]); assert.ok(g.store.farm.none.fortnite);
+    assert.strictEqual(g.store.farm.cur.id, 'p'); assert.strictEqual(g.store.farm.aside.fortnite.until - g.now(), H); assert.deepStrictEqual([g.store.farm.tried, g.store.farm.again], [{}, {}]);
+    // Relances trop rapprochees (moins de 10 min de lecture d'affilee) : trois au plus.
+    g = await go(['a'], [own('x', 50, 'a'), camp('p', 'Palia', 90)]); await g.pick('a', 'fortnite'); g.calls.shown.length = 0;
+    for (let i = 0; i < 4 && g.store.farm.cur.id === 'x'; i++) { stop(g); await g.minute(2); if (g.store.farm.cur.id === 'x') { g.farmTab().live.playing = true; await g.minute(6); } } assert.deepStrictEqual([g.store.farm.cur.id, g.calls.shown.length], ['p', 6]);
+    // "Rien n'avance" sur a, image arretee sur b : l'echec de a reste compte apres la pause.
+    g = await go(['a', 'b'], on2); await g.pick('a', 'fortnite'); await g.watch(16, 'fortnite'); await g.pick('b', 'fortnite'); assert.strictEqual(g.store.farm.cur.fails, 1); stop(g); await g.minute(8);
+    assert.strictEqual(g.store.farm.aside.x.why, 'left'); assert.deepStrictEqual([g.store.farm.tried.x.tries, g.store.farm.tried.x.fails], [[], 1]);
+    // Raid : la nouvelle chaine a droit a sa relance.
+    g = await go([], [camp('g', 'Fortnite', 50)]); await g.pick('c1', 'fortnite'); stop(g); await g.minute(2); Object.assign(g.farmTab(), { url: 'https://www.twitch.tv/r1' }); Object.assign(g.farmTab().live, { channel: 'r1', playing: true }); await g.minute(1);
+    g.calls.shown.length = 0; stop(g); await g.minute(2); assert.deepStrictEqual([g.store.farm.cur.channel, g.calls.shown.length], ['r1', 2]);
+    // Un drop qui avance entre deux arrets : le compte des streams arretes repart de zero.
+    g = await go([], [camp('g', 'Fortnite', 50), camp('p', 'Palia', 90)], { stats: { inProgress: [], watchByGame: {} } });
+    for (let i = 1; i <= 7; i++) { g.store.inventoryRead = g.now(); await g.pick('c' + i, 'fortnite'); for (const n of [0, 1]) { g.store.stats.inProgress = [{ name: 'Casque', game: 'Fortnite', gameSlug: 'fortnite', campaign: 'Camp g', percent: i * 5 + n, remainingMin: 200 }]; await g.watch(1, 'fortnite'); } stop(g); await g.minute(4); }
+    assert.deepStrictEqual([g.store.farm.cur.id, g.store.farm.aside], ['g', {}]);
     // Mise de cote d'une campagne ouverte a tous : la reservee du meme jeu reste possible.
     g = await go(['a'], [camp('g', 'Fortnite', 90), own('x', 200, 'a')], { store: { farm: { aside: { fortnite: { until: T0 + 9 * H, why: 'stuck' } } } } }); assert.strictEqual(g.store.farm.cur.id, 'x');
     g = await go(['a'], [own('x', 200, 'a')], { store: { farm: { aside: { fortnite: { until: T0 + 9 * H, why: 'skip' } } } } }); assert.strictEqual(g.store.farm.cur, null, 'passe par l utilisateur');
