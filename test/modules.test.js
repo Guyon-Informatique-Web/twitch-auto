@@ -298,8 +298,8 @@ const flush = () => new Promise((r) => setImmediate(r));
   assert.strictEqual(JSON.stringify(q.sent), '[{"type":"earned","ids":["plein","pris"],"not":["avance"]}]');
   // Objets obtenus : la suite est demandee jusqu'au debut de la plus ancienne campagne ouverte d'un jeu suivi,
   // jamais sous les yeux de l'utilisateur.
-  const claimsPage = async ({ hidden = true, claims, games = ['Rust'] } = {}) => {
-    const p = env({ pathname: '/drops/inventory', hidden }); p.g.CustomEvent = e.g.CustomEvent;
+  const claimsPage = async ({ hidden = true, claims, games = ['Rust'], activation = true } = {}) => {
+    const p = env({ pathname: '/drops/inventory', hidden }); p.activation = activation; p.g.CustomEvent = e.g.CustomEvent;
     const ticks = []; p.g.setInterval = (fn) => ticks.push(fn); p.g.clearInterval = (i) => { ticks[i - 1] = null; };
     const at = (n) => p.now() - (30 - n) * 1e6; const day = (n) => new Date(at(n)).toISOString();   // l'horloge du faux environnement
     const props = { loading: false, hasMore: true, loadingMore: false, dropAwards: [{ id: 'r30', lastAwardedAt: day(30) }], pages: 0,
@@ -316,6 +316,9 @@ const flush = () => new Promise((r) => setImmediate(r));
   assert.strictEqual(cl.got[cl.got.length - 1].list.map((x) => x[0]).join(), 'r30,r20,r10'); assert.strictEqual(cl.got[0].all, false);
   cl = await claimsPage({ claims: { from: 1, newest: 25 } }); assert.strictEqual(cl.props.pages, 1, 'deja lu avant : jusqu au raccord');
   cl = await claimsPage({ hidden: false }); assert.strictEqual(cl.props.pages, 0); assert.strictEqual(cl.got.length, 1, 'la premiere tranche est lue quand meme');
+  assert.strictEqual(cl.got[0].hidden, false, 'la trace dit dans quel etat etait l onglet');
+  // Visible mais jamais touche depuis son chargement (fenetre a part, ecran secondaire) : on lit quand meme.
+  cl = await claimsPage({ hidden: false, activation: false }); assert.strictEqual(cl.props.pages, 2);
   cl = await claimsPage({ games: ['Palia'] }); assert.strictEqual(cl.got.length, 0);
   // Page Inventaire bien remplie : la liste des recompenses vient APRES toutes les campagnes en cours
   // (mesure du 31/12/2026 chez Valentin : 3337 blocs, la liste au bloc 3304). Elle n'etait plus lue depuis la veille.

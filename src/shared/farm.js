@@ -260,7 +260,7 @@
     read.forEach(([b, at]) => { map[b] = Math.max(Number(at), U.own(map, b) || 0); });
     const all = Object.entries(map);
     const kept = all.length > MAX_CLAIMS ? Object.fromEntries(all.sort((a, b) => b[1] - a[1]).slice(0, MAX_CLAIMS)) : map;
-    return { ...((who || was) && { who: who || was }), map: kept, from, newest };
+    return { ...((who || was) && { who: who || was }), map: kept, from, newest, ...(typeof msg.hidden === 'boolean' && { hidden: msg.hidden }) };
   }
 
   // Drops en cours (releve de l'inventaire) d'une campagne. Le nom de campagne tranche quand un jeu

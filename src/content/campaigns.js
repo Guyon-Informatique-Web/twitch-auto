@@ -65,7 +65,8 @@
 
   // Objets obtenus, en bas de l'inventaire : identifiant de la recompense et date de reception. Ils remontent
   // bien plus loin que la liste ci-dessus, 20 par 20 : la suite est demandee par la fonction du bouton
-  // « Suite » de la page, jusqu'a la date voulue, et jamais sous les yeux de l'utilisateur.
+  // « Suite » de la page, jusqu'a la date voulue. Jamais dans une page que l'utilisateur voit ET a deja
+  // touchee ; un onglet visible reste en general intact (fenetre a part, vu chez Valentin le 31/12/2026).
   var claimsTimer = null;
   function readClaims(until) {
     var sent = -1;
@@ -88,10 +89,11 @@
         if (list.length !== sent) {
           sent = list.length;
           waited = 0;
-          document.dispatchEvent(new CustomEvent('ta-claims', { detail: JSON.stringify({ list: list, all: !p.hasMore }) }));
+          document.dispatchEvent(new CustomEvent('ta-claims', { detail: JSON.stringify({ list: list, all: !p.hasMore, hidden: reallyHidden() }) }));
         }
         if (done || ++waited > 90 || more >= 60) { clearInterval(claimsTimer); return; }
-        if (reallyHidden() && !p.loadingMore && typeof p.onLoadMore === 'function') { more++; p.onLoadMore(); }
+        var used = !reallyHidden() && !!(navigator.userActivation && navigator.userActivation.hasBeenActive);
+        if (!used && !p.loadingMore && typeof p.onLoadMore === 'function') { more++; p.onLoadMore(); }
       } catch (e) { clearInterval(claimsTimer); }
     }, 1000);
   }
