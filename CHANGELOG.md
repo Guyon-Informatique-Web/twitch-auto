@@ -1,5 +1,7 @@
 # Changelog
 
+- v1.23.2 : **la suite des objets obtenus est lue dans tous les cas** (31/12/2026). La 1.23.1 s'arretait encore si la page visible avait deja ete touchee, et Chrome garde cette marque d'un rechargement a l'autre. La condition est retiree : les objets s'ajoutent en bas de la page sans la deplacer.
+
 - v1.23.1 : **la liste des objets obtenus est lue aussi dans un onglet visible** (31/12/2026). La 1.23.0 ne demandait la suite que dans un onglet cache ; chez Valentin, l'onglet inventaire n'en etait pas un, et seuls les 20 derniers objets etaient lus. Elle la demande maintenant tant que la page n'a pas ete touchee depuis son chargement.
 
 - v1.23.0 : **les drops deja obtenus sont reconnus, meme anciens** (31/12/2026, vu chez Valentin : Star Citizen, gagne 20 jours plus tot, etait encore farme). L'extension lit en plus les objets obtenus en bas de l'inventaire (elle demande la suite comme le bouton « Suite », jusqu'au debut de la plus ancienne campagne ouverte d'un jeu suivi, 90 jours au plus, puis seulement les nouveaux) et, sur la fiche de chaque campagne, les recompenses de chaque drop. Un drop est obtenu quand ses recompenses, qui ne viennent d'aucun autre drop, ont ete recues depuis son debut. Une barre deja pleine dans les campagnes en cours compte aussi, recompense reclamee ou non.
