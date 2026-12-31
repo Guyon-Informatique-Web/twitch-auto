@@ -255,6 +255,7 @@ assert.strictEqual(by({ gamesOrder: 'manual' }, on('palia', 'b')).urgent.length 
   assert.strictEqual(F.mergeClaims(one, { list: [], who: 'ami' }), null);
   assert.strictEqual(F.mergeClaims(one, { list: [] }), one);
   assert.strictEqual(F.mergeClaims(undefined, { list: [['a b', 1], ['x'.repeat(201), 1], ['ok', 0]] }), null);
+  assert.strictEqual(F.mergeClaims(one, { list: [['c', 900]], hidden: false }).hidden, false); assert.ok(!('hidden' in one));
 }
 // Reglages abimes, et priorite d'un jeu retire de la liste.
 assert.deepStrictEqual(F.sanitizeFarm({ games: ['Rust'], gamesFirst: ['Palia', 'rust'], gamesOrder: 'x' }), { games: ['Rust'], gamesFirst: ['Rust'], gamesOrder: 'end' });
