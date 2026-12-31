@@ -376,9 +376,18 @@ assert.deepStrictEqual(F.sanitizeIds(['a-1', 'a-1', 5, '<b>', '']), ['a-1']); as
   const N = [A, { ...both[1], end: now + 10 * H }, both[2]];
   assert.strictEqual(run(N, { cur: 'd' }).urgent.find((x) => x.side).id, 's');
   assert.deepStrictEqual(run([{ ...A, mins: [480] }, ...N.slice(1)], { cur: 's' }).urgent, []);
+  assert.deepStrictEqual([run(both, { cur: 's' }).current.ahead, run(both, { cur: 'd' }).current.ahead], [false, true], 'le popup ne le dit que de celle qui ferme');
+  // Relecture du 31/12/2026. Le premier, a deux minutes de sa fin, n'est pas abandonne pour un autre qui a 20 h.
+  assert.strictEqual(first([c('a', 'Aion', 62 / 60, [60]), c('t', 'Tarkov', 20, [30])]), 'a');
+  assert.deepStrictEqual(run([ids(c('a', 'Aion', 119 / 60, [120, 480])), c('t', 'Tarkov', 890 / 60, [15, 30])], { cur: 'a', cards: [card('Ca', 'Aion', 75, 120)], earned: { ts: now, ids: ['a120'] } }).urgent, []);
+  // Deux jeux ne se reprennent pas la place, et le choix fait au depart tient la minute suivante.
+  const Y = [c('a', 'Aion', 81 / 60, [60, 120, 180]), c('t', 'Tarkov', 297 / 60, [120, 240])]; const yc = { set: { gamesOrder: 'end' }, cards: [card('Ca', 'Aion', 71, 17), card('Ca', 'Aion', 35, 78), card('Ca', 'Aion', 23, 139)] };
+  assert.deepStrictEqual([run(Y, { ...yc, cur: 'a' }).urgent.length, run(Y, { ...yc, cur: 't' }).urgent.map((x) => x.id).join()], [0, 'a']);
+  const Z = [c('a', 'Aion', 399 / 60, [15, 45]), c('t', 'Tarkov', 322 / 60, [300])]; const z = run(Z).next.id;
+  assert.deepStrictEqual(run(Z, { cur: z }).urgent, []);
   // L'ordre des autres jeux ne depend pas de la taille de la liste, et reste rapide.
   const many = Array.from({ length: 150 }, (_, i) => c('m' + i, 'Jeu ' + i, 1 + (i % 40), steps(15, 1 + (i % 12))));
   const t0 = Date.now(); const big = F.plan({ settings: { games: many.map((x) => x.game), gamesOrder: 'manual' }, campaigns: many, farm: { cur: { key: 'jeu39', id: 'm39' } }, stats: { inProgress: [] } }, now);
-  assert.ok(big.urgent.length > 0 && Date.now() - t0 < 1500, 'cent cinquante jeux : ' + (Date.now() - t0) + ' ms');
+  assert.ok(big.urgent.length > 0 && Date.now() - t0 < 500, 'cent cinquante jeux : ' + (Date.now() - t0) + ' ms');
 }
 console.log('OK farm');
