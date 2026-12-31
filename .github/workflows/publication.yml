@@ -1,6 +1,8 @@
 # Publication du soir : au plus une version par jour pour ceux qui utilisent l'extension, avec les notes
 # de tout ce qui a change depuis la derniere. Rien a publier : le passage ne fait rien.
-# 19 h a Paris, ete comme hiver : deux horaires UTC, et l'heure locale tranche.
+# 19 h a Paris : un serveur la lance a l'heure (workflow_dispatch), parce que GitHub passe avec plusieurs heures de
+# retard (4 h 30 le 29/12/2026). Les horaires ci-dessous sont le secours : ils ne publient pas si une version est
+# sortie depuis moins de 18 h, pour ne pas en envoyer deux le meme soir.
 # A la main (onglet Actions) : publie tout de suite, ou essaie avec un brouillon aussitot efface.
 name: Publication du soir
 on:
@@ -40,6 +42,8 @@ jobs:
           heure=$(TZ=Europe/Paris date +%-H)
           if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$heure" -lt 19 ]; then echo "Il est $heure h a Paris : le prochain passage s'en charge."; exit 0; fi
           derniere=$(gh release view --json tagName --jq .tagName)
+          sortie=$(gh release view --json publishedAt --jq .publishedAt)
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ $(( $(date +%s) - $(date -d "$sortie" +%s) )) -lt 64800 ]; then echo "$derniere est sortie il y a moins de 18 h : rien ce soir."; exit 0; fi
           if [ "$ESSAI" = true ]; then derniere=v0.0.0; fi
           version=$(node tools/publication.js "$derniere" "$RUNNER_TEMP/notes.md")
           if [ -z "$version" ]; then echo "$derniere est deja la derniere version."; exit 0; fi
