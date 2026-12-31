@@ -176,6 +176,18 @@ assert.strictEqual(by({ gamesFirst: ['Rust'] }, on('rust', 'a')).urgent.length >
 assert.strictEqual(by({ gamesFirst: ['constructor'] }, on('palia', 'b')).urgent.length > 0, true);
 assert.strictEqual(by({ gamesOrder: 'manual' }, on('rust', 'a')).urgent.length > 0, false);
 assert.strictEqual(by({ gamesOrder: 'manual' }, on('palia', 'b')).urgent.length > 0, true);
+// Regle dite par Valentin le 31/12/2026 : un jeu etoile ne passe devant que s'il reste une recompense a gagner en
+// regardant et pas encore obtenue ; une fois tout obtenu, le farm revient au jeu qu'il faisait.
+{
+  const camp = (id, game) => ({ id, game, name: id, start: 0, end: now + 5 * 86400e3, mins: [120, 240], ids: [id + '1', id + '2'] });
+  const settings = { games: ['Aion 2', 'Palia', 'Star Citizen'], gamesFirst: ['Star Citizen'], gamesOrder: 'manual' };
+  const run = (got, farm) => F.plan({ settings, campaigns: [camp('a', 'Aion 2'), camp('p', 'Palia'), camp('s', 'Star Citizen')], farm, earned: { ts: now, ids: got } }, now);
+  const onAion = { cur: { key: 'aion2', id: 'a' } };
+  assert.deepStrictEqual(run([], onAion).urgent.map((r) => r.game), ['Star Citizen'], 'rien obtenu : l etoile prend la place');
+  assert.deepStrictEqual(run(['s1'], onAion).urgent.map((r) => r.game), ['Star Citizen'], 'il en reste une');
+  assert.deepStrictEqual(run(['s1', 's2'], onAion).urgent, [], 'deja tout obtenu : on reste sur le jeu en cours');
+  assert.strictEqual(run(['s1', 's2']).next.game, 'Aion 2', 'etoile finie : retour au jeu d avant');
+}
 // Reglages abimes, et priorite d'un jeu retire de la liste.
 assert.deepStrictEqual(F.sanitizeFarm({ games: ['Rust'], gamesFirst: ['Palia', 'rust'], gamesOrder: 'x' }), { games: ['Rust'], gamesFirst: ['Rust'], gamesOrder: 'end' });
 assert.deepStrictEqual(F.sanitizeFarm(null), { games: [], gamesFirst: [], gamesOrder: 'end' });

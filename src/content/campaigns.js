@@ -18,8 +18,10 @@
   }
   // Recompenses obtenues, reclamees ou non : dans les deux cas, il n'y a plus rien a regarder.
   function findEarned() {
+    // Depuis la fin, et sans limite : la liste vient apres toutes les campagnes en cours (vu le
+    // 31/12/2026 : au bloc 3304 sur 3337, une limite a 3000 la rendait invisible).
     var els = document.querySelectorAll('main div');
-    for (var i = 0; i < els.length && i < 3000; i++) {
+    for (var i = els.length - 1; i >= 0; i--) {
       var fiber = fiberOf(els[i]);
       for (var n = 0; fiber && n < 12; n++, fiber = fiber.return) {
         var p = fiber.memoizedProps;
