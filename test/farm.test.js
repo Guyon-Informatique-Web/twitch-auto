@@ -131,13 +131,13 @@ const two = [c('x', 'Rust', 9, [60], 'Noel'), c('y', 'Rust', 99, [300], 'Hiver')
     // La plus courte est choisie, mais une autre du jeu, commencee, ferme : le jeu passe quand meme devant.
     const S = { ...R('s', 1, 360), name: 'S' };
     const pal = (extra, on = true) => F.plan({ settings: { games: ['Palia', 'Rust'], gamesOrder: 'manual' }, campaigns: [c('p', 'Palia', 40, [200]), ...extra], farm: { cur: { key: 'palia', id: 'p' } }, stats: { inProgress: on ? [{ game: 'Rust', campaign: 'S', percent: 86, remainingMin: 50 }] : [] } }, now).urgent.map((x) => [x.id, x.closing]);
-    assert.deepStrictEqual(pal([S]), [['s', true]]); assert.deepStrictEqual(pal([S, R('f', 1, 10)]), [['f', true]]); assert.deepStrictEqual(pal([S, R('f', 1, 10)], false), [], 'aucune commencee'); assert.deepStrictEqual(pal([{ ...S, end: now + 3 * H }, R('f', 1, 10)]), [], 'pas la meme heure');
+    assert.deepStrictEqual(pal([S]), [['s', true]]); assert.deepStrictEqual(pal([S, R('f', 1, 10)]), [['f', true]]); assert.deepStrictEqual(pal([S, R('f', 1, 10)], false), [['f', true]], 'meme pas commencee (1.22)'); assert.deepStrictEqual(pal([{ ...S, end: now + 3 * H }, R('f', 1, 10)]), [['f', true]], 'pas la meme heure');
     // Un autre jeu, qui ne peut plus etre fini, n'en fait pas perdre une en se fiant a la plus courte.
     const sp = (l) => F.plan({ settings: { games: ['Palia', 'Rust'], gamesOrder: 'manual' }, campaigns: [c('p', 'Palia', 2, [20, 300]), ...l], farm: {} }, now).next.id;
     assert.strictEqual(sp([R('f', 2, 6)]), 'p'); assert.strictEqual(sp([R('f', 2, 6), R('e', 2, 70)]), 'f');
     // Et la minute suivante, une fois ouverte, elle garde la place.
     const on = (order, l, id) => F.plan({ settings: { games: ['Palia', 'Rust'], gamesOrder: order }, campaigns: [{ ...c('p', 'Palia', 1.9, [20, 300]), chans: ['p'] }, ...l], farm: { cur: { key: 'rust', id } } }, now).urgent.map((x) => x.id);
-    for (const o of ['end', 'manual']) { assert.deepStrictEqual(on(o, [R('e', 2, 70), R('f', 2, 6)], 'f'), []); assert.deepStrictEqual(on(o, [R('f', 2, 6)], 'f'), ['p']); assert.deepStrictEqual(on(o, [R('e', 2, 70), c('f', 'Rust', 2, [6])], 'f'), ['p'], 'en cours ouverte a tous : comme avant'); }
+    for (const o of ['end', 'manual']) { assert.deepStrictEqual(on(o, [R('e', 2, 70), R('f', 2, 6)], 'f'), []); assert.deepStrictEqual(on(o, [R('f', 2, 6)], 'f'), ['p']); assert.deepStrictEqual(on(o, [R('e', 2, 70), c('f', 'Rust', 2, [6])], 'f'), [], 'en cours ouverte a tous : les deux comptent (1.22)'); }
   }
   // La campagne qui ferme prend la place si celle choisie pour l'autre jeu garde le temps ; une plus longue du
   // meme jeu, dont on ne sait pas si la chaine est en direct, ne l'en empeche pas.
@@ -297,11 +297,11 @@ assert.deepStrictEqual(F.sanitizeIds(['a-1', 'a-1', 5, '<b>', '']), ['a-1']); as
   assert.deepStrictEqual(urg([c('a', 'Rust', 11, [600]), T]), ['a'], 'l autre serait perdue : l ordre choisi');
   assert.deepStrictEqual(urg([far, T], { set: { gamesFirst: ['Rust'] } }), ['a'], 'l etoile passe devant');
   assert.deepStrictEqual(urg([far, T], { set: { gamesFirst: ['Palia'] } }), []);
-  assert.deepStrictEqual(urg([far, T], { cards: [] }), ['a'], 'pas commencee');
+  assert.deepStrictEqual(urg([far, T], { cards: [] }), ['a'], '10 h a regarder, elle ferme dans 1 h 36');
   assert.deepStrictEqual(urg([far, c('b', 'Palia', 30, [600])]), ['a'], 'ferme dans longtemps');
   assert.deepStrictEqual(urg([c('a', 'Rust', 200, [5]), c('b', 'Palia', 3.9, [600])]), ['a'], 'le temps de faire les deux');
-  assert.deepStrictEqual(urg([far, c('b', 'Palia', 1.6, [90])], { cards: [] }), ['a'], 'pas commencee, meme avec le temps de la finir');
-  assert.deepStrictEqual(urg([c('a', 'Rust', 400, [3000]), c('b', 'Palia', 10, [600])]), ['a'], 'elle ne ferme pas dans les 4 h');
+  assert.deepStrictEqual(urg([far, c('b', 'Palia', 1.6, [90])], { cards: [] }), [], 'pas commencee, mais le temps de la finir (1.22)');
+  assert.deepStrictEqual(urg([c('a', 'Rust', 400, [3000]), c('b', 'Palia', 10, [600])]), [], 'elle ferme dans 10 h et l autre a deux semaines (1.22)');
   assert.deepStrictEqual(urg([far, c('b', 'Palia', 1, [600])]), ['a'], 'elle ne peut plus etre finie');
   assert.strictEqual(run(L2, { set: { gamesFirst: ['Rust'] } }).next.id, 'a', 'prioritaire, meme en partie');
   // Plus rien a gagner avant la fin, l'inventaire le dit.
@@ -328,5 +328,66 @@ assert.deepStrictEqual(F.sanitizeIds(['a-1', 'a-1', 5, '<b>', '']), ['a-1']); as
   const near = run([far, c('b', 'Palia', 31 / 60, [600])], { cards: [card('b', 'Palia', 86, 84), card('b', 'Palia', 95, 27)], ...cur('b', 'palia') });
   assert.deepStrictEqual([near.urgent, near.current.part, near.current.left], [[], true, 27]);
   assert.deepStrictEqual(urg([c('a', 'Rust', 200, [5]), c('b', 'Palia', 96 / 60, [600])]), [], 'un essai prend 30 min, meme pour 5 min a regarder');
+}
+// Meilleur ordre (1.22) : une campagne qui ferme sous 24 h passe devant si attendre lui faisait perdre une recompense.
+{
+  const names = ['Aion', 'Tarkov', 'Desert', 'First'];
+  const run = (l, o = {}) => F.plan({ settings: { games: names, gamesOrder: 'manual', ...o.set }, campaigns: l, farm: { cur: o.cur ? { key: F.key(l.find((x) => x.id === o.cur).game), id: o.cur } : null, ...o.farm }, stats: { inProgress: o.cards || [] }, earned: o.earned }, now);
+  const first = (l, o) => { const q = run(l, o); return q.current && !q.urgent.length ? q.current.id : (q.urgent[0] || q.next).id; };
+  const steps = (m, n) => Array.from({ length: n }, (_, i) => m * (i + 1));
+  const own = (x) => ({ ...x, chans: [x.id] });
+  // Vu le 31/12/2026 a 9 h 47 : Aion (six jours devant lui) etait regarde, trois autres fermaient le jour meme.
+  const A = c('a', 'Aion', 143, [240]); const T = c('t', 'Tarkov', 6.2, steps(60, 10)); const D = c('d', 'Desert', 3.2, [35, 96]); const P = own(c('p', 'First', 6.2, steps(30, 5)));
+  const q = run([A, T, D, P], { cur: 'a' });
+  assert.deepStrictEqual([q.urgent[0].id, q.urgent[0].closing, q.urgent[0].ahead], ['d', true, true], 'la premiere a fermer');
+  assert.strictEqual(first([A, T, P], { cur: 'a' }), 'p', 'a fin egale, la recompense la plus courte');
+  assert.strictEqual(first([A, T, D, P]), 'd', 'pareil quand rien ne tourne');
+  assert.strictEqual(first([A, T, D, P], { cur: 'd' }), 'd', 'en cours, elle garde la place');
+  assert.strictEqual(first([A, T, P], { cur: 't' }), 't', 'autant de recompenses : pas de changement');
+  assert.strictEqual(first([A, T, D, P], { cur: 'a', farm: { none: { desert: now, tarkov: now, p: now } } }), 'a', 'personne en direct');
+  // Rien a y perdre, l'autre serait perdu, ou elle ferme plus tard que demain : l'ordre choisi.
+  assert.strictEqual(first([c('a', 'Aion', 143, [30]), c('t', 'Tarkov', 6, [60])]), 'a');
+  assert.strictEqual(first([c('a', 'Aion', 25, [1400]), c('t', 'Tarkov', 6, [60])]), 'a', 'il n aurait plus le temps apres');
+  assert.strictEqual(first([c('a', 'Aion', 143, [1500]), c('t', 'Tarkov', 24.5, [60])]), 'a');
+  assert.strictEqual(first([c('a', 'Aion', 143, [1500]), c('t', 'Tarkov', 23.5, [60])]), 't');
+  // Une etoile reste devant ; entre jeux etoiles, meme regle.
+  assert.strictEqual(first([A, T, D, P], { cur: 'a', set: { gamesFirst: ['Aion'] } }), 'a');
+  assert.strictEqual(first([A, T, D, P], { cur: 'a', set: { gamesFirst: ['Aion', 'Desert'] } }), 'd');
+  assert.strictEqual(run([A, T, D, P], { cur: 'd', set: { gamesFirst: ['Desert'] } }).current.ahead, undefined, 'premier de toute facon');
+  // Le premier de la liste ferme aussi : il ne cede que si on en gagne plus, 45 min de marge gardees pour lui.
+  assert.strictEqual(first([c('a', 'Aion', 5, [280]), c('t', 'Tarkov', 5, steps(60, 4))]), 't', 'quatre au lieu d une');
+  assert.strictEqual(first([c('a', 'Aion', 4, [180]), c('t', 'Tarkov', 1, [45])]), 'a', 'les deux tiendraient, mais sans marge');
+  assert.strictEqual(first([c('a', 'Aion', 5, [180]), c('t', 'Tarkov', 1, [45])]), 't');
+  // Deja obtenue, ou deja regardee en partie : seules comptent les minutes qui restent.
+  const ids = (x) => ({ ...x, ids: x.mins.map((m) => x.id + m) });
+  assert.strictEqual(first([A, ids(c('t', 'Tarkov', 3.9, [30, 235]))], { earned: { ts: now, ids: ['t30'] } }), 'a', 'le reste n est plus gagnable');
+  const card = (campaign, game, percent, remainingMin) => ({ game, gameSlug: F.key(game), campaign, name: 'd', percent, remainingMin });
+  assert.strictEqual(first([A, c('t', 'Tarkov', 2, [300])], { cards: [card('Ct', 'Tarkov', 70, 90)] }), 't'); assert.strictEqual(first([A, c('t', 'Tarkov', 2, [300])]), 'a');
+  // Le jeu allait commencer par une campagne reservee qui a le temps : c'est celle qui ferme qui est prise, et gardee.
+  const both = [A, c('d', 'Desert', 4, [60, 120, 400]), own(c('s', 'Desert', 300, [120]))];
+  const b = run(both, { cur: 'a' }).urgent[0]; assert.deepStrictEqual([b.id, b.campaign, b.left, b.side], ['d', 'Cd', 60, false]);
+  assert.deepStrictEqual(run(both, { cur: 'd' }).urgent, []);
+  assert.deepStrictEqual(run(both, { cur: 's' }).urgent.map((x) => [x.id, x.side, x.closing]), [['d', true, true]], 'le jeu regardait celle qui a le temps');
+  // Deux campagnes du meme jeu ferment : en cours ou pas, elles comptent toutes, sinon les deux jeux alterneraient.
+  const M = [c('a', 'Aion', 160, [180]), own(c('m', 'Tarkov', 12, [180])), c('n', 'Tarkov', 13, [120, 400])];
+  assert.strictEqual(run(M, { cur: 'a' }).urgent[0].id, 'm'); assert.deepStrictEqual(run(M, { cur: 'm' }).urgent, []);
+  // Le temps des deux : la reservee passe d'abord (son streamer n'est la que quelques heures) et finit, meme si le
+  // premier de la liste, lui, ferait perdre une recompense.
+  const N = [A, { ...both[1], end: now + 10 * H }, both[2]];
+  assert.strictEqual(run(N, { cur: 'd' }).urgent.find((x) => x.side).id, 's');
+  assert.deepStrictEqual(run([{ ...A, mins: [480] }, ...N.slice(1)], { cur: 's' }).urgent, []);
+  assert.deepStrictEqual([run(both, { cur: 's' }).current.ahead, run(both, { cur: 'd' }).current.ahead], [false, true], 'le popup ne le dit que de celle qui ferme');
+  // Relecture du 31/12/2026. Le premier, a deux minutes de sa fin, n'est pas abandonne pour un autre qui a 20 h.
+  assert.strictEqual(first([c('a', 'Aion', 62 / 60, [60]), c('t', 'Tarkov', 20, [30])]), 'a');
+  assert.deepStrictEqual(run([ids(c('a', 'Aion', 119 / 60, [120, 480])), c('t', 'Tarkov', 890 / 60, [15, 30])], { cur: 'a', cards: [card('Ca', 'Aion', 75, 120)], earned: { ts: now, ids: ['a120'] } }).urgent, []);
+  // Deux jeux ne se reprennent pas la place, et le choix fait au depart tient la minute suivante.
+  const Y = [c('a', 'Aion', 81 / 60, [60, 120, 180]), c('t', 'Tarkov', 297 / 60, [120, 240])]; const yc = { set: { gamesOrder: 'end' }, cards: [card('Ca', 'Aion', 71, 17), card('Ca', 'Aion', 35, 78), card('Ca', 'Aion', 23, 139)] };
+  assert.deepStrictEqual([run(Y, { ...yc, cur: 'a' }).urgent.length, run(Y, { ...yc, cur: 't' }).urgent.map((x) => x.id).join()], [0, 'a']);
+  const Z = [c('a', 'Aion', 399 / 60, [15, 45]), c('t', 'Tarkov', 322 / 60, [300])]; const z = run(Z).next.id;
+  assert.deepStrictEqual(run(Z, { cur: z }).urgent, []);
+  // L'ordre des autres jeux ne depend pas de la taille de la liste, et reste rapide.
+  const many = Array.from({ length: 150 }, (_, i) => c('m' + i, 'Jeu ' + i, 1 + (i % 40), steps(15, 1 + (i % 12))));
+  const t0 = Date.now(); const big = F.plan({ settings: { games: many.map((x) => x.game), gamesOrder: 'manual' }, campaigns: many, farm: { cur: { key: 'jeu39', id: 'm39' } }, stats: { inProgress: [] } }, now);
+  assert.ok(big.urgent.length > 0 && Date.now() - t0 < 500, 'cent cinquante jeux : ' + (Date.now() - t0) + ' ms');
 }
 console.log('OK farm');

@@ -296,7 +296,7 @@ async function switchToUrgent(ctx) {
   // closing : elle ferme bientot et serait perdue, sa chaine vient de revenir en direct.
   const isFirst = (r) => r.closing || (r.first && !ctx.plan().current.first);
   // Le premier qui n'attend pas deja son prochain essai.
-  const next = await firstLive(ctx, () => ctx.plan().urgent.find((r) => (r.side && r.key === f.cur.key ? true : isFirst(r) ? now - (f.firstAt[r.id] || 0) >= FARM_FIRST_MS : now - (f.urgentAt || 0) >= FARM_URGENT_MS)));
+  const next = await firstLive(ctx, () => ctx.plan().urgent.find((r) => (r.side && r.key === f.cur.key && !r.closing ? true : isFirst(r) ? now - (f.firstAt[r.id] || 0) >= FARM_FIRST_MS : now - (f.urgentAt || 0) >= FARM_URGENT_MS)));
   if (!next || (next.key !== f.cur.key && await alreadyWatched(ctx, next)) || await needsChannels(ctx, next)) return;
   const tab = await chrome.tabs.get(f.tab).catch(() => null);
   if (!tab || !isOurs(tab, f)) return;                                              // l'utilisateur regarde
