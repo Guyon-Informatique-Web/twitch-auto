@@ -54,13 +54,13 @@ let farmShowing = null;                      // onglet affiche en ce moment par 
 // Une passe a la fois. Les reglages sont relus a chaque passe, et 'farm' n'est ecrit que s'il change.
 function farmQueue(fn) {
   const run = farmChain.then(async () => {
-    const data = await chrome.storage.local.get(['settings', 'stats', 'campaigns', 'farm', 'inventoryRead', 'earned']);
+    const data = await chrome.storage.local.get(['settings', 'stats', 'campaigns', 'farm', 'inventoryRead', 'earned', 'claims']);
     const before = JSON.stringify(data.farm || {});
     const ctx = {
       now: Date.now(), settings: data.settings || {}, stats: data.stats || {},
       list: data.campaigns && Array.isArray(data.campaigns.list) ? data.campaigns.list : null,
       listAt: data.campaigns ? data.campaigns.ts : 0, inventoryRead: data.inventoryRead || 0,
-      earned: data.earned || null,
+      earned: TAFarm.withClaims(data.earned, data.claims),
       farm: { none: {}, aside: {}, again: {}, done: {}, tried: {}, seen: {}, firstAt: {}, chansAt: {}, slugs: {}, ...(data.farm || {}) }
     };
     await checkRestart(ctx);
@@ -281,11 +281,26 @@ async function handleEarned(msg) {
   const was = (earned && earned.who) || '';
   const other = !!who && !!was && who !== was;
   const ids = TAFarm.sanitizeIds(other ? read : [...read, ...((earned && earned.ids) || [])]);
-  const same = !!earned && JSON.stringify(earned.ids) === JSON.stringify(ids) && (who || was) === was;
+  const not = TAFarm.sanitizeIds(msg.not);
+  const same = !!earned && JSON.stringify(earned.ids) === JSON.stringify(ids) && (who || was) === was && JSON.stringify(earned.not || []) === JSON.stringify(not);
   if (same && Date.now() - earnedAt < 60 * 1000) return;
   earnedAt = Date.now();
-  await chrome.storage.local.set({ earned: { ts: earnedAt, ids, ...((who || was) && { who: who || was }) } });
+  await chrome.storage.local.set({ earned: { ts: earnedAt, ids, ...(not.length && { not }), ...((who || was) && { who: who || was }) } });
   if (!same) await farmTick();
+}
+
+// Objets obtenus (page Inventaire). Une ecriture a la fois : la page en envoie une par tranche de 20.
+let claimsChain = Promise.resolve();
+function handleClaims(msg) {
+  const run = claimsChain.then(async () => {
+    const { claims } = await chrome.storage.local.get('claims');
+    const next = TAFarm.mergeClaims(claims, msg);
+    if (JSON.stringify(next) === JSON.stringify(claims || null)) return;
+    if (next) await chrome.storage.local.set({ claims: next }); else await chrome.storage.local.remove('claims');
+    await farmTick();
+  });
+  claimsChain = run.catch(() => {});
+  return run;
 }
 
 // Une campagne qui passe devant (jeu prioritaire, fin plus proche, ou plus haut dans la liste) est
@@ -373,10 +388,14 @@ async function handleCampaigns(msg, sender) {
     list.forEach((c) => {
       const old = known.get(c.id) || {};
       if (!c.chans && old.chans) c.chans = old.chans;
+      if (!c.proof && old.proof) c.proof = old.proof;
+      else if (c.proof && old.proof) Object.entries(c.proof).forEach(([id, d]) => { if ((TAUtil.own(old.proof, id) || {}).v) d.v = 1; });
       const at = c.asked ? now : old.readAt;
       delete c.asked;
       if (at) c.readAt = at;
     });
+    const { givers } = await chrome.storage.local.get('givers');
+    await chrome.storage.local.set({ givers: TAFarm.markShared(list, givers, msg.list) });
     await chrome.storage.local.set({ campaigns: { ts: now, list }, gamesSeen: TAFarm.rememberGames(gamesSeen, list) });
     await addNewGames(list, now);
   }

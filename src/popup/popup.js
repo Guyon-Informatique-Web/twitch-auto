@@ -979,8 +979,8 @@ function farmSend(type, key) {
   } catch (e) { /* contexte invalide */ }
 }
 async function loadGames() {
-  const { settings = {}, campaigns, farm = {}, stats = {}, gamesSeen, earned, gamesBulk, gamesNew } = await chrome.storage.local.get(['settings', 'campaigns', 'farm', 'stats', 'gamesSeen', 'earned', 'gamesBulk', 'gamesNew']);
-  renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, gamesSeen, earned, { gamesBulk, gamesNew }, Date.now());
+  const { settings = {}, campaigns, farm = {}, stats = {}, gamesSeen, earned, claims, gamesBulk, gamesNew } = await chrome.storage.local.get(['settings', 'campaigns', 'farm', 'stats', 'gamesSeen', 'earned', 'claims', 'gamesBulk', 'gamesNew']);
+  renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, gamesSeen, TAFarm.withClaims(earned, claims), { gamesBulk, gamesNew }, Date.now());
 }
 function rowText(r, farming, firstOpen, now) {
   const when = r.end ? TAUtil.formatRelativeFuture(r.end, now, currentLang) : '';
@@ -1656,7 +1656,7 @@ showTab('stats');
 // Rafraichit le popup en direct quand compteurs/reglages/historique/MAJ changent.
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.stats || changes.settings || changes.history || changes.lastError || changes.update)) load();
-  if (area === 'local' && (changes.settings || changes.campaigns || changes.farm || changes.stats || changes.earned)) loadGames();
+  if (area === 'local' && (changes.settings || changes.campaigns || changes.farm || changes.stats || changes.earned || changes.claims)) loadGames();
 });
 
 // Premier rendu : libelles dans la langue auto avant meme le retour du storage (anti-flash),

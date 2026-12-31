@@ -71,7 +71,7 @@ Twitch Auto is free. If the extension is useful to you, you can support its deve
 
 ## Disclaimer
 
-Automating Twitch (auto-claim of points/drops) is a gray area of Twitch's terms of service. This tool claims by simulating clicks in the page, without calling Twitch's API. It reads the name of the signed-in Twitch account, to keep its earned rewards apart; the name stays in Chrome. Its only direct request: the public thumbnail of a restricted campaign's channels, without cookies, to know which ones are live. It also changes how the page behaves: it reports it as always visible, ignores pauses in the background and drives quality through the player's internal API. No guarantee whatsoever. Use at your own risk.
+Automating Twitch (auto-claim of points/drops) is a gray area of Twitch's terms of service. This tool claims by simulating clicks in the page, without calling Twitch's API. It reads the name of the signed-in Twitch account, to keep its earned rewards apart; the name stays in Chrome. On the Inventory page, it loads more of the claimed items the way the load-more button does. Its only direct request: the public thumbnail of a restricted campaign's channels, without cookies, to know which ones are live. It also changes how the page behaves: it reports it as always visible, ignores pauses in the background and drives quality through the player's internal API. No guarantee whatsoever. Use at your own risk.
 
 ---
 

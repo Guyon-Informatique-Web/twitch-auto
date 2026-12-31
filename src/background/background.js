@@ -168,6 +168,11 @@ chrome.runtime.onInstalled.addListener(async (details) => {
       merged.autoSwitchChannels = slug ? [slug] : [];
     }
     await chrome.storage.local.set({ settings: merged, stats: { ...DEFAULT_STATS, ...(cur.stats || {}) } });
+    // Mise a jour : la liste des campagnes est relue sans attendre, elle peut manquer de ce qu'on lit depuis.
+    if (details.reason === 'update') {
+      const { campaigns } = await chrome.storage.local.get('campaigns');
+      if (campaigns) await chrome.storage.local.set({ campaigns: { ...campaigns, ts: Date.now() - TAFarm.LIST_TTL_MS - 1000 } });
+    }
     return merged;
   });
   ensureAlarm();
@@ -408,6 +413,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'inprogress') { keepAwake(sender.tab); if (msg.pageAge > 20000) inventorySettled(sender.tab).catch(() => {}); noteInventoryRead(msg); handleInProgress(msg); return false; }
   if (msg.type === 'campaigns') { handleCampaigns(msg, sender).catch(() => {}); return false; }
   if (msg.type === 'earned') { handleEarned(msg).catch(() => {}); return false; }
+  if (msg.type === 'claims') { handleClaims(msg).catch(() => {}); return false; }
   if (msg.type === 'farmPick') { handleFarmPick(msg, sender).catch(() => {}); return false; }
   if (msg.type === 'inventoryReload') { reloadInventoryTabs(); return false; }
   if (msg.type === 'dropRefused') { notifyDropRefused(msg); return false; }
