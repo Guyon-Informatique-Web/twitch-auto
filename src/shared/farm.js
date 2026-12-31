@@ -18,6 +18,9 @@
   const PART_SPARE_MS = 5 * 60 * 1000;         // marge pour gagner une derniere recompense : trouver une chaine, releve en retard
   const TRY_MIN = 30;                          // minutes que prend au moins l'essai d'un jeu ou rien n'avance
   const CLOSING_MS = 4 * 60 * 60 * 1000;       // une campagne commencee qui ferme dans ce delai n'est plus interrompue si elle y perdait
+  const SOON_MS = 24 * 60 * 60 * 1000;         // une campagne qui ferme dans ce delai passe devant si attendre lui faisait perdre une recompense
+  const SWAP_MIN = 5;                          // minutes perdues a changer de jeu
+  const STAY_MIN = 15;                         // marge de plus pour lui reprendre la place : sans elle, deux jeux alterneraient
   const ASIDE_MS = 12 * 60 * 60 * 1000;        // jeu ou rien n'avance : nouvel essai au-dela
   const ASIDE_SOON = [60 * 60 * 1000, 3 * 60 * 60 * 1000];   // un drop commence serait perdu : 1 h, puis 3 h, puis 12 h
   const LIST_TTL_MS = 3 * 60 * 60 * 1000;      // la liste des campagnes est relue au-dela
@@ -265,6 +268,22 @@
     return lost ? Math.min(a.until, at + wait) : a.until;
   }
 
+  // Minutes encore a regarder pour chaque recompense pas obtenue, de la plus proche a la plus longue. Une
+  // campagne n'a qu'un temps de visionnage : lu sur ses cartes d'inventaire, il vaut pour toutes ses
+  // recompenses. Pourcentages arrondis vers le bas, donc la carte la plus avancee est la plus juste ; mais entre
+  // deux campagnes du meme nom que rien ne departage, le plus petit temps, pour ne pas promettre trop.
+  function rewardMins(c, list, stats, earned, now) {
+    const todo = toEarn(c, earned) || c.mins;
+    const watched = (drops) => drops.flatMap((d) => todo.filter((m) => Math.round(m * (1 - d.percent / 100)) === d.remainingMin).map((m) => m - d.remainingMin));
+    const cards = dropsOf(c, list, stats).filter((d) => typeof d.remainingMin === 'number' && d.remainingMin > 0);
+    const own = watched(asideDrops(c, list, stats, earned, now).filter((d) => cards.includes(d)));
+    const any = own.length ? own : watched(cards);
+    const mins = any.length || !cards.length
+      ? todo.map((m) => Math.max(1, m - (own.length ? Math.max(...own) : any.length ? Math.min(...any) : 0)))
+      : cards.map((d) => d.remainingMin);   // durees inconnues de la page Campagnes : le reste lu suffit
+    return mins.sort((a, b) => a - b);
+  }
+
   // Delai avant de rechercher a nouveau un jeu (sa cle) sans personne en direct. Avec beaucoup de jeux hors
   // ligne, les premiers seraient deja a reessayer avant que les derniers aient eu leur tour : il s'allonge.
   // Un jeu prioritaire ou dont une campagne ferme bientot n'attend pas les autres, seulement ses semblables ;
@@ -313,6 +332,77 @@
   // elles avancent ensemble.
   function shortFirst(a, b) { return a.end - b.end || Number(a.part) - Number(b.part) || a.left - b.left; }
 
+  // Campagnes d'un jeu qui ferment sous 24 h : { end, mins, camps }. Celles ouvertes a toutes les chaines et de meme
+  // fin avancent ensemble, elles n'en font qu'une ; chaque campagne reservee compte a part.
+  function closingOf(camps, minsOf, now) {
+    const out = [];
+    camps.filter((c) => c.end - now <= SOON_MS).forEach((c) => {
+      const same = !reserved(c) && out.find((x) => x.end === c.end && !reserved(x.camps[0]));
+      const it = same || { end: c.end, mins: [], camps: [] };
+      it.camps.push(c);
+      it.mins = [...it.mins, ...minsOf(c)].sort((a, b) => a - b);
+      if (!same) out.push(it);
+    });
+    return out;
+  }
+
+  // Le plus de recompenses gagnables en commencant dans from minutes, a raison d'un jeu a la fois : { n, min, picks }.
+  // Les faire dans l'ordre des fermetures suffit : tout choix faisable le reste dans cet ordre. stay : campagne en cours,
+  // aucun changement a payer pour elle.
+  function most(items, from, now, stay) {
+    let ways = [{ min: from, picks: [] }];   // ways[n] : la facon la plus courte d'en gagner n
+    [...items].sort((a, b) => a.end - b.end).forEach((it) => {
+      const next = [...ways];
+      ways.forEach((w, n) => it.mins.forEach((m, i) => {
+        const min = w.min + m + (it === stay ? 0 : SWAP_MIN);
+        const at = n + i + 1;
+        if (min * 60000 <= it.end - now && (!next[at] || next[at].min > min)) next[at] = { min, picks: [...w.picks, it] };
+      }));
+      ways = next;
+    });
+    const n = ways.length - 1;
+    return { n, ...ways[n] };
+  }
+
+  // Une campagne qui ferme sous 24 h passe avant un jeu qui a le temps d'attendre, si celui-ci d'abord faisait perdre une
+  // recompense (mesure des 29 et 30/12/2026 : 4 recompenses gagnees sur 9 possibles ; le 31, trois campagnes fermaient
+  // le jour meme derriere une autre qui avait six jours). Entre celles qui ferment, l'ordre qui en gagne le plus.
+  // list : deja dans l'ordre choisi ; la priorite (etoile) reste au-dessus. Rend { row, item } (item null : row continue
+  // ce qu'il fait), ou null : rien n'y perd.
+  function closing(list, current, now) {
+    const top = list[0];
+    const peers = list.filter((r) => r.first === top.first);
+    const mine = (r) => r.soon.find((it) => it.camps.some((c) => c.id === r.id));   // celle que ce jeu ferait maintenant
+    const real = peers.flatMap((r) => r.soon);
+    if (!real.length) return null;
+    const cur = peers.includes(current) ? current : null;
+    const stay = cur ? mine(cur) : null;
+    const spare = SIDE_SPARE_MS / 60000;
+    // Recompenses gagnables avec r d'abord, puis les autres apres late minutes de marge.
+    const withFirst = (r, late) => {
+      const it = mine(r);
+      if (!it) return most(real, r.left + late, now, stay).n;
+      const others = real.filter((x) => x !== it);
+      return Math.max(0, ...it.mins.map((m, i) => {
+        const end = m + (it === stay ? 0 : SWAP_MIN);
+        return end * 60000 > it.end - now ? 0 : i + 1 + most(others, end + late, now).n;
+      }));
+    };
+    // Le premier de la liste ne cede sa place que si on en gagne plus en lui gardant la meme marge.
+    const own = mine(top);
+    const items = real.map((it) => (it === own ? { ...it, end: it.end - SIDE_SPARE_MS, of: it } : it));
+    const all = most(items, 0, now, own && own === stay ? items[real.indexOf(own)] : stay);
+    if (all.n <= withFirst(top, spare + (stay && cur !== top ? STAY_MIN : 0))) return null;
+    if (!own && (all.min + top.left + spare) * 60000 > top.end - now) return null;
+    if (stay && withFirst(cur, 0) >= all.n) return { row: cur, item: stay };
+    // Une campagne reservee, passee devant celle du meme jeu qui ferme, finit tant que rien n'y perd.
+    if (cur && !stay && cur.soon.length && withFirst(cur, spare) >= all.n) return { row: cur, item: null };
+    // La fin la plus proche ; a fin egale, la recompense la plus courte d'abord, puis l'ordre choisi.
+    const picks = all.picks.map((it) => it.of || it);
+    const item = real.filter((it) => picks.includes(it)).sort((a, b) => a.end - b.end || a.mins[0] - b.mins[0])[0];
+    return { row: peers.find((r) => r.soon.includes(item)), item };
+  }
+
   // Le premier a farmer parmi list, deja dans l'ordre choisi.
   function best(list, now) {
     const clean = list.filter((r) => !list.some((x) => x !== r && spoils(r, x, now)));
@@ -341,7 +431,7 @@
     const stars = new Set(gamesFirst);
     const rows = games.map((game, rank) => {
       const k = key(game);
-      const row = { game, key: k, status: 'empty', first: stars.has(game), rank };
+      const row = { game, key: k, status: 'empty', first: stars.has(game), rank, soon: [] };
       const mine = byGame.get(k) || [];
       const open = mine.filter((c) => c.end > now && c.start <= now);
       if (!open.length) return row;
@@ -387,6 +477,7 @@
       // Le rang du jeu parmi les autres suit sa campagne la plus pressee, pas celle qui passe devant.
       row.due = Math.min(c.end, ...ready.map((x) => x.end));
       row.side = !cur && c === sides[0];
+      row.soon = closingOf(cur ? [cur, ...ready.filter((x) => x !== cur)] : ready, (x) => rewardMins(x, mine, stats, earned, now), now);
       const mates = cur ? (reserved(cur) ? ready.filter(reserved) : []) : row.side ? sides : everyone.length ? [] : own;
       row.pack = [c, ...mates.filter((x) => x !== c && x.end === c.end && !late(x))];
       Object.assign(row, { id: c.id, campaign: c.name, end: c.end, left: c.left, chans: c.chans, part: c.part, started: c.started });
@@ -405,12 +496,29 @@
     rows.sort((a, b) => (manual ? 0 : ORDER[a.status] - ORDER[b.status]) || ahead(a, b, manual));
     const current = rows.find((r) => r.status === 'current') || null;
     // Un seul ordre pour tous, campagne en cours comprise : celles qui sortent avant elle la remplacent.
-    const left = [...(current ? [current] : []), ...rows.filter((r) => r.status === 'open')].sort((a, b) => ahead(a, b, manual));
+    const open = [...(current ? [current] : []), ...rows.filter((r) => r.status === 'open')].sort((a, b) => ahead(a, b, manual));
+    const left = [...open];
     const order = [];
-    while (left.length) order.push(...left.splice(left.indexOf(best(left, now)), 1));
+    // Seuls comptent ceux qui passent avant la campagne en cours, et le suivant.
+    while (left.length && (!order.length || (current && (left.includes(current) || order.length < 2)))) {
+      const hit = closing(left, current, now);
+      const r = hit ? hit.row : best(left, now);
+      if (hit && hit.item) {
+        r.hurry = true;
+        r.ahead = r !== left[0];   // le popup le dit
+        const c = hit.item.camps[0];
+        // Le jeu en etait a une campagne qui a le temps, ou allait commencer par elle. Entre celles qui ferment, son
+        // ordre ne change pas.
+        const it = { id: c.id, campaign: c.name, end: c.end, left: c.left, chans: c.chans, part: c.part, started: c.started, pack: [c] };
+        if (r.end - now > SOON_MS) { if (r === current) current.sides = [{ ...r, ...it, status: 'open', side: true, closing: true, sides: [] }]; else Object.assign(r, it, { side: false }); }
+      }
+      order.push(...left.splice(left.indexOf(r), 1));
+    }
     const next = order.find((r) => r !== current) || null;
     const before = current ? order.slice(0, order.indexOf(current)) : [];
-    before.forEach((r) => { r.closing = holds(r, current, now); });
+    before.forEach((r) => { r.closing = r.hurry || holds(r, current, now); });
+    // Une campagne reservee du meme jeu n'interrompt pas celle en cours si cela faisait perdre une recompense ailleurs.
+    if (current) current.sides = current.sides.filter((r) => r.closing || r.end - now <= SOON_MS || !closing([{ ...r, soon: [] }, ...open], current, now));
     return { rows, current, next, urgent: current ? [...before, ...current.sides] : [] };
   }
 
