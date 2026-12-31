@@ -298,17 +298,21 @@ const flush = () => new Promise((r) => setImmediate(r));
   assert.strictEqual(JSON.stringify(q.sent), '[{"type":"earned","ids":["plein","pris"],"not":["avance"]}]');
   // Objets obtenus : la suite est demandee jusqu'au debut de la plus ancienne campagne ouverte d'un jeu suivi,
   // jamais sous les yeux de l'utilisateur.
-  const claimsPage = async ({ hidden = true, claims, games = ['Rust'], activation = true } = {}) => {
-    const p = env({ pathname: '/drops/inventory', hidden }); p.activation = activation; p.g.CustomEvent = e.g.CustomEvent;
+  const claimsPage = async ({ hidden = true, claims, games = ['Rust'], activation = true, ticks: n = 8 } = {}) => {
+    const p = env({ pathname: '/drops/inventory', hidden }); p.activation = activation; p.observer = null;
+    p.g.MutationObserver = class { constructor(fn) { this.fn = fn; } observe() { p.observer = this.fn; } disconnect() { p.observer = null; } }; p.g.CustomEvent = e.g.CustomEvent;
     const ticks = []; p.g.setInterval = (fn) => ticks.push(fn); p.g.clearInterval = (i) => { ticks[i - 1] = null; };
     const at = (n) => p.now() - (30 - n) * 1e6; const day = (n) => new Date(at(n)).toISOString();   // l'horloge du faux environnement
     const props = { loading: false, hasMore: true, loadingMore: false, dropAwards: [{ id: 'r30', lastAwardedAt: day(30) }], pages: 0,
       onLoadMore() { props.pages++; const n = 30 - 10 * props.pages; props.dropAwards = [...props.dropAwards, { id: 'r' + n, lastAwardedAt: day(n) }]; } };
     p.document.querySelectorAll = () => [{ __reactFiber$x: { memoizedProps: props } }];
+    p.document.getElementsByTagName = () => ({ get length() { return props.dropAwards.length; } });
     p.settings = { autoFarm: true, games }; p.claims = claims && { from: at(claims.from), newest: at(claims.newest) };
     p.campaigns = { list: [{ game: 'Rust', start: at(12), end: p.now() + 1e9 }, { game: 'Autre', start: at(1), end: p.now() + 1e9 }] };
     p.load('spoof.js'); p.load('campaigns.js'); p.load('modules/campaigns.js').campaigns.start(); await flush();   // spoof.js passe avant, comme dans Chrome
-    for (let i = 0; i < 8; i++) { ticks.forEach((f) => f && f()); await flush(); }
+    if (!n && ticks.length) ticks[ticks.length - 1] && ticks[ticks.length - 1]();   // un seul reveil, comme une fois par minute
+    for (let i = 0; i < n; i++) { ticks.forEach((f) => f && f()); await flush(); }
+    await flush();
     return { p, props, got: p.sent.filter((m) => m.type === 'claims') };
   };
   let cl = await claimsPage();
@@ -319,6 +323,10 @@ const flush = () => new Promise((r) => setImmediate(r));
   cl = await claimsPage({ hidden: false }); assert.strictEqual(cl.props.pages, 2);
   assert.strictEqual(cl.got[0].hidden, false, 'la trace dit dans quel etat etait l onglet'); assert.strictEqual(cl.got[cl.got.length - 1].pages, 2);
   cl = await claimsPage({ games: ['Palia'] }); assert.strictEqual(cl.got.length, 0);
+  // Onglet que Chrome ne reveille qu'une fois par minute : la suite avance des que la page s'allonge, sans minuterie.
+  cl = await claimsPage({ ticks: 0 }); assert.strictEqual(cl.props.pages, 1, 'la premiere tranche, puis la suivante demandee');
+  for (let i = 0; i < 6; i++) { if (cl.p.observer) cl.p.observer(); await flush(); }
+  assert.strictEqual(cl.props.pages, 2); assert.strictEqual(cl.p.sent.filter((m) => m.type === 'claims').pop().list.length, 3); assert.strictEqual(cl.p.observer, null, 'fini : plus rien n est surveille');
   // Page Inventaire bien remplie : la liste des recompenses vient APRES toutes les campagnes en cours
   // (mesure du 31/12/2026 chez Valentin : 3337 blocs, la liste au bloc 3304). Elle n'etait plus lue depuis la veille.
   const long = env({ pathname: '/drops/inventory' }); long.g.CustomEvent = e.g.CustomEvent; long.g.setInterval = (fn) => { polls = fn; return 1; };
