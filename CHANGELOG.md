@@ -1,5 +1,7 @@
 # Changelog
 
+- v1.24.0 : **comptes de jeu non relies** (31/12/2026). Twitch ne donne pas les drops d'un jeu dont le compte n'est pas relie, meme regardes en entier, et l'extension ne le voyait pas : le jeu etait farme comme les autres, puis affiche « Termine ». Il passe maintenant apres les autres (sauf etoile), et sa ligne le dit avec un bouton pour relier le compte. Lu dans `self.isAccountConnected` et `accountLinkURL` de la page Campagnes.
+
 - v1.23.3 : **la suite des objets obtenus ne depend plus d'une minuterie** (31/12/2026). Chrome ne reveillait l'onglet inventaire de Valentin qu'environ une fois par minute : 3 tranches de 20 par rechargement, et jamais le mois entier. La tranche suivante est maintenant demandee des que la precedente s'affiche.
 
 - v1.23.2 : **la suite des objets obtenus est lue dans tous les cas** (31/12/2026). La 1.23.1 s'arretait encore si la page visible avait deja ete touchee, et Chrome garde cette marque d'un rechargement a l'autre. La condition est retiree : les objets s'ajoutent en bas de la page sans la deplacer.

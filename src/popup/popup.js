@@ -983,6 +983,12 @@ async function loadGames() {
   renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, gamesSeen, TAFarm.withClaims(earned, claims), { gamesBulk, gamesNew }, Date.now());
 }
 function rowText(r, farming, firstOpen, now) {
+  const [txt, cls] = stateText(r, farming, firstOpen, now);
+  if (!r.link) return [txt, cls];
+  return r.status === 'done' ? [t('games.st.held'), 'warn'] : [txt + '\n' + unlinkedText(r), 'warn'];
+}
+function unlinkedText(r) { return t(r.last ? 'games.unlinkedLast' : 'games.unlinked'); }
+function stateText(r, farming, firstOpen, now) {
   const when = r.end ? TAUtil.formatRelativeFuture(r.end, now, currentLang) : '';
   const left = r.left != null ? fmtDuration(r.left * 60) : '';
   const at = (ts) => TAUtil.formatRelativeFuture(ts, now, currentLang);
@@ -1002,7 +1008,7 @@ function nowCard(settings, list, farm, p, now) {
   if (p.current && cur) {
     const r = p.current;
     const vars = { ch: cur.channel, when: at(r.end), left: fmtDuration(r.left * 60) };
-    return { eyebrow: 'games.now', title: r.game, lines: [r.campaign, t(cur.phase === 'farm' ? (r.part ? 'games.nowPart' : 'games.nowOn') : 'games.nowSearch', vars), r.ahead && t('games.nowAhead')], skip: r.key };
+    return { eyebrow: 'games.now', title: r.game, lines: [r.campaign, t(cur.phase === 'farm' ? (r.part ? 'games.nowPart' : 'games.nowOn') : 'games.nowSearch', vars), r.ahead && t('games.nowAhead'), r.link && unlinkedText(r)], skip: r.key };
   }
   const wait = (title, line, vars) => ({ eyebrow: 'games.waiting', title: t(title), lines: [t(line, vars)] });
   if (!list) return farm.readFail ? wait('games.w.readFail', readFailKey(farm)) : wait('games.w.reading', 'games.w.readingHint');
@@ -1032,7 +1038,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added,
   shown = p.rows.map((r) => r.game);
   const card = nowCard(settings, list, farm, p, now);
   const farming = !!card && !!p.current;
-  const rows = p.rows.map((r) => [r.game, r.key, r.sure ? 'sure' : r.status, r.first, ...(list ? rowText(r, farming, p.next, now) : [t('games.st.unknown'), '']), !!r.resume]);
+  const rows = p.rows.map((r) => [r.game, r.key, r.sure ? 'sure' : r.status, r.first, ...(list ? rowText(r, farming, p.next, now) : [t('games.st.unknown'), '']), !!r.resume, (list && r.link) || '']);
   const mine = new Set(followed.map(TAFarm.key));
   const soon = (list || []).filter((c) => c.end > now && c.start <= now).sort((a, b) => a.end - b.end);
   gameEnds = new Map([...soon].reverse().map((c) => [TAFarm.key(c.game), c.end]));
@@ -1085,7 +1091,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added,
     wrap.replaceChildren(e);
   } else {
     const ul = document.createElement('ul'); ul.className = 'games';
-    rows.forEach(([game, key, status, first, txt, cls, resume], i) => {
+    rows.forEach(([game, key, status, first, txt, cls, resume, link], i) => {
       const li = document.createElement('li'); li.className = 'game';
       const b = document.createElement('b'); b.textContent = game;
       const s = document.createElement('small'); s.className = cls; s.textContent = txt;
@@ -1106,6 +1112,12 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added,
         back.dataset.fk = 'back:' + key;
         back.setAttribute('aria-label', t('games.resumeAria', { game }));
         li.append(back);   // sous le nom : a cote, il ne lui laissait qu'un tiers de la ligne
+      }
+      if (link) {
+        const go = makeButton(t('games.link'), 'add back link', () => chrome.tabs.create({ url: link }));
+        go.dataset.fk = 'link:' + key;
+        go.setAttribute('aria-label', t('games.linkAria', { game }));
+        li.append(go);
       }
       // Fleches : parmi les jeux de meme priorite. aria-disabled garde le focus clavier en bout de liste.
       if (manual) [[-1, '↑', 'games.up'], [1, '↓', 'games.down']].forEach(([step, sign, label]) => {
