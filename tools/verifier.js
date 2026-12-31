@@ -443,6 +443,8 @@ async function etapePopup(nav, sortie) {
   };
   // Longue liste : le premier jeu a des jours devant lui, celui qui est regarde ferme dans 5 h et passe donc avant.
   { const d = etats['longue-liste'].donnees; d.campaigns.list.find((x) => x.id === 'a').end = now + 5 * 3600e3; const g = d.campaigns.list.find((x) => x.id === 'n8'); g.mins = [600]; g.end = now + 140 * 3600e3; d.games = [g.game, ...d.games.filter((x) => x !== g.game)]; }
+  // Comptes de jeu non relies : un jeu a farmer, et un deja regarde en entier.
+  for (const etat of ['plein', 'noms-longs']) { const d = etats[etat].donnees; const l = d.campaigns.list; for (const id of ['b', 'g']) l.find((x) => x.id === id).link = 'https://jeu.example/relier'; l.find((x) => x.id === 'g').ids = ['g120']; d.earned = { ts: now, ids: ['g120'] }; }
   for (const lang of ['fr', 'en']) {
     for (const [etat, def] of Object.entries(etats)) {
       await nav.eval(pop.sid, expressionSeed({
@@ -466,6 +468,7 @@ async function etapePopup(nav, sortie) {
           const sonde = await nav.eval(pop.sid, SONDE);
           if (onglet === 'games' && def.donnees.farm.cur) controle(`${nom} : carte "En ce moment" affichee`, await nav.eval(pop.sid, `!document.getElementById('farm-now').hidden && document.getElementById('farm-now').textContent.includes('Tarkov')`));
           if (onglet === 'games' && def.donnees.farm.cur) controle(`${nom} : dit s'il passe avant les autres`, await nav.eval(pop.sid, `/Passe avant|Goes first/.test(document.getElementById('farm-now').textContent) === ${etat === 'longue-liste'}`));
+          if (onglet === 'games' && (etat === 'plein' || etat === 'noms-longs')) controle(`${nom} : comptes a relier signales`, await nav.eval(pop.sid, `document.querySelectorAll('.game .link-account').length === 2 && /Tout est regardé|All watched/.test(document.getElementById('games').textContent)`));
           if (onglet === 'games' && etat === 'longue-liste') controle(`${nom} : 150 lignes`, await nav.eval(pop.sid, `document.querySelectorAll('.game').length === 150`));
           // Le defilement horizontal du document n'est pas un controle ici : a 360 px emules, la
           // barre verticale (contenu > 600 px) rogne la largeur utile. Le vrai popup, lui, est
@@ -476,6 +479,7 @@ async function etapePopup(nav, sortie) {
           erreurs.forEach((e) => rapport.consoleErreurs.push(`${nom} : ${e}`));
           if (sonde.tronques.length) rapport.infos.push(`${nom} : ${sonde.tronques.length} texte(s) tronque(s) avec points de suspension`);
           await nav.capturer(pop.sid, path.join(sortie, `popup-${lang}-${etat}-${onglet}.png`));
+          if (onglet === 'games' && etat === 'plein') { await nav.eval(pop.sid, `document.getElementById('games').scrollIntoView({ block: 'start' }), true`); await sleep(200); await nav.capturer(pop.sid, path.join(sortie, `relier-${lang}.png`), { pleineHauteur: false }); }
         } catch (e) {
           controle(`${nom} : execution`, false, e.message);
         }

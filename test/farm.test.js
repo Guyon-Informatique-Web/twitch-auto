@@ -451,4 +451,39 @@ assert.deepStrictEqual(F.sanitizeIds(['a-1', 'a-1', 5, '<b>', '']), ['a-1']); as
   const t0 = Date.now(); const big = F.plan({ settings: { games: many.map((x) => x.game), gamesOrder: 'manual' }, campaigns: many, farm: { cur: { key: 'jeu39', id: 'm39' } }, stats: { inProgress: [] } }, now);
   assert.ok(big.urgent.length > 0 && Date.now() - t0 < 500, 'cent cinquante jeux : ' + (Date.now() - t0) + ' ms');
 }
+// Compte de jeu non relie (1.24) : un drop regarde n'est pas donne, le jeu passe apres les autres.
+{
+  const url = 'https://jeu.example/relier'; const names = ['Aion', 'Tarkov', 'Desert'];
+  const no = (x) => ({ ...x, link: url }); const ids = (x) => ({ ...x, ids: x.mins.map((m) => x.id + m) });
+  const run = (l, o = {}) => F.plan({ settings: { games: names, gamesOrder: 'manual', ...o.set }, campaigns: l, farm: { cur: o.cur ? { key: F.key(l.find((x) => x.id === o.cur).game), id: o.cur } : null, ...o.farm }, stats: { inProgress: [] }, earned: o.earned }, now);
+  const A = no(c('a', 'Aion', 3, [60])); const T = c('t', 'Tarkov', 143, [60]); const D = c('d', 'Desert', 5, [60]);
+  for (const gamesOrder of ['manual', 'end']) assert.strictEqual(run([A, T], { set: { gamesOrder } }).next.id, 't', gamesOrder);
+  const p = run([A, T, D], { cur: 'a' });
+  assert.deepStrictEqual([p.urgent.map((x) => x.id), p.current.link, p.current.last], [['t', 'd'], url, true], 'en cours, il cede la place');
+  assert.deepStrictEqual(run([A, T], { cur: 't' }).urgent, [], 'il ferme dans 3 h, et ne prend quand meme pas la place');
+  assert.strictEqual(run([A, T], { cur: 't' }).next.id, 'a', 'il reste le suivant');
+  assert.strictEqual(run([A, T], { farm: { none: { tarkov: now } } }).next.id, 'a', 'personne ailleurs : il est farme');
+  assert.deepStrictEqual(run([A], { cur: 'a' }).urgent, []);
+  // Entre jeux non relies, l'ordre habituel ; un jeu en partie relie garde sa place ; une etoile aussi.
+  assert.strictEqual(run([no(c('a', 'Aion', 143, [240])), no(c('d', 'Desert', 3, [60]))]).next.id, 'd');
+  assert.strictEqual(run([A, c('a2', 'Aion', 9, [60]), T]).next.id, 'a2');
+  // En partie relie : ses drops que Twitch garderait n'en font pas perdre a un autre, et attendent les siens.
+  const mix = [c('t', 'Aion', 1.6, [60]), c('d1', 'Tarkov', 100, [240]), { ...no(c('d2', 'Tarkov', 1.5, [15, 30, 45])), chans: ['x'] }];
+  assert.strictEqual(run(mix).next.id, 't'); assert.strictEqual(run(mix.slice(1)).next.id, 'd1');
+  assert.strictEqual(run([mix[2], { ...mix[1], end: now + H }, T.id && c('z', 'Desert', 143, [60])]).next.id, 'z', 'l autre ne peut plus etre finie');
+  const own = run(mix, { cur: 'd2' }); assert.deepStrictEqual([own.current.last, own.urgent[0].id], [true, 't']);
+  const star = run([A, T], { set: { gamesFirst: ['Aion'] } });
+  assert.deepStrictEqual([star.next.id, star.next.last, star.next.link], ['a', false, url]);
+  // Tout est regarde : signale, sauf si les objets ont bien ete recus.
+  const held = (claims, proof) => { const r = run([{ ...ids(A), proof }, T], { earned: { ts: now, ids: ['a60'], claims } }).rows[0]; return [r.status, r.link]; };
+  const proof = { a60: { s: 1000, b: ['b1'], v: 1 } };
+  assert.deepStrictEqual([held(undefined, undefined), held({ b1: 500 }, proof), held({ b1: 2000 }, proof)], [['done', url], ['done', url], ['done', '']]);
+  // Objet donne aussi par un autre drop : rien n'est prouve, le jeu est signale et passe apres.
+  const vague = run([{ ...ids(A), proof: { a60: { s: 1000, b: ['b1'], x: 1 } } }, T], { earned: { ts: now, ids: [], claims: { b1: 2000 } } }).rows[0];
+  assert.deepStrictEqual([vague.status, vague.last, vague.link], ['open', true, url]);
+  // Adresse lue sur la page : https seulement, et pas Twitch (rien a relier).
+  const link = (v) => F.sanitizeCampaigns([{ id: 'a', game: 'Rust', start: 1, end: 2, drops: [[60, 0]], link: v }])[0].link;
+  assert.deepStrictEqual([url, 'https://www.twitch.tv/', 'https://twitch.tv/x', 'http://jeu.example', 'javascript:alert(1)', '', null, 4, 'https://a.b/' + 'x'.repeat(500), 'https://nottwitch.tv/x'].map(link),
+    [url, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'https://nottwitch.tv/x']);
+}
 console.log('OK farm');

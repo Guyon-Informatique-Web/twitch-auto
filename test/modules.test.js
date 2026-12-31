@@ -235,8 +235,10 @@ const flush = () => new Promise((r) => setImmediate(r));
   e.g.TA.dom.isSignedOut = () => false;
   e.load('campaigns.js'); const m = e.load('modules/campaigns.js').campaigns;
   m.start(); assert.deepStrictEqual(e.sent, [], 'rien de reconnu : rien n est envoye');
-  const open = [camp(), camp({ id: 'b', status: 'EXPIRED' })];
+  const open = [camp({ self: { isAccountConnected: false }, accountLinkURL: 'https://jeu.example/relier' }), camp({ id: 'b', status: 'EXPIRED' }), camp({ id: 'c', self: { isAccountConnected: true }, accountLinkURL: 'https://jeu.example/relier' })];
   cards = [card(open), card(open)]; polls(); await flush();
+  assert.strictEqual(e.sent[0].list.splice(1).map((x) => x.id + ' ' + ('link' in x)).join(), 'c false', 'compte relie');
+  assert.strictEqual(e.sent[0].list[0].link, 'https://jeu.example/relier', 'compte a relier'); delete e.sent[0].list[0].link;
   assert.deepStrictEqual(JSON.parse(JSON.stringify(e.sent)), [{ type: 'campaigns', list: [{ id: 'a', name: 'Rustmas', game: 'Rust', start: Date.UTC(2026, 11, 9, 19), end: Date.UTC(2027, 0, 7, 18, 59, 59), drops: [[60, 0, 'd1'], [0, 1, 'd2']] }] }]);
   // Jeux suivis : dans l'onglet de lecture en arriere-plan, la carte du jeu est depliee, ses chaines lues, puis elle est refermee.
   const page = (o) => {

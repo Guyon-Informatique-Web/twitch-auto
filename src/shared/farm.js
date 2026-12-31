@@ -167,6 +167,8 @@
       const proof = camp.ids && sanitizeProof(c.proof, camp.ids);
       if (proof) camp.proof = proof;
       if (c.asked === true) camp.asked = true;
+      const link = linkUrl(c.link);
+      if (link) camp.link = link;
       if (Array.isArray(c.chans)) {
         const chans = [...new Set(c.chans.filter((x) => typeof x === 'string').map((x) => x.toLowerCase()).filter((x) => /^[a-z0-9_]{1,25}$/.test(x)))].slice(0, MAX_CHANS);
         if (chans.length || !c.chans.length) camp.chans = chans;   // noms illisibles : pas "toutes les chaines"
@@ -174,6 +176,14 @@
       out.push(camp);
     });
     return out;
+  }
+
+  // Ou relier son compte de jeu a Twitch. Une adresse chez Twitch (vu le 31/12/2026 : ELDEN RING) : rien a relier.
+  function linkUrl(v) {
+    try {
+      const u = new URL(typeof v === 'string' && v.length <= 500 ? v : '');
+      return u.protocol === 'https:' && !/(^|\.)twitch\.tv$/.test(u.hostname) ? u.href : '';
+    } catch (e) { return ''; }
   }
 
   // Identifiants de drops (page Campagnes, recompenses obtenues de l'inventaire), sans doublon.
@@ -199,6 +209,10 @@
     const apart = all.some((d) => d.p) || new Set(all.map((d) => d.s)).size > 1;
     const top = apart ? 0 : Math.max(0, ...c.mins.filter((m, i) => got.has(c.ids[i])));
     return c.mins.filter((m, i) => !got.has(c.ids[i]) && (m >= top || no.has(c.ids[i])));
+  }
+  // Toutes les recompenses de la campagne sont dans les objets obtenus : recues, pas seulement regardees.
+  function received(c, earned) {
+    return !!earned && !!c.ids && c.ids.every((id) => { const d = U.own(c.proof || {}, id); return !!d && !d.x && d.b.length > 0 && d.b.every((b) => U.own(earned.claims, b) >= d.s); });
   }
   // Les objets obtenus ne valent que pour le compte dont vient la liste recente.
   function withClaims(earned, claims) {
@@ -498,6 +512,7 @@
   //  current  en cours ; open  a farmer ; offline  personne en direct (retryAt) ; short  finit avant
   //  la prochaine recompense ; aside  mis de cote (until, why) ; done  plus rien a gagner ; empty.
   // part : pas le temps de tout gagner, left va jusqu'a la prochaine recompense.
+  // link : ou relier le compte de jeu ; last : pas relie et sans etoile, passe apres tous les autres.
   const ORDER = { current: 0, open: 1, offline: 1, short: 2, aside: 3, done: 4, empty: 5 };
   function plan({ settings, campaigns, farm, stats, earned }, now) {
     const f = farm || {};
@@ -517,7 +532,8 @@
       if (!open.length) return row;
       const isCur = !!f.cur && f.cur.key === k;
       const finished = (c) => { const todo = toEarn(c, earned); return !!todo && !todo.length; };
-      const todo = open.filter((c) => !U.own(f.done, c.id) && !finished(c)).map((c) => {
+      row.link = (open.find((c) => c.link && !(finished(c) && received(c, earned))) || {}).link || '';
+      let todo = open.filter((c) => !U.own(f.done, c.id) && !finished(c)).map((c) => {
         const left = leftMin(c, mine, stats, earned);
         const soon = soonMin(c, mine, stats, earned);
         // En cours, elle est gardee tant que tooLate ne dit pas le contraire : pas de marge a reprendre.
@@ -525,6 +541,12 @@
         const part = left * 60000 > c.end - now && soon < left && reach;
         return { ...c, left: part ? soon : left, part, started: dropsOf(c, mine, stats).some((d) => Number(d.percent) > 0) };
       }).sort((a, b) => a.end - b.end);
+      // Regarder un jeu dont le compte n'est pas relie ne donne rien tant qu'il ne l'est pas : il passe apres les
+      // autres (vu le 31/12/2026 : 1 h 35 sur Black Desert, drops retenus par Twitch, pendant que deux autres jeux
+      // fermaient). Une etoile reste le choix de l'utilisateur.
+      // Meme regle entre ses campagnes : celles dont Twitch garderait les drops attendent que les autres soient finies.
+      const given = todo.filter((c) => !c.link && c.left * 60000 <= c.end - now);
+      if (!row.first && given.length) todo = todo.filter((c) => !c.link || (isCur && c.id === f.cur.id));
       if (!todo.length) return { ...row, status: 'done', sure: open.every(finished) };
       const fit = todo.filter((c) => (isCur && c.id === f.cur.id) || c.left * 60000 <= c.end - now);
       // aside : 'stuck' rien n'y avance ; 'left' ses chaines jouaient a autre chose (se dit comme hors
@@ -554,6 +576,7 @@
       // Sans campagne ouverte a tous, ready n'a que des reservees.
       const own = [...ready].sort((a, b) => lateLast(a, b) || shortFirst(a, b));
       const c = cur || sides[0] || everyone[0] || own[0] || free[0] || fit[0] || todo[0];
+      row.last = !row.first && !!c.link;
       // Le rang du jeu parmi les autres suit sa campagne la plus pressee, pas celle qui passe devant.
       row.due = Math.min(c.end, ...ready.map((x) => x.end));
       row.side = !cur && c === sides[0];
@@ -573,7 +596,7 @@
       return { ...row, status: 'open' };
     });
     // A la main, la liste affichee garde l'ordre choisi ; sinon les jeux a farmer remontent.
-    rows.sort((a, b) => (manual ? 0 : ORDER[a.status] - ORDER[b.status]) || ahead(a, b, manual));
+    rows.sort((a, b) => (manual ? 0 : ORDER[a.status] - ORDER[b.status] || Number(!!a.last) - Number(!!b.last)) || ahead(a, b, manual));
     const current = rows.find((r) => r.status === 'current') || null;
     // Un seul ordre pour tous, campagne en cours comprise : celles qui sortent avant elle la remplacent.
     const open = [...(current ? [current] : []), ...rows.filter((r) => r.status === 'open')].sort((a, b) => ahead(a, b, manual));
@@ -581,15 +604,17 @@
     const order = [];
     // Seuls comptent ceux qui passent avant la campagne en cours, et le suivant.
     while (left.length && order.length < MAX_AHEAD && (!order.length || (current && (left.includes(current) || order.length < 2)))) {
-      const hit = closing(left, current, now);
-      const r = hit ? hit.row : best(left, now);
+      const linked = left.filter((x) => !x.last);
+      const pool = linked.length ? linked : left;
+      const hit = closing(pool, current, now);
+      const r = hit ? hit.row : best(pool, now);
       if (hit && hit.item) {
         r.hurry = true;
         const c = hit.item.camps[0];
         // Le jeu en etait a une campagne qui a le temps, ou allait commencer par elle. Entre celles qui ferment, son
         // ordre ne change pas.
         const it = { id: c.id, campaign: c.name, end: c.end, left: c.left, chans: c.chans, part: c.part, started: c.started, pack: [c] };
-        r.ahead = r !== left[0] && (r !== current || r.end - now <= SOON_MS);   // le popup le dit
+        r.ahead = r !== pool[0] && (r !== current || r.end - now <= SOON_MS);   // le popup le dit
         if (r.end - now > SOON_MS) { if (r === current) current.sides = [{ ...r, ...it, status: 'open', side: true, closing: true, sides: [] }]; else Object.assign(r, it, { side: false }); }
       }
       order.push(...left.splice(left.indexOf(r), 1));
@@ -598,7 +623,7 @@
     const before = !current ? [] : order.includes(current) ? order.slice(0, order.indexOf(current)) : order;
     before.forEach((r) => { r.closing = r.hurry || holds(r, current, now); });
     // Une campagne reservee du meme jeu n'interrompt pas celle en cours si cela faisait perdre une recompense ailleurs.
-    if (current) current.sides = current.sides.filter((r) => r.closing || r.end - now <= SOON_MS || !closing([{ ...r, soon: [] }, ...open], current, now));
+    if (current) current.sides = current.sides.filter((r) => r.closing || r.end - now <= SOON_MS || !closing([{ ...r, soon: [] }, ...open.filter((x) => current.last || !x.last)], current, now));
     return { rows, current, next, urgent: current ? [...before, ...current.sides] : [] };
   }
 

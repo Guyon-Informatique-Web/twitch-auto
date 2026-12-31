@@ -129,6 +129,8 @@
   function compact(c) {
     return {
       id: c.id, name: c.name, game: c.game && c.game.displayName, start: Date.parse(c.startAt), end: Date.parse(c.endAt),
+      // Compte de jeu pas relie a Twitch : l'adresse pour le faire. Sans lui, un drop regarde n'est pas donne.
+      link: c.self && c.self.isAccountConnected === false && c.accountLinkURL || undefined,
       drops: (c.timeBasedDrops || []).map(function (d) { return [d.requiredMinutesWatched, (d.requiredSubs || 0) + (d.requiredTurboSubs || 0), d.id]; })
     };
   }
