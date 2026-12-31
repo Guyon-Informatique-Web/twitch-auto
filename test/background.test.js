@@ -481,6 +481,18 @@ const names = (o) => Object.keys(o);
     // Plus personne d'autre sur la campagne : un autre jeu tout de suite, sans mise de cote ni chaine ecartee ensuite.
     g = await go([], [camp('g', 'Fortnite', 50), camp('p', 'Palia', 90)]); await g.pick('c1', 'fortnite'); stop(g); await g.minute(4); await g.pick('', 'fortnite');
     assert.strictEqual(g.store.farm.cur.id, 'p'); assert.strictEqual(g.store.farm.aside.fortnite.until - g.now(), H); assert.deepStrictEqual([g.store.farm.tried, g.store.farm.again], [{}, {}]);
+    // Chaque arret est note avec l'etat du lecteur, et l'heure de la reprise ; les trente derniers.
+    g = await go(['a'], [own('x', 50, 'a')]); await g.pick('a', 'fortnite'); g.farmTab().live.player = { v: ['1 4 0 0 1 60 1'], ad: true, txt: '' }; stop(g); await g.minute(2); const at = g.now();
+    g.farmTab().live.playing = true; await g.minute(3); assert.deepStrictEqual(g.store.farm.stops, [{ at, ch: 'a', v: ['1 4 0 0 1 60 1'], ad: true, txt: '', back: at + 60000 }]);
+    for (let i = 0; i < 32; i++) { stop(g); await g.minute(2); g.farmTab().live.playing = true; await g.minute(11); } assert.strictEqual(g.store.farm.stops.length, 30);
+    // Chrome reduit : l'arret est note quand meme, une fois, sans rien changer d'autre.
+    g = await go(['a'], [own('x', 50, 'a')], { windowState: 'fullscreen' }); await g.pick('a', 'fortnite'); stop(g); await g.minute(2); const t2 = g.now(); await g.minute(6);
+    assert.deepStrictEqual([g.store.farm.stops, g.store.farm.cur.channel, g.calls.shown], [[{ at: t2, ch: 'a', small: true }], 'a', []]);
+    // Repris une heure apres sur la meme chaine : ce n'est pas la fin de cet arret.
+    g = await go(['a'], [own('x', 50, 'a')]); await g.pick('a', 'fortnite'); stop(g); await g.minute(9); assert.strictEqual(g.store.farm.cur, null); for (let i = 0; i < 90 && !g.store.farm.cur; i++) { g.store.inventoryRead = g.now(); g.store.campaigns.ts = g.now(); await g.minute(); }
+    await g.pick('a', 'fortnite'); await g.minute(2); assert.strictEqual(g.store.farm.cur.channel, 'a'); assert.deepStrictEqual(g.store.farm.stops.map((x) => x.back), [undefined]);
+    // L'utilisateur est sur l'onglet arrete : un seul arret note, pas un par minute.
+    g = await go(['a'], [own('x', 50, 'a')]); await g.pick('a', 'fortnite'); g.farmTab().active = true; g.tabs[0].active = false; stop(g); await g.minute(8); assert.strictEqual(g.store.farm.stops.length, 1);
     // Relances trop rapprochees (moins de 10 min de lecture d'affilee) : trois au plus.
     g = await go(['a'], [own('x', 50, 'a'), camp('p', 'Palia', 90)]); await g.pick('a', 'fortnite'); g.calls.shown.length = 0;
     for (let i = 0; i < 4 && g.store.farm.cur.id === 'x'; i++) { stop(g); await g.minute(2); if (g.store.farm.cur.id === 'x') { g.farmTab().live.playing = true; await g.minute(6); } } assert.deepStrictEqual([g.store.farm.cur.id, g.calls.shown.length], ['p', 6]);

@@ -86,6 +86,18 @@ window.TA = window.TA || {};
   // pour la qualite (la cle 'video-quality' est commune a tous les onglets, elle ne dit rien de
   // CET onglet), plutot que d'etre rededuit ici a partir des reglages.
   function isFarmTab() { try { return sessionStorage.getItem('ta_farm') === '1'; } catch (e) { return false; } }
+  // Lecteur arrete : ce qu'on en voit, pour savoir pourquoi (pause de Chrome, flux coupe, erreur, pub). Par
+  // video : en pause, donnees pretes (0 a 4), finie, code d'erreur, muette, position en secondes, direct.
+  function playerState(videos) {
+    const overlay = TA.dom.findFirst(TA.selectors.playerOverlay || []);
+    return {
+      v: videos.slice(0, 3).map((v) => [v.paused ? 1 : 0, v.readyState || 0, v.ended ? 1 : 0, (v.error && v.error.code) || 0, v.muted ? 1 : 0, Math.round(v.currentTime || 0), isFinite(v.duration) ? 0 : 1].join(' ')),
+      ad: !!document.querySelector('[data-a-target*="video-ad"], [data-test-selector*="ad-banner"]'),
+      txt: overlay ? String(overlay.textContent || '').trim().slice(0, 80) : ''
+    };
+  }
+  // Une trace ratee ne doit pas empecher de lire l'etat de l'onglet.
+  function safePlayerState(videos) { try { return playerState(videos); } catch (e) { return null; } }
   function liveState() {
     const channel = TA.dom.currentChannel();
     const videos = Array.from(document.querySelectorAll('video'));
@@ -108,6 +120,7 @@ window.TA = window.TA || {};
       hidden: document.hidden,
       // Hors page de chaine (inventaire, annuaire...), la detection hors-ligne n'a pas de sens.
       offline: channel ? TA.dom.isChannelOffline() : false,
+      player: playing || !channel ? null : safePlayerState(videos),
       stalled: !!(wd && wd.stalled),
       stalledMin: wd ? wd.stalledMin : null,
       reloads: wd ? wd.reloads : 0,
