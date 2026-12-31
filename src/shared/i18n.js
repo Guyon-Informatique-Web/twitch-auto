@@ -543,7 +543,7 @@
       'games.unlinked': 'Game account not linked: Twitch is holding the drops.',
       'games.unlinkedLast': 'Game account not linked: Twitch is holding the drops. Goes after the others.',
       'games.link': 'Link my account',
-      'games.linkAria': 'Link my {game} account to Twitch',
+      'games.linkAria': 'Link my account: {game}',
       'games.st.empty': 'No open campaign',
       'games.st.unknown': 'Campaigns not read yet',
       'games.resume': 'Resume',

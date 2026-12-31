@@ -225,7 +225,7 @@ section h2::after { content: ""; flex: 1; height: 1px; background: var(--line); 
 .game b { font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
 .game .star { grid-column: 1; grid-row: 1 / span 2; }
 .game .back { grid-column: 2 / -1; grid-row: 3; justify-self: start; margin-top: 4px; }
-.game .link { grid-row: 4; }
+.game .link-account { grid-row: 4; }
 .game small { white-space: pre-line; }
 .game .star[aria-pressed="true"] { color: var(--gold); }
 .game b, .game small { grid-column: 2; }

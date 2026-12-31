@@ -468,7 +468,7 @@ async function etapePopup(nav, sortie) {
           const sonde = await nav.eval(pop.sid, SONDE);
           if (onglet === 'games' && def.donnees.farm.cur) controle(`${nom} : carte "En ce moment" affichee`, await nav.eval(pop.sid, `!document.getElementById('farm-now').hidden && document.getElementById('farm-now').textContent.includes('Tarkov')`));
           if (onglet === 'games' && def.donnees.farm.cur) controle(`${nom} : dit s'il passe avant les autres`, await nav.eval(pop.sid, `/Passe avant|Goes first/.test(document.getElementById('farm-now').textContent) === ${etat === 'longue-liste'}`));
-          if (onglet === 'games' && (etat === 'plein' || etat === 'noms-longs')) controle(`${nom} : comptes a relier signales`, await nav.eval(pop.sid, `document.querySelectorAll('.game .link').length === 2 && /Tout est regardé|All watched/.test(document.getElementById('games').textContent)`));
+          if (onglet === 'games' && (etat === 'plein' || etat === 'noms-longs')) controle(`${nom} : comptes a relier signales`, await nav.eval(pop.sid, `document.querySelectorAll('.game .link-account').length === 2 && /Tout est regardé|All watched/.test(document.getElementById('games').textContent)`));
           if (onglet === 'games' && etat === 'longue-liste') controle(`${nom} : 150 lignes`, await nav.eval(pop.sid, `document.querySelectorAll('.game').length === 150`));
           // Le defilement horizontal du document n'est pas un controle ici : a 360 px emules, la
           // barre verticale (contenu > 600 px) rogne la largeur utile. Le vrai popup, lui, est
@@ -479,6 +479,7 @@ async function etapePopup(nav, sortie) {
           erreurs.forEach((e) => rapport.consoleErreurs.push(`${nom} : ${e}`));
           if (sonde.tronques.length) rapport.infos.push(`${nom} : ${sonde.tronques.length} texte(s) tronque(s) avec points de suspension`);
           await nav.capturer(pop.sid, path.join(sortie, `popup-${lang}-${etat}-${onglet}.png`));
+          if (onglet === 'games' && etat === 'plein') { await nav.eval(pop.sid, `document.getElementById('games').scrollIntoView({ block: 'start' }), true`); await sleep(200); await nav.capturer(pop.sid, path.join(sortie, `relier-${lang}.png`), { pleineHauteur: false }); }
         } catch (e) {
           controle(`${nom} : execution`, false, e.message);
         }

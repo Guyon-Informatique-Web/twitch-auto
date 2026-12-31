@@ -466,13 +466,21 @@ assert.deepStrictEqual(F.sanitizeIds(['a-1', 'a-1', 5, '<b>', '']), ['a-1']); as
   assert.deepStrictEqual(run([A], { cur: 'a' }).urgent, []);
   // Entre jeux non relies, l'ordre habituel ; un jeu en partie relie garde sa place ; une etoile aussi.
   assert.strictEqual(run([no(c('a', 'Aion', 143, [240])), no(c('d', 'Desert', 3, [60]))]).next.id, 'd');
-  assert.strictEqual(run([A, c('a2', 'Aion', 9, [60]), T]).next.key, 'aion');
+  assert.strictEqual(run([A, c('a2', 'Aion', 9, [60]), T]).next.id, 'a2');
+  // En partie relie : ses drops que Twitch garderait n'en font pas perdre a un autre, et attendent les siens.
+  const mix = [c('t', 'Aion', 1.6, [60]), c('d1', 'Tarkov', 100, [240]), { ...no(c('d2', 'Tarkov', 1.5, [15, 30, 45])), chans: ['x'] }];
+  assert.strictEqual(run(mix).next.id, 't'); assert.strictEqual(run(mix.slice(1)).next.id, 'd1');
+  assert.strictEqual(run([mix[2], { ...mix[1], end: now + H }, T.id && c('z', 'Desert', 143, [60])]).next.id, 'z', 'l autre ne peut plus etre finie');
+  const own = run(mix, { cur: 'd2' }); assert.deepStrictEqual([own.current.last, own.urgent[0].id], [true, 't']);
   const star = run([A, T], { set: { gamesFirst: ['Aion'] } });
   assert.deepStrictEqual([star.next.id, star.next.last, star.next.link], ['a', false, url]);
   // Tout est regarde : signale, sauf si les objets ont bien ete recus.
   const held = (claims, proof) => { const r = run([{ ...ids(A), proof }, T], { earned: { ts: now, ids: ['a60'], claims } }).rows[0]; return [r.status, r.link]; };
   const proof = { a60: { s: 1000, b: ['b1'], v: 1 } };
   assert.deepStrictEqual([held(undefined, undefined), held({ b1: 500 }, proof), held({ b1: 2000 }, proof)], [['done', url], ['done', url], ['done', '']]);
+  // Objet donne aussi par un autre drop : rien n'est prouve, le jeu est signale et passe apres.
+  const vague = run([{ ...ids(A), proof: { a60: { s: 1000, b: ['b1'], x: 1 } } }, T], { earned: { ts: now, ids: [], claims: { b1: 2000 } } }).rows[0];
+  assert.deepStrictEqual([vague.status, vague.last, vague.link], ['open', true, url]);
   // Adresse lue sur la page : https seulement, et pas Twitch (rien a relier).
   const link = (v) => F.sanitizeCampaigns([{ id: 'a', game: 'Rust', start: 1, end: 2, drops: [[60, 0]], link: v }])[0].link;
   assert.deepStrictEqual([url, 'https://www.twitch.tv/', 'https://twitch.tv/x', 'http://jeu.example', 'javascript:alert(1)', '', null, 4, 'https://a.b/' + 'x'.repeat(500), 'https://nottwitch.tv/x'].map(link),

@@ -1114,7 +1114,7 @@ function renderGames(settings, campaigns, farm, stats, gamesSeen, earned, added,
         li.append(back);   // sous le nom : a cote, il ne lui laissait qu'un tiers de la ligne
       }
       if (link) {
-        const go = makeButton(t('games.link'), 'add back link', () => chrome.tabs.create({ url: link }));
+        const go = makeButton(t('games.link'), 'add back link-account', () => chrome.tabs.create({ url: link }));
         go.dataset.fk = 'link:' + key;
         go.setAttribute('aria-label', t('games.linkAria', { game }));
         li.append(go);

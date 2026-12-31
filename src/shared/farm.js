@@ -212,7 +212,7 @@
   }
   // Toutes les recompenses de la campagne sont dans les objets obtenus : recues, pas seulement regardees.
   function received(c, earned) {
-    return !!earned && !!c.ids && c.ids.every((id) => { const d = U.own(c.proof || {}, id); return !!d && d.b.length > 0 && d.b.every((b) => U.own(earned.claims, b) >= d.s); });
+    return !!earned && !!c.ids && c.ids.every((id) => { const d = U.own(c.proof || {}, id); return !!d && !d.x && d.b.length > 0 && d.b.every((b) => U.own(earned.claims, b) >= d.s); });
   }
   // Les objets obtenus ne valent que pour le compte dont vient la liste recente.
   function withClaims(earned, claims) {
@@ -530,10 +530,10 @@
       const mine = byGame.get(k) || [];
       const open = mine.filter((c) => c.end > now && c.start <= now);
       if (!open.length) return row;
-      row.link = (open.find((c) => c.link && !received(c, earned)) || {}).link || '';
       const isCur = !!f.cur && f.cur.key === k;
       const finished = (c) => { const todo = toEarn(c, earned); return !!todo && !todo.length; };
-      const todo = open.filter((c) => !U.own(f.done, c.id) && !finished(c)).map((c) => {
+      row.link = (open.find((c) => c.link && !(finished(c) && received(c, earned))) || {}).link || '';
+      let todo = open.filter((c) => !U.own(f.done, c.id) && !finished(c)).map((c) => {
         const left = leftMin(c, mine, stats, earned);
         const soon = soonMin(c, mine, stats, earned);
         // En cours, elle est gardee tant que tooLate ne dit pas le contraire : pas de marge a reprendre.
@@ -544,7 +544,9 @@
       // Regarder un jeu dont le compte n'est pas relie ne donne rien tant qu'il ne l'est pas : il passe apres les
       // autres (vu le 31/12/2026 : 1 h 35 sur Black Desert, drops retenus par Twitch, pendant que deux autres jeux
       // fermaient). Une etoile reste le choix de l'utilisateur.
-      row.last = !row.first && todo.length > 0 && todo.every((c) => c.link);
+      // Meme regle entre ses campagnes : celles dont Twitch garderait les drops attendent que les autres soient finies.
+      const given = todo.filter((c) => !c.link && c.left * 60000 <= c.end - now);
+      if (!row.first && given.length) todo = todo.filter((c) => !c.link || (isCur && c.id === f.cur.id));
       if (!todo.length) return { ...row, status: 'done', sure: open.every(finished) };
       const fit = todo.filter((c) => (isCur && c.id === f.cur.id) || c.left * 60000 <= c.end - now);
       // aside : 'stuck' rien n'y avance ; 'left' ses chaines jouaient a autre chose (se dit comme hors
@@ -574,6 +576,7 @@
       // Sans campagne ouverte a tous, ready n'a que des reservees.
       const own = [...ready].sort((a, b) => lateLast(a, b) || shortFirst(a, b));
       const c = cur || sides[0] || everyone[0] || own[0] || free[0] || fit[0] || todo[0];
+      row.last = !row.first && !!c.link;
       // Le rang du jeu parmi les autres suit sa campagne la plus pressee, pas celle qui passe devant.
       row.due = Math.min(c.end, ...ready.map((x) => x.end));
       row.side = !cur && c === sides[0];
