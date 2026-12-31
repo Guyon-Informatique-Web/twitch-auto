@@ -315,10 +315,9 @@ const flush = () => new Promise((r) => setImmediate(r));
   assert.strictEqual(cl.props.pages, 2, 'jusqu au 10, avant le debut du 12');
   assert.strictEqual(cl.got[cl.got.length - 1].list.map((x) => x[0]).join(), 'r30,r20,r10'); assert.strictEqual(cl.got[0].all, false);
   cl = await claimsPage({ claims: { from: 1, newest: 25 } }); assert.strictEqual(cl.props.pages, 1, 'deja lu avant : jusqu au raccord');
-  cl = await claimsPage({ hidden: false }); assert.strictEqual(cl.props.pages, 0); assert.strictEqual(cl.got.length, 1, 'la premiere tranche est lue quand meme');
-  assert.strictEqual(cl.got[0].hidden, false, 'la trace dit dans quel etat etait l onglet');
-  // Visible mais jamais touche depuis son chargement (fenetre a part, ecran secondaire) : on lit quand meme.
-  cl = await claimsPage({ hidden: false, activation: false }); assert.strictEqual(cl.props.pages, 2);
+  // Onglet visible et deja touche (Chrome garde cette marque d'un rechargement a l'autre) : on lit quand meme.
+  cl = await claimsPage({ hidden: false }); assert.strictEqual(cl.props.pages, 2);
+  assert.strictEqual(cl.got[0].hidden, false, 'la trace dit dans quel etat etait l onglet'); assert.strictEqual(cl.got[cl.got.length - 1].pages, 2);
   cl = await claimsPage({ games: ['Palia'] }); assert.strictEqual(cl.got.length, 0);
   // Page Inventaire bien remplie : la liste des recompenses vient APRES toutes les campagnes en cours
   // (mesure du 31/12/2026 chez Valentin : 3337 blocs, la liste au bloc 3304). Elle n'etait plus lue depuis la veille.

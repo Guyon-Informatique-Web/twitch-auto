@@ -89,8 +89,8 @@ TA.modules.campaigns = (function () {
   }
   function onClaims(e) {
     try {
-      const { list: got, all, hidden } = JSON.parse(e.detail);
-      send({ list: got, all, hidden, ...who() }, 'claims');
+      const { list: got, all, hidden, pages } = JSON.parse(e.detail);
+      send({ list: got, all, hidden, pages, ...who() }, 'claims');
     } catch (err) { TA.log.error('campaigns', err); }
   }
 
