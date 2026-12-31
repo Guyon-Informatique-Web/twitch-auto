@@ -25,13 +25,13 @@ TA.modules.campaigns = (function () {
       askChannels().catch(() => sendList());
     } catch (err) { TA.log.error('campaigns', err); }
   }
-  function sendList(chans = {}) {
+  function sendList({ chans = {}, proof = {} } = {}) {
     clearTimeout(chansTimer);
     if (!list) return;
     const l = list;
     list = null;
     // Absente : son tour n'est pas venu. null : essayee, mais ses chaines n'ont pas pu etre lues.
-    send({ list: l.map((c) => (chans[c.id] === undefined ? c : { ...c, asked: true, ...(Array.isArray(chans[c.id]) && { chans: chans[c.id] }) })) });
+    send({ list: l.map((c) => (chans[c.id] === undefined ? c : { ...c, asked: true, ...(Array.isArray(chans[c.id]) && { chans: chans[c.id] }), ...(proof[c.id] && { proof: proof[c.id] }) })) });
   }
   // Chaines autorisees des campagnes ouvertes des jeux suivis. Il faut deplier leurs cartes : jamais
   // sous les yeux de l'utilisateur, seulement dans l'onglet de lecture en arriere-plan.
@@ -49,10 +49,12 @@ TA.modules.campaigns = (function () {
     // les derniers de la page n'etaient jamais lus (27/12/2026 : 4 jeux sur 28). Les campagnes jamais
     // depliees passent d'abord, puis les moins recemment lues : d'une lecture a l'autre, toutes y passent.
     // Entre-temps, le service worker garde la lecture precedente.
-    const at = new Map(((campaigns && campaigns.list) || []).map((c) => [c.id, c.readAt || (Array.isArray(c.chans) ? 1 : 0)]));
+    // Une carte dont on ne connait pas encore les recompenses passe avant celles lues le meme jour.
+    const DAY = 24 * 3600 * 1000;
+    const at = new Map(((campaigns && campaigns.list) || []).map((c) => [c.id, (c.readAt || (Array.isArray(c.chans) ? 1 : 0)) - (c.proof ? 0 : DAY)]));
     // Celle que le farm attend pour ouvrir un stream passe avant toutes.
     const asked = (farm && farm.chansAt) || {};
-    const oldest = ([, ids]) => Math.min(...ids.map((id) => (now - (asked[id] || 0) < WANTED_MS ? -1 : at.get(id) || 0)));
+    const oldest = ([, ids]) => Math.min(...ids.map((id) => (now - (asked[id] || 0) < WANTED_MS ? -Infinity : at.has(id) ? at.get(id) : -DAY)));
     const order = [...games].sort((a, b) => oldest(a) - oldest(b));
     chansTimer = setTimeout(() => sendList(), CHANS_WAIT);
     document.dispatchEvent(new CustomEvent('ta-campaigns-open', { detail: JSON.stringify(order.slice(0, MAX_OPEN)) }));
@@ -63,9 +65,30 @@ TA.modules.campaigns = (function () {
 
   // Avec le compte connecte (cookie que Twitch laisse lire) : la liste gardee est la sienne.
   function onEarned(e) {
+    try { send({ ids: JSON.parse(e.detail), ...who() }, 'earned'); } catch (err) { TA.log.error('campaigns', err); }
+  }
+  function who() {
+    const login = /(?:^|;\s*)login=(\w{1,25})(?:;|$)/.exec(String(document.cookie || ''));
+    return login && { who: login[1] };
+  }
+
+  // Jusqu'ou remonter dans les objets obtenus : au debut de la plus ancienne campagne ouverte d'un jeu suivi,
+  // ou seulement jusqu'au dernier deja lu si la lecture gardee couvre deja ce debut.
+  async function askClaims() {
+    const { settings, campaigns, claims } = await chrome.storage.local.get(['settings', 'campaigns', 'claims']);
+    if (!settings || settings.autoFarm !== true || !Array.isArray(settings.games)) return;
+    const keys = new Set(settings.games.map(TAUtil.gameKey));
+    const now = Date.now();
+    const starts = ((campaigns && campaigns.list) || []).filter((c) => keys.has(TAUtil.gameKey(c.game)) && c.start <= now && c.end > now).map((c) => c.start);
+    if (!starts.length) return;
+    const since = Math.min(...starts);
+    const until = claims && claims.newest && claims.from <= since ? claims.newest : since;
+    document.dispatchEvent(new CustomEvent('ta-claims-ask', { detail: String(until) }));
+  }
+  function onClaims(e) {
     try {
-      const login = /(?:^|;\s*)login=(\w{1,25})(?:;|$)/.exec(String(document.cookie || ''));
-      send({ ids: JSON.parse(e.detail), ...(login && { who: login[1] }) }, 'earned');
+      const { list: got, all } = JSON.parse(e.detail);
+      send({ list: got, all, ...who() }, 'claims');
     } catch (err) { TA.log.error('campaigns', err); }
   }
 
@@ -75,7 +98,9 @@ TA.modules.campaigns = (function () {
     start() {
       if (/^\/drops\/inventory(\/|$)/i.test(location.pathname)) {
         document.addEventListener('ta-earned', onEarned);
+        document.addEventListener('ta-claims', onClaims);
         document.dispatchEvent(new Event('ta-campaigns-ask'));
+        askClaims().catch((err) => TA.log.error('campaigns', err));
         return;
       }
       if (!/^\/drops\/campaigns(\/|$)/i.test(location.pathname)) return;
@@ -89,6 +114,7 @@ TA.modules.campaigns = (function () {
       clearTimeout(timer); clearTimeout(chansTimer); list = null;
       document.removeEventListener('ta-campaigns', onList); document.removeEventListener('ta-campaigns-chans', onChans);
       document.removeEventListener('ta-earned', onEarned);
+      document.removeEventListener('ta-claims', onClaims);
     }
   };
 })();

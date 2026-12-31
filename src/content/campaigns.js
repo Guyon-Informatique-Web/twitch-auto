@@ -16,33 +16,80 @@
     for (var k in el) if (k.indexOf('__reactFiber$') === 0) return el[k];
     return null;
   }
-  // Recompenses obtenues, reclamees ou non : dans les deux cas, il n'y a plus rien a regarder.
-  function findEarned() {
-    // Depuis la fin, et sans limite : la liste vient apres toutes les campagnes en cours (vu le
-    // 31/12/2026 : au bloc 3304 sur 3337, une limite a 3000 la rendait invisible).
+  // Composants de la page Inventaire : le premier dont les props conviennent a chaque test. Depuis la fin, et
+  // sans limite de blocs : ces listes viennent apres toutes les campagnes en cours (vu le 31/12/2026 : au bloc
+  // 3304 sur 3337, une limite a 3000 les rendait invisibles).
+  function findProps(tests) {
+    var found = tests.map(function () { return null; });
+    var left = tests.length;
     var els = document.querySelectorAll('main div');
-    for (var i = els.length - 1; i >= 0; i--) {
+    for (var i = els.length - 1; i >= 0 && left; i--) {
       var fiber = fiberOf(els[i]);
-      for (var n = 0; fiber && n < 12; n++, fiber = fiber.return) {
+      for (var n = 0; fiber && n < 20 && left; n++, fiber = fiber.return) {
         var p = fiber.memoizedProps;
-        if (p && !p.loading && Array.isArray(p.earnedDropRewards)) return p.earnedDropRewards;
+        if (!p || typeof p !== 'object') continue;
+        for (var t = 0; t < tests.length; t++) if (!found[t] && tests[t](p)) { found[t] = p; left--; }
       }
     }
-    return null;
+    return found;
   }
+  // Recompenses obtenues, reclamees ou non, et drops en cours deja regardes en entier : dans les deux cas,
+  // il n'y a plus rien a regarder.
   function lookEarned() {
     try {
       if (!/^\/drops\/inventory(\/|$)/i.test(location.pathname)) return;
-      var list = findEarned();
-      if (!list) return;
+      var found = findProps([function (p) { return !p.loading && Array.isArray(p.earnedDropRewards); },
+        function (p) { return Array.isArray(p.dropCampaignsInProgress); }]);
+      if (!found[0]) return;
       var ids = [];
-      list.forEach(function (e) { var id = e && e.group && e.group.id; if (id && ids.indexOf(id) < 0) ids.push(id); });
+      function add(id) { if (id && ids.indexOf(id) < 0) ids.push(id); }
+      found[0].earnedDropRewards.forEach(function (e) { add(e && e.group && e.group.id); });
+      ((found[1] && found[1].dropCampaignsInProgress) || []).forEach(function (c) {
+        ((c && c.timeBasedDrops) || []).forEach(function (d) {
+          var s = d && d.self;
+          if (s && (s.isClaimed || (d.requiredMinutesWatched > 0 && s.currentMinutesWatched >= d.requiredMinutesWatched))) add(d.id);
+        });
+      });
       var out = JSON.stringify(ids);
       if (out === told) return;
       told = out;
       document.dispatchEvent(new CustomEvent('ta-earned', { detail: out }));
     } catch (e) { /* page changee : on ne lit rien */ }
   }
+
+  // Objets obtenus, en bas de l'inventaire : identifiant de la recompense et date de reception. Ils remontent
+  // bien plus loin que la liste ci-dessus, 20 par 20 : la suite est demandee par la fonction du bouton
+  // « Suite » de la page, jusqu'a la date voulue, et jamais sous les yeux de l'utilisateur.
+  var claimsTimer = null;
+  function readClaims(until) {
+    var sent = -1;
+    var more = 0;
+    var waited = 0;
+    clearInterval(claimsTimer);
+    claimsTimer = setInterval(function () {
+      try {
+        var p = findProps([function (x) { return Array.isArray(x.dropAwards) && 'hasMore' in x; }])[0];
+        if (!p || p.loading) { if (++waited > 90) clearInterval(claimsTimer); return; }
+        var list = [];
+        var oldest = Infinity;
+        p.dropAwards.forEach(function (a) {
+          var at = a && Date.parse(a.lastAwardedAt);
+          if (!a || !a.id || !(at > 0)) return;
+          list.push([a.id, at]);
+          oldest = Math.min(oldest, at);
+        });
+        var done = !p.hasMore || oldest <= until;
+        if (list.length !== sent) {
+          sent = list.length;
+          waited = 0;
+          document.dispatchEvent(new CustomEvent('ta-claims', { detail: JSON.stringify({ list: list, all: !p.hasMore }) }));
+        }
+        if (done || ++waited > 90 || more >= 60) { clearInterval(claimsTimer); return; }
+        if (document.hidden && !p.loadingMore && typeof p.onLoadMore === 'function') { more++; p.onLoadMore(); }
+      } catch (e) { clearInterval(claimsTimer); }
+    }, 1000);
+  }
+  document.addEventListener('ta-claims-ask', function (e) { if (inventory) readClaims(Number(e.detail) || 0); });
 
   function find() {
     var lists = [];
@@ -78,18 +125,28 @@
     }
     return null;
   }
-  function readChannels(card, out) {
+  // proof : pour chaque drop de la campagne, de quoi le reconnaitre dans les objets obtenus :
+  // [identifiant, debut, identifiants des recompenses, 1 s'il attend un autre drop].
+  function readChannels(card, out, proof) {
     var box = card;
     for (var up = 0; up < 6 && box.parentElement && box.parentElement.querySelectorAll('button[aria-expanded]').length === 1; up++) box = box.parentElement;
     var els = box.querySelectorAll('*');
     for (var i = 0; i < els.length; i++) {
       var list = null;
+      var drops = null;
       var fiber = fiberOf(els[i]);
       for (var n = 0; fiber && n < 30; n++, fiber = fiber.return) {
         var p = fiber.memoizedProps;
         if (!p || typeof p !== 'object') continue;
-        if (!list && Array.isArray(p.channels) && Array.isArray(p.timeBasedDrops)) list = p.channels;
-        if (list && typeof p.dropID === 'string') { out[p.dropID] = list.map(function (c) { return c && c.name; }); break; }
+        if (!list && Array.isArray(p.channels) && Array.isArray(p.timeBasedDrops)) { list = p.channels; drops = p.timeBasedDrops; }
+        if (list && typeof p.dropID === 'string') {
+          out[p.dropID] = list.map(function (c) { return c && c.name; });
+          proof[p.dropID] = drops.map(function (d) {
+            return [d.id, Date.parse(d.startAt), (d.benefitEdges || []).map(function (b) { return b && b.benefit && b.benefit.id; }),
+              d.preconditionDrops && d.preconditionDrops.length ? 1 : 0];
+          });
+          break;
+        }
       }
     }
   }
@@ -99,6 +156,7 @@
   function openCards(games, done) {
     var end = Date.now() + 50000;
     var out = {};
+    var proof = {};
     var card = null;
     var tries = 0;
     // Carte absente, ou dont les chaines sont illisibles : null, pour ne pas passer devant a chaque lecture.
@@ -106,7 +164,7 @@
     var step = setInterval(function () {
       try {
         if (card) {
-          readChannels(card, out);
+          readChannels(card, out, proof);
           var late = Date.now() > end;
           if (!late && !games[0][1].every(function (id) { return out[id]; }) && ++tries < 12) return;
           card.click();
@@ -119,13 +177,13 @@
           card = cardOf(games[0][0]);
           if (card) card.click(); else giveUp();
         }
-        if (!games.length) { clearInterval(step); done(out); }
-      } catch (e) { clearInterval(step); done(out); }
+        if (!games.length) { clearInterval(step); done(out, proof); }
+      } catch (e) { clearInterval(step); done(out, proof); }
     }, 400);
   }
   document.addEventListener('ta-campaigns-open', function (e) {
-    openCards(JSON.parse(e.detail), function (out) {
-      document.dispatchEvent(new CustomEvent('ta-campaigns-chans', { detail: JSON.stringify(out) }));
+    openCards(JSON.parse(e.detail), function (out, proof) {
+      document.dispatchEvent(new CustomEvent('ta-campaigns-chans', { detail: JSON.stringify({ chans: out, proof: proof }) }));
     });
   });
 

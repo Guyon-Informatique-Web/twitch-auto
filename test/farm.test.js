@@ -196,6 +196,43 @@ assert.strictEqual(by({ gamesOrder: 'manual' }, on('palia', 'b')).urgent.length 
   assert.deepStrictEqual(F.toEarn(c, { ids: ['c'] }), [240, 420, 420]);
   assert.deepStrictEqual(F.toEarn(c, { ids: [] }), [240, 60, 420, 420]);
 }
+// Objets obtenus (31/12/2026, ses vraies donnees) : Star Citizen gagne 20 jours plus tot, absent de la liste
+// recente. La recompense recue depuis le debut du drop le prouve ; jamais une recompense partagee ou plus ancienne.
+{
+  const star = 'jeu_CUSTOM_ID_' + 'a'.repeat(80);
+  const raw = (id, proof, extra) => ({ id, game: 'Star Citizen', start: 1000, end: now + 86400e3, drops: [[120, 0, id + '1'], [240, 0, id + '2']], proof, ...extra });
+  const [c] = F.sanitizeCampaigns([raw('s', [['s1', 1000, [star], 0], ['s2', 1000, ['b2'], 0], ['inconnu', 1000, ['b3'], 0]])]);
+  assert.deepStrictEqual(c.proof, { s1: { s: 1000, b: [star] }, s2: { s: 1000, b: ['b2'] } });
+  const left = (claims, camp = c) => F.toEarn(camp, { ids: [], claims });
+  assert.deepStrictEqual(left({ [star]: 2000, b2: 3000 }), []);
+  assert.deepStrictEqual(left({ b2: 999 }), [120, 240], 'recue avant le debut : une autre campagne');
+  assert.deepStrictEqual(left({ b2: 3000 }), [], 'la plus longue prouve la plus courte');
+  assert.deepStrictEqual(left({ [star]: 3000 }), [240]);
+  assert.deepStrictEqual(left(undefined), [120, 240]);
+  // Drops enchaines : la duree ne prouve plus rien.
+  const [chain] = F.sanitizeCampaigns([raw('s', [['s1', 1000, ['b1'], 0], ['s2', 1000, ['b2'], 1]])]);
+  assert.deepStrictEqual(left({ b2: 3000 }, chain), [120]);
+  // Toutes les recompenses du drop, et aucune illisible.
+  const [two] = F.sanitizeCampaigns([raw('s', [['s1', 1000, ['b1', 'b2'], 0], ['s2', 1000, ['a b'], 0]])]);
+  assert.deepStrictEqual(left({ b1: 3000 }, two), [120, 240]); assert.deepStrictEqual(left({ b1: 3000, b2: 3000, 'a b': 3000 }, two), [240]);
+  // Une recompense donnee par deux drops, meme de deux campagnes : on ne sait pas lequel.
+  const list = F.markShared(F.sanitizeCampaigns([raw('s', [['s1', 1000, ['caisse'], 0]]), raw('t', [['t1', 1000, ['caisse'], 0], ['t2', 1000, ['seule'], 0]])]));
+  assert.deepStrictEqual(left({ caisse: 3000 }, list[0]), [120, 240]); assert.deepStrictEqual(left({ seule: 3000 }, list[1]), []);
+  assert.ok(!('x' in F.markShared([list[0]])[0].proof.s1), 'seule de nouveau');
+}
+// Lectures des objets obtenus : cumulees, et on sait jusqu'ou elles remontent.
+{
+  const one = F.mergeClaims(undefined, { list: [['b', 500], ['a', 300]], who: 'moi' });
+  assert.deepStrictEqual(one, { who: 'moi', map: { b: 500, a: 300 }, from: 300, newest: 500 });
+  const next = F.mergeClaims(one, { list: [['c', 900], ['b', 500]] });
+  assert.deepStrictEqual([next.who, next.from, next.newest, Object.keys(next.map).length], ['moi', 300, 900, 3], 'raccordee');
+  assert.strictEqual(F.mergeClaims(one, { list: [['d', 900], ['e', 800]] }).from, 800, 'un trou : complete seulement depuis la nouvelle');
+  assert.strictEqual(F.mergeClaims(one, { list: [['c', 900]], all: true }).from, 0);
+  assert.deepStrictEqual(F.mergeClaims(one, { list: [['z', 900]], who: 'ami' }), { who: 'ami', map: { z: 900 }, from: 900, newest: 900 });
+  assert.strictEqual(F.mergeClaims(one, { list: [], who: 'ami' }), null);
+  assert.strictEqual(F.mergeClaims(one, { list: [] }), one);
+  assert.strictEqual(F.mergeClaims(undefined, { list: [['a b', 1], ['x'.repeat(201), 1], ['ok', 0]] }), null);
+}
 // Reglages abimes, et priorite d'un jeu retire de la liste.
 assert.deepStrictEqual(F.sanitizeFarm({ games: ['Rust'], gamesFirst: ['Palia', 'rust'], gamesOrder: 'x' }), { games: ['Rust'], gamesFirst: ['Rust'], gamesOrder: 'end' });
 assert.deepStrictEqual(F.sanitizeFarm(null), { games: [], gamesFirst: [], gamesOrder: 'end' });

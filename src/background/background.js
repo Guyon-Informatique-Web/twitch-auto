@@ -408,6 +408,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'inprogress') { keepAwake(sender.tab); if (msg.pageAge > 20000) inventorySettled(sender.tab).catch(() => {}); noteInventoryRead(msg); handleInProgress(msg); return false; }
   if (msg.type === 'campaigns') { handleCampaigns(msg, sender).catch(() => {}); return false; }
   if (msg.type === 'earned') { handleEarned(msg).catch(() => {}); return false; }
+  if (msg.type === 'claims') { handleClaims(msg).catch(() => {}); return false; }
   if (msg.type === 'farmPick') { handleFarmPick(msg, sender).catch(() => {}); return false; }
   if (msg.type === 'inventoryReload') { reloadInventoryTabs(); return false; }
   if (msg.type === 'dropRefused') { notifyDropRefused(msg); return false; }

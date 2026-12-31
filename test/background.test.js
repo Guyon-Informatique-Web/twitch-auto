@@ -241,6 +241,15 @@ const names = (o) => Object.keys(o);
   await earn('commun'); assert.strictEqual(d.store.earned.who, 'moi', 'compte illisible une fois : celui d avant reste');
   await as('ami', 'commun'); assert.deepStrictEqual([d.store.earned.who, d.store.earned.ids], ['ami', ['commun']]);
   await as('neuf'); assert.deepStrictEqual([d.store.earned.who, d.store.earned.ids], ['neuf', []], 'compte sans rien');
+  // Objets obtenus : la campagne dont la recompense est deja recue n'est plus farmee, et ses cartes relues gardent
+  // ce qu'on savait d'elle.
+  const proven = { ...camp('f', 'Fortnite', 120), proof: { f0: { s: T0 - 48 * H, b: ['bf0'] }, f1: { s: T0 - 48 * H, b: ['bf1'] } } };
+  d = await start({ settings: { games: ['Fortnite'] }, store: { campaigns: { ts: T0, list: [proven] } } }); await d.pick('chaine2', 'fortnite');
+  d.send({ type: 'claims', list: [['bf1', T0 - H], ['bf0', T0 - 2 * H]] }, { id: 2 }); await flush(); await flush();
+  assert.strictEqual(d.store.farm.cur, null); assert.strictEqual(d.store.claims.newest, T0 - H);
+  d.send({ type: 'campaigns', list: [{ id: 'f', game: 'Fortnite', start: T0 - 48 * H, end: T0 + 120 * H, drops: [[60, 0, 'f0'], [240, 0, 'f1']] }] }, { id: 99 }); await flush();
+  assert.deepStrictEqual(Object.keys(d.store.campaigns.list[0].proof), ['f0', 'f1']);
+  await d.minute(30); assert.strictEqual(d.calls.created.filter((u) => u.includes('/directory/')).length, 1, 'jamais rouvert');
   // L'utilisateur regarde ce stream : ferme seulement une fois qu'il l'a quitte.
   d = await start({ settings: { games: ['Fortnite'] } }); await d.pick('chaine1', 'fortnite'); t = d.farmTab(); t.active = true; d.tabs[0].active = false;
   await earn('f0', 'f1'); assert.deepStrictEqual(d.calls.removed, []);

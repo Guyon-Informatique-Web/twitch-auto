@@ -37,7 +37,7 @@ function env({ hidden = false, pathname = '/chan', search = '', session = {} } =
     setTimeout: (fn, ms) => { timers.push({ id: ++id, fn, due: clock + (ms || 0) }); return id; },
     clearTimeout: (x) => { timers = timers.filter((q) => q.id !== x); },
     setInterval: () => 0, clearInterval() {},
-    chrome: { runtime: { sendMessage: async (m) => { e.sent.push(m); } }, storage: { local: { get: async () => ({ settings: e.settings, campaigns: e.campaigns, farm: e.farm }) } } }
+    chrome: { runtime: { sendMessage: async (m) => { e.sent.push(m); } }, storage: { local: { get: async () => ({ settings: e.settings, campaigns: e.campaigns, farm: e.farm, claims: e.claims }) } } }
   };
   g.window = g; g.self = g;
   const ctx = vm.createContext(g);
@@ -245,7 +245,7 @@ const flush = () => new Promise((r) => setImmediate(r));
     const at = { startAt: '1970-01-02T00:00:00Z' }; const camps = [camp(at), camp({ ...at, id: 'b' }), camp({ ...at, id: 'z', game: { displayName: o.absent ? 'Absent' : 'Palia' } }), ...(o.more ? [camp({ ...at, id: 'y', game: { displayName: 'Zelda' } })] : [])]; p.clicks = [];
     const make = (game, ids) => {
       const b = { ...card(camps), open: false, click() { b.open = !b.open; p.clicks.push(game); }, querySelectorAll: () => [{ textContent: game }] };
-      const row = (id) => ({ __reactFiber$x: { memoizedProps: { channels: o.chans[id], timeBasedDrops: [] }, return: { memoizedProps: {}, return: { memoizedProps: { dropID: id } } } } });
+      const row = (id) => ({ __reactFiber$x: { memoizedProps: { channels: o.chans[id], timeBasedDrops: o.drops || [] }, return: { memoizedProps: {}, return: { memoizedProps: { dropID: id } } } } });
       b.parentElement = { parentElement: null, querySelectorAll: (s) => (s === '*' ? (b.open && !o.mute ? ids.map(row) : []) : [b]) };
       return b;
     };
@@ -260,6 +260,8 @@ const flush = () => new Promise((r) => setImmediate(r));
   p = page({ chans, hidden: false }); await p.poll(6); assert.deepStrictEqual(p.clicks, [], 'jamais sous les yeux de l utilisateur'); assert.strictEqual(p.sent.length, 1);
   p = page({ chans, mute: true }); await p.poll(20); assert.deepStrictEqual(got(p), ['a undefined ; b undefined ; z undefined'], 'detail illisible : la liste part quand meme');
   p = page({ chans, slow: 26000, more: true, games: ['Rust', 'Palia', 'Zelda'] }); await p.poll(6); assert.deepStrictEqual(got(p), ['a  ; b un,Deux ; z  ; y undefined'], 'trop lent : ce qui est lu part quand meme');
+  p = page({ chans, drops: [{ id: 'd1', startAt: '1970-01-03T00:00:00Z', benefitEdges: [{ benefit: { id: 'b1' } }], preconditionDrops: null }, { id: 'd2', startAt: '1970-01-03T00:00:00Z', benefitEdges: null, preconditionDrops: [{ id: 'd1' }] }] }); await p.poll(6);
+  assert.strictEqual(JSON.stringify(p.sent[0].list[0].proof), JSON.stringify([['d1', 172800000, ['b1'], 0], ['d2', 172800000, [], 1]]));
   // Pas le temps de tout lire : les jeux dont les chaines ne sont pas encore connues passent d'abord (Albion Online, dernier de la page, n'etait jamais lu).
   p = page({ chans, slow: 26000, more: true, games: ['Rust', 'Palia', 'Zelda'], known: [{ id: 'a', chans: [] }, { id: 'b', chans: ['un'] }, { id: 'z' }] }); await p.poll(6);
   assert.deepStrictEqual([...new Set(p.clicks)], ['Palia', 'Zelda']); assert.deepStrictEqual(got(p), ['a undefined ; b undefined ; z  ; y ']);
@@ -287,6 +289,34 @@ const flush = () => new Promise((r) => setImmediate(r));
   // Le compte connecte accompagne la liste.
   v.document.cookie = 'a=1; login=valentin; b=2'; props.earnedDropRewards = [{ group: { id: 'd3' } }]; polls();
   assert.strictEqual(JSON.stringify(v.sent[1]), '{"type":"earned","ids":["d3"],"who":"valentin"}');
+  // Une barre deja pleine ou reclamee dans les campagnes en cours : rien a regarder non plus.
+  const q = env({ pathname: '/drops/inventory' }); q.g.CustomEvent = e.g.CustomEvent; q.g.setInterval = (fn) => { polls = fn; return 1; };
+  const drop = (id, cur, claimed) => ({ id, requiredMinutesWatched: 60, self: { currentMinutesWatched: cur, isClaimed: claimed } });
+  const inv = { loading: false, earnedDropRewards: [], dropCampaignsInProgress: [{ timeBasedDrops: [drop('plein', 60, false), drop('pris', 0, true), drop('avance', 59, false), { id: 'muet', requiredMinutesWatched: 60 }] }] };
+  q.document.querySelectorAll = () => [{ __reactFiber$x: { memoizedProps: inv } }];
+  q.load('campaigns.js'); q.load('modules/campaigns.js').campaigns.start(); polls(); await flush();
+  assert.strictEqual(JSON.stringify(q.sent), '[{"type":"earned","ids":["plein","pris"]}]');
+  // Objets obtenus : la suite est demandee jusqu'au debut de la plus ancienne campagne ouverte d'un jeu suivi,
+  // jamais sous les yeux de l'utilisateur.
+  const claimsPage = async ({ hidden = true, claims, games = ['Rust'] } = {}) => {
+    const p = env({ pathname: '/drops/inventory', hidden }); p.g.CustomEvent = e.g.CustomEvent;
+    const ticks = []; p.g.setInterval = (fn) => ticks.push(fn); p.g.clearInterval = (i) => { ticks[i - 1] = null; };
+    const at = (n) => p.now() - (30 - n) * 1e6; const day = (n) => new Date(at(n)).toISOString();   // l'horloge du faux environnement
+    const props = { loading: false, hasMore: true, loadingMore: false, dropAwards: [{ id: 'r30', lastAwardedAt: day(30) }], pages: 0,
+      onLoadMore() { props.pages++; const n = 30 - 10 * props.pages; props.dropAwards = [...props.dropAwards, { id: 'r' + n, lastAwardedAt: day(n) }]; } };
+    p.document.querySelectorAll = () => [{ __reactFiber$x: { memoizedProps: props } }];
+    p.settings = { autoFarm: true, games }; p.claims = claims && { from: at(claims.from), newest: at(claims.newest) };
+    p.campaigns = { list: [{ game: 'Rust', start: at(12), end: p.now() + 1e9 }, { game: 'Autre', start: at(1), end: p.now() + 1e9 }] };
+    p.load('campaigns.js'); p.load('modules/campaigns.js').campaigns.start(); await flush();
+    for (let i = 0; i < 8; i++) { ticks.forEach((f) => f && f()); await flush(); }
+    return { p, props, got: p.sent.filter((m) => m.type === 'claims') };
+  };
+  let cl = await claimsPage();
+  assert.strictEqual(cl.props.pages, 2, 'jusqu au 10, avant le debut du 12');
+  assert.strictEqual(cl.got[cl.got.length - 1].list.map((x) => x[0]).join(), 'r30,r20,r10'); assert.strictEqual(cl.got[0].all, false);
+  cl = await claimsPage({ claims: { from: 1, newest: 25 } }); assert.strictEqual(cl.props.pages, 1, 'deja lu avant : jusqu au raccord');
+  cl = await claimsPage({ hidden: false }); assert.strictEqual(cl.props.pages, 0); assert.strictEqual(cl.got.length, 1, 'la premiere tranche est lue quand meme');
+  cl = await claimsPage({ games: ['Palia'] }); assert.strictEqual(cl.got.length, 0);
   // Page Inventaire bien remplie : la liste des recompenses vient APRES toutes les campagnes en cours
   // (mesure du 31/12/2026 chez Valentin : 3337 blocs, la liste au bloc 3304). Elle n'etait plus lue depuis la veille.
   const long = env({ pathname: '/drops/inventory' }); long.g.CustomEvent = e.g.CustomEvent; long.g.setInterval = (fn) => { polls = fn; return 1; };
