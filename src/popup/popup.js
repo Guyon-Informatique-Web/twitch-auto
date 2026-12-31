@@ -980,7 +980,7 @@ function farmSend(type, key) {
 }
 async function loadGames() {
   const { settings = {}, campaigns, farm = {}, stats = {}, gamesSeen, earned, claims, gamesBulk, gamesNew } = await chrome.storage.local.get(['settings', 'campaigns', 'farm', 'stats', 'gamesSeen', 'earned', 'claims', 'gamesBulk', 'gamesNew']);
-  renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, gamesSeen, earned && { ...earned, claims: claims && claims.map }, { gamesBulk, gamesNew }, Date.now());
+  renderGames(settings, campaigns && Array.isArray(campaigns.list) ? campaigns : null, farm, stats, gamesSeen, TAFarm.withClaims(earned, claims), { gamesBulk, gamesNew }, Date.now());
 }
 function rowText(r, farming, firstOpen, now) {
   const when = r.end ? TAUtil.formatRelativeFuture(r.end, now, currentLang) : '';

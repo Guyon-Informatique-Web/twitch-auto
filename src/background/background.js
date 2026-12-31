@@ -168,6 +168,11 @@ chrome.runtime.onInstalled.addListener(async (details) => {
       merged.autoSwitchChannels = slug ? [slug] : [];
     }
     await chrome.storage.local.set({ settings: merged, stats: { ...DEFAULT_STATS, ...(cur.stats || {}) } });
+    // Mise a jour : la liste des campagnes est relue sans attendre, elle peut manquer de ce qu'on lit depuis.
+    if (details.reason === 'update') {
+      const { campaigns } = await chrome.storage.local.get('campaigns');
+      if (campaigns) await chrome.storage.local.set({ campaigns: { ...campaigns, ts: 0 } });
+    }
     return merged;
   });
   ensureAlarm();

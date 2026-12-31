@@ -295,7 +295,7 @@ const flush = () => new Promise((r) => setImmediate(r));
   const inv = { loading: false, earnedDropRewards: [], dropCampaignsInProgress: [{ timeBasedDrops: [drop('plein', 60, false), drop('pris', 0, true), drop('avance', 59, false), { id: 'muet', requiredMinutesWatched: 60 }] }] };
   q.document.querySelectorAll = () => [{ __reactFiber$x: { memoizedProps: inv } }];
   q.load('campaigns.js'); q.load('modules/campaigns.js').campaigns.start(); polls(); await flush();
-  assert.strictEqual(JSON.stringify(q.sent), '[{"type":"earned","ids":["plein","pris"]}]');
+  assert.strictEqual(JSON.stringify(q.sent), '[{"type":"earned","ids":["plein","pris"],"not":["avance"]}]');
   // Objets obtenus : la suite est demandee jusqu'au debut de la plus ancienne campagne ouverte d'un jeu suivi,
   // jamais sous les yeux de l'utilisateur.
   const claimsPage = async ({ hidden = true, claims, games = ['Rust'] } = {}) => {
@@ -307,7 +307,7 @@ const flush = () => new Promise((r) => setImmediate(r));
     p.document.querySelectorAll = () => [{ __reactFiber$x: { memoizedProps: props } }];
     p.settings = { autoFarm: true, games }; p.claims = claims && { from: at(claims.from), newest: at(claims.newest) };
     p.campaigns = { list: [{ game: 'Rust', start: at(12), end: p.now() + 1e9 }, { game: 'Autre', start: at(1), end: p.now() + 1e9 }] };
-    p.load('campaigns.js'); p.load('modules/campaigns.js').campaigns.start(); await flush();
+    p.load('spoof.js'); p.load('campaigns.js'); p.load('modules/campaigns.js').campaigns.start(); await flush();   // spoof.js passe avant, comme dans Chrome
     for (let i = 0; i < 8; i++) { ticks.forEach((f) => f && f()); await flush(); }
     return { p, props, got: p.sent.filter((m) => m.type === 'claims') };
   };

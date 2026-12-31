@@ -65,7 +65,7 @@ TA.modules.campaigns = (function () {
 
   // Avec le compte connecte (cookie que Twitch laisse lire) : la liste gardee est la sienne.
   function onEarned(e) {
-    try { send({ ids: JSON.parse(e.detail), ...who() }, 'earned'); } catch (err) { TA.log.error('campaigns', err); }
+    try { const { ids, not } = JSON.parse(e.detail); send({ ids, ...(not.length && { not }), ...who() }, 'earned'); } catch (err) { TA.log.error('campaigns', err); }
   }
   function who() {
     const login = /(?:^|;\s*)login=(\w{1,25})(?:;|$)/.exec(String(document.cookie || ''));
@@ -81,8 +81,10 @@ TA.modules.campaigns = (function () {
     const now = Date.now();
     const starts = ((campaigns && campaigns.list) || []).filter((c) => keys.has(TAUtil.gameKey(c.game)) && c.start <= now && c.end > now).map((c) => c.start);
     if (!starts.length) return;
-    const since = Math.min(...starts);
-    const until = claims && claims.newest && claims.from <= since ? claims.newest : since;
+    // 90 jours au plus : au-dela, la liste serait relue en entier a chaque rechargement.
+    const since = Math.max(Math.min(...starts), now - 90 * 24 * 3600 * 1000);
+    const mine = claims && (claims.who || '') === ((who() || {}).who || '');
+    const until = mine && claims.newest && claims.from <= since ? claims.newest : since;
     document.dispatchEvent(new CustomEvent('ta-claims-ask', { detail: String(until) }));
   }
   function onClaims(e) {

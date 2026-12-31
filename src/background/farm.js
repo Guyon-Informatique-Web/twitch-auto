@@ -60,7 +60,7 @@ function farmQueue(fn) {
       now: Date.now(), settings: data.settings || {}, stats: data.stats || {},
       list: data.campaigns && Array.isArray(data.campaigns.list) ? data.campaigns.list : null,
       listAt: data.campaigns ? data.campaigns.ts : 0, inventoryRead: data.inventoryRead || 0,
-      earned: data.earned ? { ...data.earned, claims: data.claims && data.claims.map } : null,
+      earned: TAFarm.withClaims(data.earned, data.claims),
       farm: { none: {}, aside: {}, again: {}, done: {}, tried: {}, seen: {}, firstAt: {}, chansAt: {}, slugs: {}, ...(data.farm || {}) }
     };
     await checkRestart(ctx);
@@ -281,10 +281,11 @@ async function handleEarned(msg) {
   const was = (earned && earned.who) || '';
   const other = !!who && !!was && who !== was;
   const ids = TAFarm.sanitizeIds(other ? read : [...read, ...((earned && earned.ids) || [])]);
-  const same = !!earned && JSON.stringify(earned.ids) === JSON.stringify(ids) && (who || was) === was;
+  const not = TAFarm.sanitizeIds(msg.not);
+  const same = !!earned && JSON.stringify(earned.ids) === JSON.stringify(ids) && (who || was) === was && JSON.stringify(earned.not || []) === JSON.stringify(not);
   if (same && Date.now() - earnedAt < 60 * 1000) return;
   earnedAt = Date.now();
-  await chrome.storage.local.set({ earned: { ts: earnedAt, ids, ...((who || was) && { who: who || was }) } });
+  await chrome.storage.local.set({ earned: { ts: earnedAt, ids, ...(not.length && { not }), ...((who || was) && { who: who || was }) } });
   if (!same) await farmTick();
 }
 
@@ -387,12 +388,13 @@ async function handleCampaigns(msg, sender) {
     list.forEach((c) => {
       const old = known.get(c.id) || {};
       if (!c.chans && old.chans) c.chans = old.chans;
-      if (!c.proof && old.proof) c.proof = old.proof;
+      if (!c.proof && old.proof) { c.proof = old.proof; c.others = old.others; }
       const at = c.asked ? now : old.readAt;
       delete c.asked;
       if (at) c.readAt = at;
     });
-    TAFarm.markShared(list);
+    const { givers } = await chrome.storage.local.get('givers');
+    await chrome.storage.local.set({ givers: TAFarm.markShared(list, givers) });
     await chrome.storage.local.set({ campaigns: { ts: now, list }, gamesSeen: TAFarm.rememberGames(gamesSeen, list) });
     await addNewGames(list, now);
   }

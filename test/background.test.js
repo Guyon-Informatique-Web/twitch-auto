@@ -250,6 +250,11 @@ const names = (o) => Object.keys(o);
   d.send({ type: 'campaigns', list: [{ id: 'f', game: 'Fortnite', start: T0 - 48 * H, end: T0 + 120 * H, drops: [[60, 0, 'f0'], [240, 0, 'f1']] }] }, { id: 99 }); await flush();
   assert.deepStrictEqual(Object.keys(d.store.campaigns.list[0].proof), ['f0', 'f1']);
   await d.minute(30); assert.strictEqual(d.calls.created.filter((u) => u.includes('/directory/')).length, 1, 'jamais rouvert');
+  assert.deepStrictEqual(d.store.givers, { bf0: 'f0', bf1: 'f1' });
+  d.send({ type: 'earned', ids: [], not: ['f1'] }, { id: 2 }); await flush(); assert.deepStrictEqual(d.store.earned.not, ['f1']);
+  // Mise a jour : la liste des campagnes est perimee d'office, pour lire ce qu'elle ne disait pas encore.
+  d = await start(); await d.on.installed({ reason: 'update' }); await flush(); assert.strictEqual(d.store.campaigns.ts, 0);
+  d = await start(); await d.on.installed({ reason: 'chrome_update' }); await flush(); assert.strictEqual(d.store.campaigns.ts, T0);
   // L'utilisateur regarde ce stream : ferme seulement une fois qu'il l'a quitte.
   d = await start({ settings: { games: ['Fortnite'] } }); await d.pick('chaine1', 'fortnite'); t = d.farmTab(); t.active = true; d.tabs[0].active = false;
   await earn('f0', 'f1'); assert.deepStrictEqual(d.calls.removed, []);

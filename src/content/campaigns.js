@@ -11,6 +11,9 @@
   if (!inventory && !/^\/drops\/campaigns(\/|$)/i.test(location.pathname)) return;
   var timer = null;
   var told = null;
+  // Vraie visibilite : spoof.js masque document.hidden sur l'objet document, pas sur le prototype.
+  var hiddenDesc = typeof Document !== 'undefined' ? Object.getOwnPropertyDescriptor(Document.prototype, 'hidden') : null;
+  function reallyHidden() { return hiddenDesc && hiddenDesc.get ? !!hiddenDesc.get.call(document) : !!document.hidden; }
 
   function fiberOf(el) {
     for (var k in el) if (k.indexOf('__reactFiber$') === 0) return el[k];
@@ -42,15 +45,18 @@
         function (p) { return Array.isArray(p.dropCampaignsInProgress); }]);
       if (!found[0]) return;
       var ids = [];
+      var not = [];   // barres incompletes : pas obtenus, quoi que disent les objets obtenus
       function add(id) { if (id && ids.indexOf(id) < 0) ids.push(id); }
       found[0].earnedDropRewards.forEach(function (e) { add(e && e.group && e.group.id); });
       ((found[1] && found[1].dropCampaignsInProgress) || []).forEach(function (c) {
         ((c && c.timeBasedDrops) || []).forEach(function (d) {
           var s = d && d.self;
-          if (s && (s.isClaimed || (d.requiredMinutesWatched > 0 && s.currentMinutesWatched >= d.requiredMinutesWatched))) add(d.id);
+          if (!s || !(d.requiredMinutesWatched > 0)) return;
+          if (s.isClaimed || s.currentMinutesWatched >= d.requiredMinutesWatched) add(d.id);
+          else if (d.id && not.indexOf(d.id) < 0) not.push(d.id);
         });
       });
-      var out = JSON.stringify(ids);
+      var out = JSON.stringify({ ids: ids, not: not });
       if (out === told) return;
       told = out;
       document.dispatchEvent(new CustomEvent('ta-earned', { detail: out }));
@@ -85,7 +91,7 @@
           document.dispatchEvent(new CustomEvent('ta-claims', { detail: JSON.stringify({ list: list, all: !p.hasMore }) }));
         }
         if (done || ++waited > 90 || more >= 60) { clearInterval(claimsTimer); return; }
-        if (document.hidden && !p.loadingMore && typeof p.onLoadMore === 'function') { more++; p.onLoadMore(); }
+        if (reallyHidden() && !p.loadingMore && typeof p.onLoadMore === 'function') { more++; p.onLoadMore(); }
       } catch (e) { clearInterval(claimsTimer); }
     }, 1000);
   }

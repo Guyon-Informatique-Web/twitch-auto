@@ -202,7 +202,7 @@ assert.strictEqual(by({ gamesOrder: 'manual' }, on('palia', 'b')).urgent.length 
   const star = 'jeu_CUSTOM_ID_' + 'a'.repeat(80);
   const raw = (id, proof, extra) => ({ id, game: 'Star Citizen', start: 1000, end: now + 86400e3, drops: [[120, 0, id + '1'], [240, 0, id + '2']], proof, ...extra });
   const [c] = F.sanitizeCampaigns([raw('s', [['s1', 1000, [star], 0], ['s2', 1000, ['b2'], 0], ['inconnu', 1000, ['b3'], 0]])]);
-  assert.deepStrictEqual(c.proof, { s1: { s: 1000, b: [star] }, s2: { s: 1000, b: ['b2'] } });
+  assert.deepStrictEqual(c.proof, { s1: { s: 1000, b: [star] }, s2: { s: 1000, b: ['b2'] } }); assert.deepStrictEqual(c.others, { inconnu: ['b3'] });
   const left = (claims, camp = c) => F.toEarn(camp, { ids: [], claims });
   assert.deepStrictEqual(left({ [star]: 2000, b2: 3000 }), []);
   assert.deepStrictEqual(left({ b2: 999 }), [120, 240], 'recue avant le debut : une autre campagne');
@@ -216,9 +216,24 @@ assert.strictEqual(by({ gamesOrder: 'manual' }, on('palia', 'b')).urgent.length 
   const [two] = F.sanitizeCampaigns([raw('s', [['s1', 1000, ['b1', 'b2'], 0], ['s2', 1000, ['a b'], 0]])]);
   assert.deepStrictEqual(left({ b1: 3000 }, two), [120, 240]); assert.deepStrictEqual(left({ b1: 3000, b2: 3000, 'a b': 3000 }, two), [240]);
   // Une recompense donnee par deux drops, meme de deux campagnes : on ne sait pas lequel.
-  const list = F.markShared(F.sanitizeCampaigns([raw('s', [['s1', 1000, ['caisse'], 0]]), raw('t', [['t1', 1000, ['caisse'], 0], ['t2', 1000, ['seule'], 0]])]));
+  const list = F.sanitizeCampaigns([raw('s', [['s1', 1000, ['caisse'], 0]]), raw('t', [['t1', 1000, ['caisse'], 0], ['t2', 1000, ['seule'], 0]])]);
+  const givers = F.markShared(list);
   assert.deepStrictEqual(left({ caisse: 3000 }, list[0]), [120, 240]); assert.deepStrictEqual(left({ seule: 3000 }, list[1]), []);
-  assert.ok(!('x' in F.markShared([list[0]])[0].proof.s1), 'seule de nouveau');
+  F.markShared([list[0]], givers); assert.deepStrictEqual(left({ caisse: 3000 }, list[0]), [120, 240], 'l autre campagne est fermee : toujours partagee');
+  // Donnee aussi contre abonnement.
+  const [sub] = F.sanitizeCampaigns([raw('s', [['s1', 1000, ['b1'], 0], ['abo', 1000, ['b1'], 0]])]);
+  F.markShared([sub]); assert.deepStrictEqual(left({ b1: 3000 }, sub), [120, 240]);
+  // Une autre campagne du jeu pas encore depliee : on ne sait pas ce qu'elle donne.
+  const two2 = F.sanitizeCampaigns([raw('s', [['s1', 1000, ['b1'], 0]]), raw('t', undefined)]);
+  F.markShared(two2); assert.deepStrictEqual(left({ b1: 3000 }, two2[0]), [120, 240]);
+  // Une barre incomplete l'emporte sur les objets et sur la deduction par la duree.
+  assert.deepStrictEqual(F.toEarn(c, { ids: [], not: ['s1'], claims: { [star]: 3000, b2: 3000 } }), [120]);
+  // Des drops qui n'ouvrent pas le meme jour : la plus longue ne prouve rien.
+  const [week] = F.sanitizeCampaigns([raw('s', [['s1', 5000, ['b1'], 0], ['s2', 1000, ['b2'], 0]])]);
+  assert.deepStrictEqual(left({ b2: 3000 }, week), [120]);
+  // Un autre compte : les objets ne comptent pas.
+  assert.strictEqual(F.withClaims({ ids: [], who: 'ami' }, { who: 'moi', map: { b: 1 } }).claims, undefined);
+  assert.deepStrictEqual(F.withClaims({ ids: [], who: 'moi' }, { who: 'moi', map: { b: 1 } }).claims, { b: 1 }); assert.strictEqual(F.withClaims(undefined, null), null);
 }
 // Lectures des objets obtenus : cumulees, et on sait jusqu'ou elles remontent.
 {

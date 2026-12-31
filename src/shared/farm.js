@@ -164,8 +164,9 @@
       seen.add(id);
       const camp = { id, name: str(c.name, 120), game, start, end, mins };
       if (ids.length === mins.length) camp.ids = ids;
-      const proof = camp.ids && sanitizeProof(c.proof, camp.ids);
-      if (proof) camp.proof = proof;
+      const read = camp.ids && sanitizeProof(c.proof, camp.ids);
+      if (read && read.proof) camp.proof = read.proof;
+      if (read && read.others) camp.others = read.others;
       if (c.asked === true) camp.asked = true;
       if (Array.isArray(c.chans)) {
         const chans = [...new Set(c.chans.filter((x) => typeof x === 'string').map((x) => x.toLowerCase()).filter((x) => /^[a-z0-9_]{1,25}$/.test(x)))].slice(0, MAX_CHANS);
@@ -185,38 +186,60 @@
   function toEarn(c, earned) {
     if (!earned || !Array.isArray(earned.ids) || !c.ids) return null;
     const got = new Set(earned.ids);
+    const no = new Set(earned.not || []);   // barre incomplete a l'instant : pas obtenu
     const proof = c.proof || {};
     // Objet obtenu : toutes les recompenses du drop, a lui seul, recues depuis son debut.
     c.ids.forEach((id) => {
       const d = U.own(proof, id);
-      if (d && !d.x && d.b.length && d.b.every((b) => U.own(earned.claims, b) >= d.s)) got.add(id);
+      if (d && !d.x && !no.has(id) && d.b.length && d.b.every((b) => U.own(earned.claims, b) >= d.s)) got.add(id);
     });
     // Un seul temps de visionnage par campagne : une recompense obtenue prouve les plus courtes, meme quand
-    // Twitch les a effacees de l'inventaire. Jamais a duree egale, ni quand des drops s'enchainent.
-    const top = Object.values(proof).some((d) => d.p) ? 0 : Math.max(0, ...c.mins.filter((m, i) => got.has(c.ids[i])));
-    return c.mins.filter((m, i) => m >= top && !got.has(c.ids[i]));
+    // Twitch les a effacees de l'inventaire. Jamais a duree egale, ni quand des drops s'enchainent ou
+    // n'ouvrent pas en meme temps.
+    const all = Object.values(proof);
+    const apart = all.some((d) => d.p) || new Set(all.map((d) => d.s)).size > 1;
+    const top = apart ? 0 : Math.max(0, ...c.mins.filter((m, i) => got.has(c.ids[i])));
+    return c.mins.filter((m, i) => !got.has(c.ids[i]) && (m >= top || no.has(c.ids[i])));
+  }
+  // Les objets obtenus ne valent que pour le compte dont vient la liste recente.
+  function withClaims(earned, claims) {
+    if (!earned) return null;
+    return claims && (claims.who || '') === (earned.who || '') ? { ...earned, claims: claims.map } : earned;
   }
 
   // Identifiant d'une recompense (jusqu'a 122 caracteres le 31/12/2026, plus long que celui d'un drop).
   const benefitId = (x) => typeof x === 'string' && /^[\w-]{1,200}$/.test(x);
   // Lu sur la carte depliee (campaigns.js) : [drop, debut, recompenses, enchaine].
+  // others : les recompenses des drops qui ne se gagnent pas en regardant (abonnement), qui peuvent les donner aussi.
   function sanitizeProof(list, ids) {
-    const out = {};
+    const proof = {};
+    const others = {};
     (Array.isArray(list) ? list.slice(0, 50) : []).forEach((d) => {
-      if (!Array.isArray(d) || !ids.includes(d[0]) || !(Number(d[1]) > 0) || !Array.isArray(d[2])) return;
+      if (!Array.isArray(d) || !sanitizeIds([d[0]]).length || !Array.isArray(d[2])) return;
       const b = d[2].slice(0, 20);
+      if (!ids.includes(d[0])) { others[d[0]] = b.filter(benefitId); return; }
       // Une recompense illisible : le drop ne peut pas etre prouve.
-      out[d[0]] = { s: Number(d[1]), b: b.every(benefitId) ? b : [], ...(d[3] ? { p: 1 } : {}) };
+      if (Number(d[1]) > 0) proof[d[0]] = { s: Number(d[1]), b: b.every(benefitId) ? b : [], ...(d[3] ? { p: 1 } : {}) };
     });
-    return Object.keys(out).length ? out : null;
+    return { proof: Object.keys(proof).length ? proof : null, others: Object.keys(others).length ? others : null };
   }
-  // Une recompense que donnent plusieurs drops ne dit pas lequel a ete gagne : x, rien n'en est deduit.
-  function markShared(list) {
-    const use = new Map();
-    const proofs = (list || []).flatMap((c) => Object.values(c.proof || {}));
-    proofs.forEach((d) => d.b.forEach((b) => use.set(b, (use.get(b) || 0) + 1)));
-    proofs.forEach((d) => { if (d.b.some((b) => use.get(b) > 1)) d.x = 1; else delete d.x; });
-    return list;
+  // Qui donne chaque recompense : { recompense: drop, ou '' si plusieurs }. Garde d'une liste a l'autre : la
+  // campagne qui la donnait aussi peut etre fermee. Une recompense a plusieurs drops ne dit pas lequel a ete
+  // gagne (x), et tant qu'une campagne du jeu n'est pas lue, on ne sait pas qui d'autre la donne.
+  const MAX_GIVERS = 5000;
+  function markShared(list, givers) {
+    const out = { ...givers };
+    const note = (b, drop) => { const had = U.own(out, b); if (had === undefined) out[b] = drop; else if (had !== drop) out[b] = ''; };
+    (list || []).forEach((c) => {
+      Object.entries(c.proof || {}).forEach(([id, d]) => d.b.forEach((b) => note(b, id)));
+      Object.entries(c.others || {}).forEach(([id, bs]) => bs.forEach((b) => note(b, id)));
+    });
+    const blind = new Set((list || []).filter((c) => !c.proof).map((c) => key(c.game)));
+    (list || []).forEach((c) => Object.values(c.proof || {}).forEach((d) => {
+      if (blind.has(key(c.game)) || d.b.some((b) => U.own(out, b) === '')) d.x = 1; else delete d.x;
+    }));
+    const all = Object.entries(out);
+    return all.length > MAX_GIVERS ? Object.fromEntries(all.slice(-MAX_GIVERS)) : out;
   }
 
   // Objets obtenus gardes : { who, map: { recompense: recue le }, from, newest }. from : la lecture est complete
@@ -591,7 +614,7 @@
     return url + (chans && chans.length ? `&tachan=${chans.join(',')}` : skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
   }
 
-  const api = { key, reserved, sanitizeIds, toEarn, markShared, mergeClaims, sanitizeGames, sanitizeFarm, blockedGames, autoGames, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, asideNote, asideUntil, ASIDE_MS, offlineWait, plan, searchUrl, bulkLeft, freshLeft, UNDO_MS, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
+  const api = { key, reserved, sanitizeIds, toEarn, withClaims, markShared, mergeClaims, sanitizeGames, sanitizeFarm, blockedGames, autoGames, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, asideNote, asideUntil, ASIDE_MS, offlineWait, plan, searchUrl, bulkLeft, freshLeft, UNDO_MS, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAFarm = api;
 })(typeof self !== 'undefined' ? self : this);
