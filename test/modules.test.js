@@ -284,6 +284,9 @@ const flush = () => new Promise((r) => setImmediate(r));
   v.load('campaigns.js'); v.load('modules/campaigns.js').campaigns.start(); polls(); assert.deepStrictEqual(v.sent, []);
   Object.assign(props, { loading: false, earnedDropRewards: [{ group: { id: 'd1' }, status: 'CLAIMED' }, { group: { id: 'd1' } }, { group: null }, { group: { id: 'd2' }, status: 'CLAIMABLE' }] });
   polls(); polls(); assert.strictEqual(JSON.stringify(v.sent), '[{"type":"earned","ids":["d1","d2"]}]');
+  // Le compte connecte accompagne la liste.
+  v.document.cookie = 'a=1; login=valentin; b=2'; props.earnedDropRewards = [{ group: { id: 'd3' } }]; polls();
+  assert.strictEqual(JSON.stringify(v.sent[1]), '{"type":"earned","ids":["d3"],"who":"valentin"}');
   // Page Inventaire bien remplie : la liste des recompenses vient APRES toutes les campagnes en cours
   // (mesure du 31/12/2026 chez Valentin : 3337 blocs, la liste au bloc 3304). Elle n'etait plus lue depuis la veille.
   const long = env({ pathname: '/drops/inventory' }); long.g.CustomEvent = e.g.CustomEvent; long.g.setInterval = (fn) => { polls = fn; return 1; };

@@ -179,7 +179,10 @@
   function toEarn(c, earned) {
     if (!earned || !Array.isArray(earned.ids) || !c.ids) return null;
     const got = new Set(earned.ids);
-    return c.mins.filter((m, i) => !got.has(c.ids[i]));
+    // Un seul temps de visionnage par campagne : une recompense obtenue prouve les plus courtes, meme quand
+    // Twitch les a effacees de l'inventaire. Jamais a duree egale.
+    const top = Math.max(0, ...c.mins.filter((m, i) => got.has(c.ids[i])));
+    return c.mins.filter((m, i) => m >= top && !got.has(c.ids[i]));
   }
 
   // Drops en cours (releve de l'inventaire) d'une campagne. Le nom de campagne tranche quand un jeu

@@ -270,15 +270,21 @@ async function closeFarmTab(f) {
   f.last = null;
 }
 // Recompenses obtenues, lues sur la page Inventaire (rechargee toutes les 3 min) : la preuve exacte
-// qu'une campagne est finie, meme gagnee avant l'installation de l'extension.
+// qu'une campagne est finie, meme gagnee avant l'installation de l'extension. Twitch en efface les plus
+// anciennes (vu le 31/12/2026 : au-dela de 15 jours environ) : ce qui a ete lu une fois est garde, pour le meme
+// compte (who). Un autre compte repart de ce qui est lu.
 let earnedAt = 0;
 async function handleEarned(msg) {
-  const ids = TAFarm.sanitizeIds(msg.ids);
+  const read = TAFarm.sanitizeIds(msg.ids);
   const { earned } = await chrome.storage.local.get('earned');
-  const same = !!earned && JSON.stringify(earned.ids) === JSON.stringify(ids);
+  const who = typeof msg.who === 'string' && /^\w{1,25}$/.test(msg.who) ? msg.who : '';
+  const was = (earned && earned.who) || '';
+  const other = !!who && !!was && who !== was;
+  const ids = TAFarm.sanitizeIds(other ? read : [...read, ...((earned && earned.ids) || [])]);
+  const same = !!earned && JSON.stringify(earned.ids) === JSON.stringify(ids) && (who || was) === was;
   if (same && Date.now() - earnedAt < 60 * 1000) return;
   earnedAt = Date.now();
-  await chrome.storage.local.set({ earned: { ts: earnedAt, ids } });
+  await chrome.storage.local.set({ earned: { ts: earnedAt, ids, ...((who || was) && { who: who || was }) } });
   if (!same) await farmTick();
 }
 

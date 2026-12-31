@@ -1,5 +1,7 @@
 # Changelog
 
+- v1.21.3 : **ce qui a ete gagne reste gagne** (31/12/2026). Twitch efface de la page Inventaire les recompenses de plus de 15 jours environ, meme quand leur campagne est encore ouverte : l'extension les oubliait et refarmait un drop deja obtenu. Elle garde maintenant celles qu'elle a vues, pour le compte Twitch connecte (son nom est lu dans le navigateur et n'en sort pas) ; un autre compte repart de sa propre liste. Et une recompense obtenue prouve les plus courtes de la meme campagne, deja effacees ou non. Limite : une recompense effacee par Twitch avant d'avoir ete vue, sans plus longue pour la prouver, reste inconnue.
+
 - v1.21.2 : **les recompenses gagnees sont de nouveau vues** (31/12/2026). La page Inventaire range la liste des recompenses obtenues apres toutes les campagnes en cours, et l'extension ne cherchait que dans le debut de la page : avec beaucoup de campagnes en cours, la liste restait figee et une campagne deja gagnee pouvait encore etre farmee.
 
 - v1.21.1 : **deux campagnes du meme nom**. La 1.21.0 ne liberait pas Escape from Tarkov chez Valentin : le jeu a une campagne ouverte et une campagne reservee du meme nom, et leurs drops n'etaient pas departages. Ils le sont maintenant par leur duree. L'alerte "drop bloque" suit aussi le total des drops qui portent le meme nom (cinq "Rare" chez Tarkov), au lieu du dernier de la liste.
