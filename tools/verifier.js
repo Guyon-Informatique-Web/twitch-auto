@@ -441,11 +441,13 @@ async function etapePopup(nav, sortie) {
     'noms-longs': { donnees: fixtures(now, { long: true }) },
     'longue-liste': { donnees: longueListe(fixtures(now), now) }
   };
+  // Longue liste : le premier jeu a des jours devant lui, celui qui est regarde ferme dans 5 h et passe donc avant.
+  { const d = etats['longue-liste'].donnees; d.campaigns.list.find((x) => x.id === 'a').end = now + 5 * 3600e3; const g = d.campaigns.list.find((x) => x.id === 'n8'); g.mins = [600]; g.end = now + 140 * 3600e3; d.games = [g.game, ...d.games.filter((x) => x !== g.game)]; }
   for (const lang of ['fr', 'en']) {
     for (const [etat, def] of Object.entries(etats)) {
       await nav.eval(pop.sid, expressionSeed({
         donnees: { ...def.donnees, games: undefined },
-        reglages: { lang, autoFarm: etat !== 'vide', gamesBlocked: etat === 'vide' ? [] : BLOQUES, games: def.donnees.games, gamesFirst: etat === 'vide' ? [] : def.donnees.games.slice(1, 2), gamesOrder: etat === 'noms-longs' || etat === 'longue-liste' ? 'manual' : 'end', autoSwitch: false, autoSwitchUrl: '', historyTtlMin: 0, enabled: true },
+        reglages: { lang, autoFarm: etat !== 'vide', gamesBlocked: etat === 'vide' ? [] : BLOQUES, games: def.donnees.games, gamesFirst: etat === 'vide' || etat === 'longue-liste' ? [] : def.donnees.games.slice(1, 2), gamesOrder: etat === 'noms-longs' || etat === 'longue-liste' ? 'manual' : 'end', autoSwitch: false, autoSwitchUrl: '', historyTtlMin: 0, enabled: true },
         retirer: ['lastError', 'update']
       }));
       nav.erreursConsole(pop.sid);
@@ -463,6 +465,7 @@ async function etapePopup(nav, sortie) {
           await sleep(500);
           const sonde = await nav.eval(pop.sid, SONDE);
           if (onglet === 'games' && def.donnees.farm.cur) controle(`${nom} : carte "En ce moment" affichee`, await nav.eval(pop.sid, `!document.getElementById('farm-now').hidden && document.getElementById('farm-now').textContent.includes('Tarkov')`));
+          if (onglet === 'games' && def.donnees.farm.cur) controle(`${nom} : dit s'il passe avant les autres`, await nav.eval(pop.sid, `/Passe avant|Goes first/.test(document.getElementById('farm-now').textContent) === ${etat === 'longue-liste'}`));
           if (onglet === 'games' && etat === 'longue-liste') controle(`${nom} : 150 lignes`, await nav.eval(pop.sid, `document.querySelectorAll('.game').length === 150`));
           // Le defilement horizontal du document n'est pas un controle ici : a 360 px emules, la
           // barre verticale (contenu > 600 px) rogne la largeur utile. Le vrai popup, lui, est
