@@ -361,6 +361,17 @@ const names = (o) => Object.keys(o);
   d = await start(); await d.pick('chaine1', TK); t = d.farmTab(); t.active = true; d.tabs[0].active = false;
   d.popup({ type: 'farmSkip', key: 'escapefromtarkov' }); await flush(); assert.ok(t.url.includes('/directory/game/Fortnite')); assert.strictEqual(d.calls.created.length, 1);
 
+  // Meilleur ordre (1.22) : celle qui ferme prend la place tout de suite ; personne en direct, un essai par demi-heure au plus,
+  // meme quand elle est du meme jeu que celle en cours.
+  for (const [game, slug] of [['Fortnite', 'fortnite'], ['Escape from Tarkov', TK]]) {
+    const long = { ...camp('e', 'Escape from Tarkov', 143), mins: [1500] };
+    d = await start({ live: ['streamer'], settings: { games: ['Escape from Tarkov', 'Fortnite'], gamesOrder: 'manual' }, store: { campaigns: { ts: T0, list: [long] } } });
+    await d.pick('c1', TK); assert.strictEqual(d.store.farm.cur.id, 'e');
+    d.store.campaigns.list = [long, { ...camp('r', game, 5), mins: [60], chans: ['streamer'] }]; const tries = [];
+    for (let i = 0; i < 65; i++) { await d.minute(); if (d.store.farm.cur.id === 'r') { tries.push(i); await d.pick('', slug); if (d.store.farm.cur.phase === 'search') await d.pick('c1', TK); } }
+    assert.deepStrictEqual(tries, [0, 30, 60], game);
+  }
+
   // Jeu prioritaire dont la campagne s'ouvre le soir : il passe devant tout de suite, meme s'il finit plus tard ;
   // personne en direct : le jeu quitte reprend, nouvel essai une demi-heure plus tard. Liste relue toutes les heures.
   d = await start({ settings: { gamesFirst: ['Fortnite'] }, store: { campaigns: { ts: T0, list: [LIST[0]] } } });
