@@ -164,9 +164,8 @@
       seen.add(id);
       const camp = { id, name: str(c.name, 120), game, start, end, mins };
       if (ids.length === mins.length) camp.ids = ids;
-      const read = camp.ids && sanitizeProof(c.proof, camp.ids);
-      if (read && read.proof) camp.proof = read.proof;
-      if (read && read.others) camp.others = read.others;
+      const proof = camp.ids && sanitizeProof(c.proof, camp.ids);
+      if (proof) camp.proof = proof;
       if (c.asked === true) camp.asked = true;
       if (Array.isArray(c.chans)) {
         const chans = [...new Set(c.chans.filter((x) => typeof x === 'string').map((x) => x.toLowerCase()).filter((x) => /^[a-z0-9_]{1,25}$/.test(x)))].slice(0, MAX_CHANS);
@@ -210,33 +209,33 @@
   // Identifiant d'une recompense (jusqu'a 122 caracteres le 31/12/2026, plus long que celui d'un drop).
   const benefitId = (x) => typeof x === 'string' && /^[\w-]{1,200}$/.test(x);
   // Lu sur la carte depliee (campaigns.js) : [drop, debut, recompenses, enchaine].
-  // others : les recompenses des drops qui ne se gagnent pas en regardant (abonnement), qui peuvent les donner aussi.
   function sanitizeProof(list, ids) {
     const proof = {};
-    const others = {};
     (Array.isArray(list) ? list.slice(0, 50) : []).forEach((d) => {
-      if (!Array.isArray(d) || !sanitizeIds([d[0]]).length || !Array.isArray(d[2])) return;
+      if (!Array.isArray(d) || !ids.includes(d[0]) || !(Number(d[1]) > 0) || !Array.isArray(d[2])) return;
       const b = d[2].slice(0, 20);
-      if (!ids.includes(d[0])) { others[d[0]] = b.filter(benefitId); return; }
       // Une recompense illisible : le drop ne peut pas etre prouve.
-      if (Number(d[1]) > 0) proof[d[0]] = { s: Number(d[1]), b: b.every(benefitId) ? b : [], ...(d[3] ? { p: 1 } : {}) };
+      proof[d[0]] = { s: Number(d[1]), b: b.every(benefitId) ? b : [], ...(d[3] ? { p: 1 } : {}) };
     });
-    return { proof: Object.keys(proof).length ? proof : null, others: Object.keys(others).length ? others : null };
+    return Object.keys(proof).length ? proof : null;
   }
   // Qui donne chaque recompense : { recompense: drop, ou '' si plusieurs }. Garde d'une liste a l'autre : la
   // campagne qui la donnait aussi peut etre fermee. Une recompense a plusieurs drops ne dit pas lequel a ete
-  // gagne (x), et tant qu'une campagne du jeu n'est pas lue, on ne sait pas qui d'autre la donne.
+  // gagne (x), et tant qu'une campagne du jeu n'est pas lue, on ne sait pas qui d'autre la donne. Un drop deja
+  // juge a lui seul (v) le reste : une nouvelle campagne pas encore lue ne fait pas oublier ce qui etait reconnu.
+  // raw : la liste telle que la page l'envoie, campagnes par abonnement seul comprises (elles ne sont pas gardees).
   const MAX_GIVERS = 5000;
-  function markShared(list, givers) {
+  function markShared(list, givers, raw) {
     const out = { ...givers };
     const note = (b, drop) => { const had = U.own(out, b); if (had === undefined) out[b] = drop; else if (had !== drop) out[b] = ''; };
-    (list || []).forEach((c) => {
-      Object.entries(c.proof || {}).forEach(([id, d]) => d.b.forEach((b) => note(b, id)));
-      Object.entries(c.others || {}).forEach(([id, bs]) => bs.forEach((b) => note(b, id)));
-    });
+    (Array.isArray(raw) ? raw.slice(0, 1000) : []).forEach((c) => (c && Array.isArray(c.proof) ? c.proof.slice(0, 50) : []).forEach((d) => {
+      if (Array.isArray(d) && sanitizeIds([d[0]]).length && Array.isArray(d[2])) d[2].slice(0, 20).filter(benefitId).forEach((b) => note(b, d[0]));
+    }));
+    (list || []).forEach((c) => Object.entries(c.proof || {}).forEach(([id, d]) => d.b.forEach((b) => note(b, id))));
     const blind = new Set((list || []).filter((c) => !c.proof).map((c) => key(c.game)));
     (list || []).forEach((c) => Object.values(c.proof || {}).forEach((d) => {
-      if (blind.has(key(c.game)) || d.b.some((b) => U.own(out, b) === '')) d.x = 1; else delete d.x;
+      const shared = d.b.some((b) => U.own(out, b) === '');
+      if (shared || (blind.has(key(c.game)) && !d.v)) { d.x = 1; delete d.v; } else { d.v = 1; delete d.x; }
     }));
     const all = Object.entries(out);
     return all.length > MAX_GIVERS ? Object.fromEntries(all.slice(-MAX_GIVERS)) : out;

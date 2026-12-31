@@ -171,7 +171,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     // Mise a jour : la liste des campagnes est relue sans attendre, elle peut manquer de ce qu'on lit depuis.
     if (details.reason === 'update') {
       const { campaigns } = await chrome.storage.local.get('campaigns');
-      if (campaigns) await chrome.storage.local.set({ campaigns: { ...campaigns, ts: 0 } });
+      if (campaigns) await chrome.storage.local.set({ campaigns: { ...campaigns, ts: Date.now() - TAFarm.LIST_TTL_MS - 1000 } });
     }
     return merged;
   });

@@ -388,13 +388,14 @@ async function handleCampaigns(msg, sender) {
     list.forEach((c) => {
       const old = known.get(c.id) || {};
       if (!c.chans && old.chans) c.chans = old.chans;
-      if (!c.proof && old.proof) { c.proof = old.proof; c.others = old.others; }
+      if (!c.proof && old.proof) c.proof = old.proof;
+      else if (c.proof && old.proof) Object.entries(c.proof).forEach(([id, d]) => { if ((TAUtil.own(old.proof, id) || {}).v) d.v = 1; });
       const at = c.asked ? now : old.readAt;
       delete c.asked;
       if (at) c.readAt = at;
     });
     const { givers } = await chrome.storage.local.get('givers');
-    await chrome.storage.local.set({ givers: TAFarm.markShared(list, givers) });
+    await chrome.storage.local.set({ givers: TAFarm.markShared(list, givers, msg.list) });
     await chrome.storage.local.set({ campaigns: { ts: now, list }, gamesSeen: TAFarm.rememberGames(gamesSeen, list) });
     await addNewGames(list, now);
   }

@@ -202,7 +202,7 @@ assert.strictEqual(by({ gamesOrder: 'manual' }, on('palia', 'b')).urgent.length 
   const star = 'jeu_CUSTOM_ID_' + 'a'.repeat(80);
   const raw = (id, proof, extra) => ({ id, game: 'Star Citizen', start: 1000, end: now + 86400e3, drops: [[120, 0, id + '1'], [240, 0, id + '2']], proof, ...extra });
   const [c] = F.sanitizeCampaigns([raw('s', [['s1', 1000, [star], 0], ['s2', 1000, ['b2'], 0], ['inconnu', 1000, ['b3'], 0]])]);
-  assert.deepStrictEqual(c.proof, { s1: { s: 1000, b: [star] }, s2: { s: 1000, b: ['b2'] } }); assert.deepStrictEqual(c.others, { inconnu: ['b3'] });
+  assert.deepStrictEqual(c.proof, { s1: { s: 1000, b: [star] }, s2: { s: 1000, b: ['b2'] } })
   const left = (claims, camp = c) => F.toEarn(camp, { ids: [], claims });
   assert.deepStrictEqual(left({ [star]: 2000, b2: 3000 }), []);
   assert.deepStrictEqual(left({ b2: 999 }), [120, 240], 'recue avant le debut : une autre campagne');
@@ -221,8 +221,16 @@ assert.strictEqual(by({ gamesOrder: 'manual' }, on('palia', 'b')).urgent.length 
   assert.deepStrictEqual(left({ caisse: 3000 }, list[0]), [120, 240]); assert.deepStrictEqual(left({ seule: 3000 }, list[1]), []);
   F.markShared([list[0]], givers); assert.deepStrictEqual(left({ caisse: 3000 }, list[0]), [120, 240], 'l autre campagne est fermee : toujours partagee');
   // Donnee aussi contre abonnement.
-  const [sub] = F.sanitizeCampaigns([raw('s', [['s1', 1000, ['b1'], 0], ['abo', 1000, ['b1'], 0]])]);
-  F.markShared([sub]); assert.deepStrictEqual(left({ b1: 3000 }, sub), [120, 240]);
+  const abo = [raw('s', [['s1', 1000, ['b1'], 0], ['abo', 1000, ['b1'], 0]])];
+  const [sub] = F.sanitizeCampaigns(abo);
+  F.markShared([sub], {}, abo); assert.deepStrictEqual(left({ b1: 3000 }, sub), [120, 240]);
+  // Meme quand la campagne qui la donne n'est que par abonnement : elle n'est pas gardee dans la liste.
+  const both = [raw('s', [['s1', 1000, ['b1'], 0]]), { id: 'abo', game: 'Star Citizen', start: 1000, end: now + 1e6, drops: [[0, 1, 'abo1']], proof: [['abo1', 1000, ['b1'], 0]] }];
+  const onlyWatch = F.sanitizeCampaigns(both); assert.strictEqual(onlyWatch.length, 1);
+  F.markShared(onlyWatch, {}, both); assert.deepStrictEqual(left({ b1: 3000 }, onlyWatch[0]), [120, 240]);
+  // Deja reconnu : une nouvelle campagne du jeu pas encore lue ne le fait pas oublier.
+  const kept = F.sanitizeCampaigns([raw('s', [['s1', 1000, ['seul'], 0]])]); F.markShared(kept);
+  F.markShared([kept[0], F.sanitizeCampaigns([raw('t', undefined)])[0]]); assert.deepStrictEqual(left({ seul: 3000 }, kept[0]), [240]);
   // Une autre campagne du jeu pas encore depliee : on ne sait pas ce qu'elle donne.
   const two2 = F.sanitizeCampaigns([raw('s', [['s1', 1000, ['b1'], 0]]), raw('t', undefined)]);
   F.markShared(two2); assert.deepStrictEqual(left({ b1: 3000 }, two2[0]), [120, 240]);
