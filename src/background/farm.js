@@ -270,11 +270,16 @@ async function closeFarmTab(f) {
   f.last = null;
 }
 // Recompenses obtenues, lues sur la page Inventaire (rechargee toutes les 3 min) : la preuve exacte
-// qu'une campagne est finie, meme gagnee avant l'installation de l'extension.
+// qu'une campagne est finie, meme gagnee avant l'installation de l'extension. Twitch en efface les plus
+// anciennes (vu le 31/12/2026 : au-dela de 15 jours environ) : ce qui a ete lu une fois est garde. Aucune en
+// commun avec ce qui est garde : c'est un autre compte, on repart de ce qui est lu.
 let earnedAt = 0;
 async function handleEarned(msg) {
-  const ids = TAFarm.sanitizeIds(msg.ids);
+  const read = TAFarm.sanitizeIds(msg.ids);
   const { earned } = await chrome.storage.local.get('earned');
+  const had = (earned && earned.ids) || [];
+  const other = read.length > 0 && had.length > 0 && !read.some((id) => had.includes(id));
+  const ids = TAFarm.sanitizeIds(other ? read : [...read, ...had]);
   const same = !!earned && JSON.stringify(earned.ids) === JSON.stringify(ids);
   if (same && Date.now() - earnedAt < 60 * 1000) return;
   earnedAt = Date.now();

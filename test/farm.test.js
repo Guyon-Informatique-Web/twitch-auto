@@ -188,6 +188,14 @@ assert.strictEqual(by({ gamesOrder: 'manual' }, on('palia', 'b')).urgent.length 
   assert.deepStrictEqual(run(['s1', 's2'], onAion).urgent, [], 'deja tout obtenu : on reste sur le jeu en cours');
   assert.strictEqual(run(['s1', 's2']).next.game, 'Aion 2', 'etoile finie : on reprend au premier de la liste');
 }
+// Une campagne compte un seul temps de visionnage : une recompense obtenue prouve les plus courtes (31/12/2026 :
+// Star Wars, 4 h et 7 h obtenues, 1 h effacee de l'inventaire par Twitch). Jamais l'inverse, ni a duree egale.
+{
+  const c = { mins: [240, 60, 420, 420], ids: ['m', 'c', 'l', 'l2'] };
+  assert.deepStrictEqual(F.toEarn(c, { ids: ['l', 'm'] }), [420], 'l heure est prouvee, l autre 7 h reste a obtenir');
+  assert.deepStrictEqual(F.toEarn(c, { ids: ['c'] }), [240, 420, 420]);
+  assert.deepStrictEqual(F.toEarn(c, { ids: [] }), [240, 60, 420, 420]);
+}
 // Reglages abimes, et priorite d'un jeu retire de la liste.
 assert.deepStrictEqual(F.sanitizeFarm({ games: ['Rust'], gamesFirst: ['Palia', 'rust'], gamesOrder: 'x' }), { games: ['Rust'], gamesFirst: ['Rust'], gamesOrder: 'end' });
 assert.deepStrictEqual(F.sanitizeFarm(null), { games: [], gamesFirst: [], gamesOrder: 'end' });
@@ -258,7 +266,7 @@ assert.deepStrictEqual(F.rememberGames(['Warframe', 'rust', 5, ''], [{ game: 'Ru
 const E1 = [{ ...c('a', 'Rust', 48, [60, 240]), ids: ['d1', 'd2'] }];
 const won = (...ids) => F.plan({ settings: { games: ['Rust'] }, campaigns: E1, earned: { ts: now, ids } }, now).rows[0];
 assert.deepStrictEqual([won('d1', 'd2').status, won('d1', 'd2').sure], ['done', true]);
-assert.deepStrictEqual([won('d2').status, won('d2').left], ['open', 60]); assert.strictEqual(won('autre').left, 240);
+assert.deepStrictEqual([won('d1').status, won('d1').left], ['open', 240]); assert.strictEqual(won('d2').status, 'done', 'la plus longue prouve la plus courte'); assert.strictEqual(won('autre').left, 240);
 assert.strictEqual(F.plan({ settings: { games: ['Rust'] }, campaigns: [list[0]], earned: { ts: now, ids: ['d1'] } }, now).rows[0].status, 'open', 'identifiants inconnus');
 const raw = (drops) => F.sanitizeCampaigns([{ id: 'x', name: 'N', game: 'Rust', start: 1, end: 2, drops }])[0];
 assert.deepStrictEqual(raw([[60, 0, 'd1'], [0, 1, 'abo'], [120, 0, 'd3']]).ids, ['d1', 'd3']); assert.strictEqual(raw([[60, 0, 'd1'], [120, 0]]).ids, undefined);

@@ -229,6 +229,13 @@ const names = (o) => Object.keys(o);
   d = await start({ settings: { games: ['Fortnite'] }, store: { earned: { ts: T0, ids: ['f0', 'f1'] } } }); await d.minute(30); assert.strictEqual(opened(), 0);
   d = await start({ settings: { games: ['Fortnite'] }, store: { earned: undefined } }); await d.minute(); assert.strictEqual(opened(), 0); await earn('f0', 'f1'); await d.minute(30); assert.strictEqual(opened(), 0);
   d = await start({ settings: { games: ['Fortnite'] }, store: { earned: undefined } }); await d.minute(2); assert.strictEqual(opened(), 1, 'page illisible : on continue sans');
+  // Twitch efface de l'inventaire les recompenses de plus de 15 jours environ (vu le 31/12/2026) : ce qui a ete
+  // obtenu reste obtenu. Un autre compte (aucune recompense commune) remplace tout.
+  d = await start({ settings: { games: ['Fortnite'] } }); await earn('vieux', 'commun'); await earn('commun', 'neuf');
+  assert.deepStrictEqual([...d.store.earned.ids].sort(), ['commun', 'neuf', 'vieux']);
+  assert.deepStrictEqual(d.store.earned.ids.slice(0, 2), ['commun', 'neuf'], 'les dernieres lues devant : la limite coupe les plus vieilles');
+  await earn(); assert.strictEqual(d.store.earned.ids.length, 3, 'page vide : rien n est oublie');
+  await earn('autre'); assert.deepStrictEqual(d.store.earned.ids, ['autre']);
   // L'utilisateur regarde ce stream : ferme seulement une fois qu'il l'a quitte.
   d = await start({ settings: { games: ['Fortnite'] } }); await d.pick('chaine1', 'fortnite'); t = d.farmTab(); t.active = true; d.tabs[0].active = false;
   await earn('f0', 'f1'); assert.deepStrictEqual(d.calls.removed, []);
