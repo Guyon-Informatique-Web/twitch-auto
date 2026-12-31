@@ -11,7 +11,7 @@
 //  seen     { campagne: date } ses drops ont ete vus en cours ; slugs { jeu: slug Twitch }
 //  hold     pas d'ouverture avant cette date ; reading { id, at } onglet de lecture des campagnes
 //  readFail { at, why } derniere lecture ratee ; lost { at, had, reading } Chrome vient de redemarrer
-//  tried    { campagne: { tries, fails, left, at } } garde quand on quitte un jeu puis qu'on y revient
+//  tried    { campagne: { tries, fails, left, dead, at } } garde quand on quitte un jeu puis qu'on y revient
 //  waiting  l'utilisateur regarde l'onglet du farm : la suite attend qu'il le quitte
 //  already  jeu (suivi ou non) dont un autre onglet gagne deja les drops : rien ne s'ouvre
 //  others   { 'onglet|chaine': date } depuis quand un autre onglet est vu la ou un drop se gagne
@@ -33,6 +33,8 @@ const FARM_EMPTY_MIN = 15;                   // minutes regardees sans aucun dro
 const FARM_STUCK_MIN = 30;
 const FARM_MAX_CHANNELS = 2;                 // chaines essayees avant de mettre le jeu de cote
 const FARM_MAX_SHOWS = 3;
+const FARM_RAN_MIN = 5;                      // minutes de lecture apres un affichage : il a bien relance l'image
+const FARM_MAX_DEAD = 5;                     // chaines de suite dont l'image s'arrete : le jeu passe son tour
 const FARM_DEAF_MIN = 3;                     // minutes sans reponse (onglet gele par Chrome) avant de le recharger
 const FARM_DONE_MS = 12 * 60 * 60 * 1000;    // "termine" est une deduction : reverifie ensuite
 const FARM_URGENT_MS = 60 * 60 * 1000;       // au plus une bascule par heure vers une campagne plus pressee
@@ -214,8 +216,8 @@ async function alreadyWatched(ctx, next) {
     f.already = TAFarm.key(camp.game);
     if (f.already === next.key && f.tab == null && !tab.active && f.gone && f.gone.tab === tab.id && f.gone.channel === snap.channel) {
       f.slugs[next.key] = snap.game;
-      const { tries = [], fails = 0, left = 0 } = TAUtil.own(f.tried, camp.id) || {};
-      f.cur = { key: next.key, game: next.game, id: camp.id, own: TAFarm.reserved(camp), at: now, slug: snap.game, channel: snap.channel, tries, fails, left, stuck: false, phase: 'farm', watch0: watchedSec(ctx, snap.game), bad: 0, shows: 0, emptySince: null };
+      const { tries = [], fails = 0, left = 0, dead = 0 } = TAUtil.own(f.tried, camp.id) || {};
+      f.cur = { key: next.key, game: next.game, id: camp.id, own: TAFarm.reserved(camp), at: now, slug: snap.game, channel: snap.channel, tries, fails, left, dead, stuck: false, phase: 'farm', watch0: watchedSec(ctx, snap.game), bad: 0, shows: 0, emptySince: null };
       Object.assign(f, { tab: tab.id, last: { key: next.key, channel: snap.channel }, shown: true, backAt: Math.max(now, tab.lastAccessed || 0), gone: null, already: '' });
     }
     return true;
@@ -414,9 +416,9 @@ async function openGame(ctx, row, other) {
   const { farm: f, now } = ctx;
   const slug = TAUtil.own(f.slugs, row.key) || '';
   const last = f.last;
-  const { tries = [], fails = 0, left = 0 } = TAUtil.own(f.tried, row.id) || {};
+  const { tries = [], fails = 0, left = 0, dead = 0 } = TAUtil.own(f.tried, row.id) || {};
   const own = TAFarm.reserved(row);
-  const cur = { key: row.key, game: row.game, id: row.id, own, at: now, slug, channel: '', tries, fails, left, stuck: other === 'stuck', phase: 'search' };
+  const cur = { key: row.key, game: row.game, id: row.id, own, at: now, slug, channel: '', tries, fails, left, dead, stuck: other === 'stuck', phase: 'search' };
   let tab = f.tab != null ? await chrome.tabs.get(f.tab).catch(() => null) : null;
   // Autre campagne du MEME jeu, chaine toujours en direct : on reste dessus.
   if (tab && !other && last && last.key === row.key && (!own || row.chans.includes(last.channel))) {
@@ -466,7 +468,10 @@ function handleFarmPick(msg, sender) {
     if (!channel) {
       // Rien n'avancait sur la chaine precedente, et pas d'autre : le jeu est mis de cote.
       if (f.cur.stuck) putAside(ctx, f.cur);
-      else f.none[offKey(f.cur)] = now;
+      else {
+        f.none[offKey(f.cur)] = now;
+        if (!f.cur.fails) delete f.tried[f.cur.id];      // celles dont l'image s'arretait peuvent etre reparties
+      }
       f.cur = null;
       await farmStep(ctx);
       return;
@@ -611,6 +616,10 @@ async function followCurrent(ctx) {
   if (snap && snap.playing && snap.channel && (!snap.game || !cur.slug || snap.game === cur.slug)) {
     cur.bad = 0;
     cur.paused = false;
+    if (cur.shows) {
+      cur.ran = (cur.ran || 0) + 1;
+      if (cur.ran >= FARM_RAN_MIN) { cur.shows = 0; cur.ran = 0; }
+    }
     // Raid, ou chaine ouverte avant de connaitre la liste : cette campagne ne s'y gagne peut-etre pas.
     const moved = snap.channel !== cur.channel;
     // Autre chaine qui ne compte pas, choisie par l'utilisateur ou arrivee sous ses yeux : il garde l'onglet.
@@ -626,15 +635,20 @@ async function followCurrent(ctx) {
   const otherGame = same && snap.playing;                                           // en direct, sur un autre jeu
   if (same && !snap.offline && !otherGame && !(await canShow(tab))) return;         // Chrome reduit : on attend
   cur.bad = (cur.bad || 0) + 1;
+  cur.ran = 0;
   if (cur.bad < 2) return;
   if (!same && !isOurs(tab, f) && !isOnChannel(tab, cur.channel)) { letGo(f, now); return; }
-  if (same && !snap.offline && !otherGame && !tab.active && (cur.shows || 0) < FARM_MAX_SHOWS) {
+  // Image arretee : l'onglet est affiche une fois. Si elle s'arrete encore, la campagne continue sur une autre
+  // chaine (demande de Valentin du 31/12/2026). Seule une campagne reservee sans autre chaine en direct insiste.
+  const stopped = same && !snap.offline && !otherGame;
+  if (stopped && !tab.active && (cur.shows || 0) < FARM_MAX_SHOWS && (!cur.relit || (cur.own && !(await liveAmong(camp.chans.filter((c) => c !== cur.channel && !(cur.tries || []).includes(c)))).length))) {
+    cur.relit = true;
     cur.shows = (cur.shows || 0) + 1;
     cur.bad = 0;
     ctx.show = { tab: f.tab, channel: cur.channel };
     return;
   }
-  await changeChannel(ctx, tab, otherGame ? 'left' : same && !snap.offline ? 'stuck' : 'gone');
+  await changeChannel(ctx, tab, otherGame ? 'left' : stopped ? 'dead' : 'gone');
 }
 
 async function checkProgress(ctx, camp, tab) {
@@ -649,7 +663,7 @@ async function checkProgress(ctx, camp, tab) {
     cur.emptySince = null;
     // Un % qui monte : la campagne se gagne bien ici, les echecs d'avant ne comptent plus.
     const pct = drops.reduce((n, d) => n + (Number(d.percent) || 0), 0);
-    if (cur.pct != null && pct > cur.pct) { cur.fails = 0; cur.tries = []; delete f.tried[camp.id]; delete f.again[offKey(cur)]; }
+    if (cur.pct != null && pct > cur.pct) { cur.fails = 0; cur.dead = 0; cur.tries = []; delete f.tried[camp.id]; delete f.again[offKey(cur)]; }
     const sec = watchedSec(ctx, cur.slug);
     if (pct !== cur.pct || !cur.still || sec < cur.still.sec) cur.still = { at: now, sec };
     cur.pct = pct;
@@ -673,7 +687,8 @@ async function checkProgress(ctx, camp, tab) {
 }
 
 // Autre chaine du meme jeu. why : 'stuck' rien n'y avance (un echec ; apres deux, le jeu est mis de
-// cote) ; 'left' le streamer joue a autre chose ; 'gone' fin du direct, raid, onglet gele.
+// cote) ; 'left' le streamer joue a autre chose ; 'gone' fin du direct, raid, onglet gele ; 'dead' l'image
+// s'arrete : la faute au stream, pas a la campagne (vu le 31/12/2026 : Tarkov mis de cote 12 h pour ca).
 async function changeChannel(ctx, tab, why) {
   const { farm: f, now } = ctx;
   const cur = f.cur;
@@ -689,19 +704,23 @@ async function changeChannel(ctx, tab, why) {
     return;
   }
   const left = why === 'left' ? (cur.left || 0) + 1 : 0;
+  const dead = (cur.dead || 0) + (why === 'dead' ? 1 : 0);
+  // Son tour passe : un autre jeu, et nouvel essai dans une heure.
+  const pause = () => { f.aside[offKey(cur)] = { until: now + FARM_LEFT_MS, why: 'left' }; f.cur = null; };
   if (cur.own && left >= FARM_MAX_LEFT) {
     f.tried[cur.id] = { tries, fails, at: now };
-    f.aside[cur.id] = { until: now + FARM_LEFT_MS, why: 'left' };
-    f.cur = null;
+    pause();
     return;
   }
-  f.tried[cur.id] = { tries, fails, left, at: now };
+  if (dead >= FARM_MAX_DEAD) { delete f.tried[cur.id]; pause(); return; }
+  f.tried[cur.id] = { tries, fails, left, dead, at: now };
   const row = { key: cur.key, game: cur.game, id: cur.id };
   if (cur.own) {
     row.chans = (ctx.list.find((c) => c.id === cur.id) || {}).chans || [];
     row.live = await liveAmong(row.chans.filter((c) => !tries.includes(c)));
     if (!row.live.length) {                                                         // aucune autre en direct
       if (why === 'stuck') putAside(ctx, cur);
+      else if (why === 'dead') { delete f.tried[cur.id]; pause(); }
       else { f.none[cur.id] = now; if (!fails) delete f.tried[cur.id]; }
       f.cur = null;
       return;
