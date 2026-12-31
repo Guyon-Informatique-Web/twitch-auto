@@ -61,8 +61,12 @@ TA.modules.campaigns = (function () {
     try { sendList(JSON.parse(e.detail)); } catch (err) { TA.log.error('campaigns', err); }
   }
 
+  // Avec le compte connecte (cookie que Twitch laisse lire) : la liste gardee est la sienne.
   function onEarned(e) {
-    try { send({ ids: JSON.parse(e.detail) }, 'earned'); } catch (err) { TA.log.error('campaigns', err); }
+    try {
+      const login = /(?:^|;\s*)login=(\w{1,25})(?:;|$)/.exec(String(document.cookie || ''));
+      send({ ids: JSON.parse(e.detail), ...(login && { who: login[1] }) }, 'earned');
+    } catch (err) { TA.log.error('campaigns', err); }
   }
 
   return {

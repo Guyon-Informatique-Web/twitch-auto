@@ -72,7 +72,7 @@ Twitch Auto est gratuit. Si l'extension t'est utile, tu peux soutenir son develo
 
 ## Avertissement
 
-L'automatisation de Twitch (auto-claim de points/drops) est dans une zone grise des conditions d'utilisation de Twitch. Cet outil reclame par simulation de clics dans la page, sans appeler l'API de Twitch. Seule requete directe : la miniature publique des chaines d'une campagne reservee, sans cookie, pour savoir lesquelles sont en direct. Il modifie aussi le comportement de la page : il la declare toujours visible, ignore les mises en pause en arriere-plan et pilote la qualite par l'API interne du lecteur. Aucune garantie. Utilisation a vos propres risques.
+L'automatisation de Twitch (auto-claim de points/drops) est dans une zone grise des conditions d'utilisation de Twitch. Cet outil reclame par simulation de clics dans la page, sans appeler l'API de Twitch. Elle lit le nom du compte Twitch connecte, pour garder ses recompenses obtenues a part ; il reste dans Chrome. Seule requete directe : la miniature publique des chaines d'une campagne reservee, sans cookie, pour savoir lesquelles sont en direct. Il modifie aussi le comportement de la page : il la declare toujours visible, ignore les mises en pause en arriere-plan et pilote la qualite par l'API interne du lecteur. Aucune garantie. Utilisation a vos propres risques.
 
 ---
 

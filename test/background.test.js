@@ -230,12 +230,17 @@ const names = (o) => Object.keys(o);
   d = await start({ settings: { games: ['Fortnite'] }, store: { earned: undefined } }); await d.minute(); assert.strictEqual(opened(), 0); await earn('f0', 'f1'); await d.minute(30); assert.strictEqual(opened(), 0);
   d = await start({ settings: { games: ['Fortnite'] }, store: { earned: undefined } }); await d.minute(2); assert.strictEqual(opened(), 1, 'page illisible : on continue sans');
   // Twitch efface de l'inventaire les recompenses de plus de 15 jours environ (vu le 31/12/2026) : ce qui a ete
-  // obtenu reste obtenu. Un autre compte (aucune recompense commune) remplace tout.
+  // obtenu reste obtenu, pour le meme compte. Un autre compte repart de sa propre liste.
+  const as = async (who, ...ids) => { d.send({ type: 'earned', ids, who }, { id: 2 }); await flush(); };
   d = await start({ settings: { games: ['Fortnite'] } }); await earn('vieux', 'commun'); await earn('commun', 'neuf');
   assert.deepStrictEqual([...d.store.earned.ids].sort(), ['commun', 'neuf', 'vieux']);
   assert.deepStrictEqual(d.store.earned.ids.slice(0, 2), ['commun', 'neuf'], 'les dernieres lues devant : la limite coupe les plus vieilles');
   await earn(); assert.strictEqual(d.store.earned.ids.length, 3, 'page vide : rien n est oublie');
-  await earn('autre'); assert.deepStrictEqual(d.store.earned.ids, ['autre']);
+  await earn('seul'); assert.strictEqual(d.store.earned.ids.length, 4, 'aucune recompense commune : toujours le meme compte');
+  await as('moi', 'commun'); assert.deepStrictEqual([d.store.earned.who, d.store.earned.ids.length], ['moi', 4], 'compte note, rien n est perdu');
+  await earn('commun'); assert.strictEqual(d.store.earned.who, 'moi', 'compte illisible une fois : celui d avant reste');
+  await as('ami', 'commun'); assert.deepStrictEqual([d.store.earned.who, d.store.earned.ids], ['ami', ['commun']]);
+  await as('neuf'); assert.deepStrictEqual([d.store.earned.who, d.store.earned.ids], ['neuf', []], 'compte sans rien');
   // L'utilisateur regarde ce stream : ferme seulement une fois qu'il l'a quitte.
   d = await start({ settings: { games: ['Fortnite'] } }); await d.pick('chaine1', 'fortnite'); t = d.farmTab(); t.active = true; d.tabs[0].active = false;
   await earn('f0', 'f1'); assert.deepStrictEqual(d.calls.removed, []);
