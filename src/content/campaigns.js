@@ -68,15 +68,20 @@
   // « Suite » de la page, jusqu'a la date voulue. Visible ou non : les lignes s'ajoutent tout en bas, sans
   // deplacer la page (chez Valentin le 31/12/2026, l'onglet restait visible et marque comme touche).
   var claimsTimer = null;
+  var claimsWatch = null;
+  function stopClaims() { clearInterval(claimsTimer); if (claimsWatch) claimsWatch.disconnect(); claimsWatch = null; }
+  // Chrome ne reveille l'onglet qu'environ une fois par minute (vu chez Valentin le 31/12/2026 : 3 tranches par
+  // rechargement) : la suite est demandee des que la page s'allonge, la minuterie ne sert que de filet.
   function readClaims(until) {
     var sent = -1;
+    var asked = 0;
     var more = 0;
-    var waited = 0;
-    clearInterval(claimsTimer);
-    claimsTimer = setInterval(function () {
+    var since = Date.now();   // derniere fois que la liste a grandi
+    stopClaims();
+    function step() {
       try {
         var p = findProps([function (x) { return Array.isArray(x.dropAwards) && 'hasMore' in x; }])[0];
-        if (!p || p.loading) { if (++waited > 90) clearInterval(claimsTimer); return; }
+        if (!p || p.loading) { if (Date.now() - since > 90000) stopClaims(); return; }
         var list = [];
         var oldest = Infinity;
         p.dropAwards.forEach(function (a) {
@@ -85,16 +90,23 @@
           list.push([a.id, at]);
           oldest = Math.min(oldest, at);
         });
-        var done = !p.hasMore || oldest <= until;
         if (list.length !== sent) {
           sent = list.length;
-          waited = 0;
+          since = Date.now();
           document.dispatchEvent(new CustomEvent('ta-claims', { detail: JSON.stringify({ list: list, all: !p.hasMore, hidden: reallyHidden(), pages: more }) }));
         }
-        if (done || ++waited > 90 || more >= 60) { clearInterval(claimsTimer); return; }
-        if (!p.loadingMore && typeof p.onLoadMore === 'function') { more++; p.onLoadMore(); }
-      } catch (e) { clearInterval(claimsTimer); }
-    }, 1000);
+        if (!p.hasMore || oldest <= until || more >= 60 || Date.now() - since > 90000) { stopClaims(); return; }
+        // Une demande par tranche recue ; sans reponse apres 15 s, on redemande.
+        if (!p.loadingMore && typeof p.onLoadMore === 'function' && (p.dropAwards.length !== asked || Date.now() - since > 15000)) { asked = p.dropAwards.length; more++; p.onLoadMore(); }
+      } catch (e) { stopClaims(); }
+    }
+    claimsTimer = setInterval(step, 1000);
+    if (typeof MutationObserver === 'function') {
+      var divs = document.getElementsByTagName('div');
+      var count = divs.length;
+      claimsWatch = new MutationObserver(function () { if (divs.length !== count) { count = divs.length; step(); } });
+      claimsWatch.observe(document.documentElement || document.body, { childList: true, subtree: true });
+    }
   }
   document.addEventListener('ta-claims-ask', function (e) { if (inventory) readClaims(Number(e.detail) || 0); });
 

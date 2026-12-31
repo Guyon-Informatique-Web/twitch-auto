@@ -1,5 +1,7 @@
 # Changelog
 
+- v1.23.3 : **la suite des objets obtenus ne depend plus d'une minuterie** (31/12/2026). Chrome ne reveillait l'onglet inventaire de Valentin qu'environ une fois par minute : 3 tranches de 20 par rechargement, et jamais le mois entier. La tranche suivante est maintenant demandee des que la precedente s'affiche.
+
 - v1.23.2 : **la suite des objets obtenus est lue dans tous les cas** (31/12/2026). La 1.23.1 s'arretait encore si la page visible avait deja ete touchee, et Chrome garde cette marque d'un rechargement a l'autre. La condition est retiree : les objets s'ajoutent en bas de la page sans la deplacer.
 
 - v1.23.1 : **la liste des objets obtenus est lue aussi dans un onglet visible** (31/12/2026). La 1.23.0 ne demandait la suite que dans un onglet cache ; chez Valentin, l'onglet inventaire n'en etait pas un, et seuls les 20 derniers objets etaient lus. Elle la demande maintenant tant que la page n'a pas ete touchee depuis son chargement.
