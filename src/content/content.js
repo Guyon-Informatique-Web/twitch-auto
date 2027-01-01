@@ -114,21 +114,26 @@ window.TA = window.TA || {};
     const now = Date.now();
     return {
       log: trail.map((x) => [Math.round((x.at - now) / 1000), x.name + (x.n > 1 ? '*' + x.n : ''), ...(x.v ? [videos.includes(videoOf(x)) ? videos.indexOf(videoOf(x)) : '-', x.ready] : [])].join(' ')),
-      ads: adMarks()
+      ads: adMarks(),
+      v: videoStates(videos)
     };
   }
   function ahead(v) {
     const b = v.buffered;
     return b && b.length ? Math.round(b.end(b.length - 1) - v.currentTime) : -1;
   }
-  // Lecteur arrete : ce qu'on en voit, pour savoir pourquoi (pause de Chrome, flux coupe, erreur, pub). Par
-  // video : en pause, donnees pretes (0 a 4), finie, code d'erreur, muette, position en secondes, direct, reseau
-  // (0 a 3), secondes d'avance en memoire (-1 : aucune), largeur affichee, hauteur de l'image.
+  // Par video : en pause, donnees pretes (0 a 4), finie, code d'erreur, muette, position en secondes, direct, reseau
+  // (0 a 3), secondes d'avance en memoire (-1 : aucune), largeur affichee, hauteur de l'image, source (b : flux du
+  // lecteur, h : fichier, comme certaines pubs, - : aucune).
+  function videoStates(videos) {
+    return videos.slice(0, 3).map((v) => [v.paused ? 1 : 0, v.readyState || 0, v.ended ? 1 : 0, (v.error && v.error.code) || 0, v.muted ? 1 : 0, Math.round(v.currentTime || 0), isFinite(v.duration) ? 0 : 1,
+      v.networkState || 0, ahead(v), Math.round(v.getBoundingClientRect().width), v.videoHeight || 0, (v.currentSrc || '-')[0]].join(' '));
+  }
+  // Lecteur arrete : ce qu'on en voit, pour savoir pourquoi (pause de Chrome, flux coupe, erreur, pub).
   function playerState(videos) {
     const overlay = TA.dom.findFirst(TA.selectors.playerOverlay || []);
     return {
-      v: videos.slice(0, 3).map((v) => [v.paused ? 1 : 0, v.readyState || 0, v.ended ? 1 : 0, (v.error && v.error.code) || 0, v.muted ? 1 : 0, Math.round(v.currentTime || 0), isFinite(v.duration) ? 0 : 1,
-        v.networkState || 0, ahead(v), Math.round(v.getBoundingClientRect().width), v.videoHeight || 0].join(' ')),
+      v: videoStates(videos),
       ad: !!document.querySelector('[data-a-target*="video-ad"], [data-test-selector*="ad-banner"]'),
       txt: overlay ? String(overlay.textContent || '').trim().slice(0, 80) : ''
     };
