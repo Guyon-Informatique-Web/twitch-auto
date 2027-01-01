@@ -195,9 +195,21 @@ const flush = () => new Promise((r) => setImmediate(r));
   // Jamais : image qui avance, en pause voulue, finie, en plein saut, sans donnees devant elle (fin de la memoire ou trou), onglet devant.
   const jamais = (x, nom) => { for (let i = 0; i < 6; i++) { x.e.advance(8000); x.e.tick(); } assert.deepStrictEqual(x.sauts, [], nom); };
   jamais(go({ readyState: 4 }), 'prete'); jamais(go({ readyState: 1 }), 'sans image'); jamais(go({ ended: true }), 'finie'); jamais(go({ seeking: true }), 'en plein saut');
-  jamais(go({}, true, [[90, 102.9]]), 'trop peu de donnees'); jamais(go({}, true, [[90, 100], [102.1, 200]]), 'trou de plus de 2 s'); jamais(go({}, true, [[90, 100.6], [101, 200]]), 'pas encore au bord du trou'); jamais(go({}, true, [[90, 100], [100.3, 103.2]]), 'trop peu de donnees apres le trou'); jamais(go({}, true, [[90, 100], [100.3, 101], [101.5, 200]]), 'deux trous'); jamais(go({}, true, []), 'rien en memoire'); jamais(go({}, true, [[105, 200]]), 'donnees plus loin');
+  jamais(go({}, true, [[90, 102.9]]), 'trop peu de donnees'); jamais(go({}, true, [[90, 100], [130.1, 200]]), 'trou de plus de 30 s'); jamais(go({}, true, [[90, 100.6], [101, 200]]), 'pas encore au bord du trou'); jamais(go({}, true, [[90, 100], [100.3, 103.2]]), 'trop peu de donnees apres le trou'); jamais(go({}, true, []), 'rien en memoire'); jamais(go({}, true, [[130.1, 200]]), 'donnees trop loin');
   // Au bord d'un petit trou : l'image passe de l'autre cote, pas plus loin.
   g = go({}, true, [[10, 40], [90, 100], [100.3, 131]]); g.e.repart = true; g.e.advance(7999); assert.deepStrictEqual(g.sauts, []); g.e.advance(1); assert.deepStrictEqual([g.sauts, g.mod.status().hole, g.mod.status().n], [[0.4], 0.3, 1]); g.joue(11); g.temps(); assert.ok(g.mod.status().back);
+  // Grands trous releves le 01/01/2027 a 13 h 48 et 15 h 12 : de morceau en morceau, rien de ce qui est en memoire n'est passe.
+  for (const [r, lu, sauts] of [[[[69.86, 100.05], [108.43, 110.38], [122.43, 311.88]], [1.85, 30], [8.5, 12.2]], [[[84, 99.97], [106.02, 109.97], [126.01, 129.97], [138.02, 143.97]], [3.85, 3.86, 5.85], [6.1, 16.1, 8.2]]]) {
+    g = go({}, true, r); for (const s of lu) { g.e.advance(7999); g.e.advance(1); g.joue(s); g.temps(); g.e.tick(); } for (let i = 0; i < 4; i++) { g.e.advance(8000); g.e.tick(); }
+    assert.deepStrictEqual(g.sauts.slice(0, sauts.length), sauts);
+  }
+  // Plus de trous que d'essais : chacun est passe, tant que l'image relit entre deux. Immobile au bord : trois essais, pas plus.
+  g = go({}, true, [[84, 100], [106, 110], [120, 124], [130, 136], [142, 300]]); for (const s of [3.9, 3.9, 5.9, 2]) { g.e.advance(8000); g.joue(s); g.temps(); g.e.tick(); } assert.deepStrictEqual(g.sauts, [6.1, 10.1, 6.1, 6.1]);
+  g = go({}, true, [[90, 100], [106, 200]]); for (let i = 0; i < 9; i++) { g.e.advance(8000); g.e.tick(); } assert.deepStrictEqual(g.sauts, [6.1, 0.1, 0.1]);
+  // Le lecteur revient chaque fois au bord du trou : trois essais, pas une boucle.
+  g = go({}, true, [[90, 100], [106, 200]]); for (let i = 0; i < 9; i++) { g.e.advance(8000); if (g.sauts.length > i) g.joue(-6.1); g.temps(); g.e.tick(); } assert.strictEqual(g.sauts.length, 3);
+  // Miette entre deux trous : passee avec eux ; 1 s pleine : lue.
+  for (const [r, s] of [[[[90, 100], [100.3, 101.2], [101.5, 200]], 1.6], [[[90, 100], [100.3, 101.3], [101.5, 200]], 0.4], [[[90, 100], [130, 200]], 30.1]]) { g = go({}, true, r); g.e.advance(8000); assert.strictEqual(g.sauts[0], s); }
   for (const r of [[[90, 100.5], [102, 131]], [[101.9, 131]]]) { g = go({}, true, r); g.e.advance(8000); assert.strictEqual(g.sauts.length, 1); }
   // Pour la trace : dernier passage, essais, raison du refus.
   const vu = (x) => plain(x.mod.look([x.v, {}])); g = go({}, true, [[90, 101]]); g.e.advance(5000); assert.deepStrictEqual(vu(g), ['5 0 donnees', '-']); g.e.userPaused = true; g.v.paused = true; g.e.tick(); assert.deepStrictEqual(vu(g), ['0 0 pause', '-']);

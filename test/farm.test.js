@@ -166,6 +166,12 @@ assert.strictEqual(F.searchUrl("Garry's Mod", '', ['a', 'b']), "https://www.twit
 const G = ['Rust', 'Palia', 'constructor'];
 const by = (s, farm) => F.plan({ settings: { games: G, ...s }, campaigns: list, farm }, now);
 const names = (q) => q.rows.map((r) => r.game).join();
+{ // Pause d'une campagne dont l'image s'arrete : une heure, moins si une recompense encore possible y passerait
+  const M = 60000; const pause = (min, cards, mins = [300]) => F.haltMs({ id: 'd', game: 'Tarkov', name: 'Day 5', start: 0, end: now + min * M, mins, chans: ['h'], ids: mins.map((m) => 'i' + m) }, [], { inProgress: (cards || []).map(([percent, remainingMin]) => ({ name: 'Common', game: '', gameSlug: '', campaign: 'Day 5', percent, remainingMin })) }, null, now) / M;
+  assert.strictEqual(pause(125, [[78, 65]]), 30, 'le cas du 01/01/2027'); assert.strictEqual(pause(95, [[78, 65]]), 15); assert.strictEqual(pause(66, [[78, 65]]), 5, 'jamais moins de 5 min');
+  assert.strictEqual(pause(185, [[78, 65]]), 60); assert.strictEqual(pause(5000, []), 60); assert.strictEqual(pause(60, [[78, 65]]), 60, 'plus rien a y gagner');
+  assert.strictEqual(pause(100, [[78, 66], [39, 366]], [300, 600]), 17, 'celle qui ne tient plus ne compte pas'); assert.strictEqual(pause(500, [[78, 66], [39, 366]], [300, 600]), 60); assert.strictEqual(pause(400, [[78, 66], [39, 366]], [300, 600]), 17, 'la plus longue encore possible'); assert.strictEqual(pause(65, [[78, 65]]), 5);
+}
 assert.strictEqual(names(by({ gamesFirst: ['constructor'] })), 'constructor,Palia,Rust'); assert.strictEqual(by({ gamesFirst: ['constructor'] }).next.first, true);
 assert.strictEqual(names(by({ gamesOrder: 'manual' })), 'Rust,Palia,constructor'); assert.strictEqual(by({ gamesOrder: 'manual' }).next.game, 'Rust');
 assert.strictEqual(names(by({ gamesOrder: 'manual', gamesFirst: ['PALIA'] })), 'Palia,Rust,constructor');

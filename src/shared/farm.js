@@ -22,6 +22,8 @@
   const SWAP_MIN = 5;                          // minutes perdues a changer de jeu
   const MAX_AHEAD = 30;                        // jeux qui passent avant celui en cours : au-dela, le calcul serait long pour rien
   const STAY_MIN = 15;                         // marge de plus pour lui reprendre la place : sans elle, deux jeux alterneraient
+  const HALT_MS = 60 * 60 * 1000;              // image qui s'arrete, aucune autre chaine : nouvel essai au-dela
+  const HALT_MIN_MS = 5 * 60 * 1000;
   const ASIDE_MS = 12 * 60 * 60 * 1000;        // jeu ou rien n'avance : nouvel essai au-dela
   const ASIDE_SOON = [60 * 60 * 1000, 3 * 60 * 60 * 1000];   // un drop commence serait perdu : 1 h, puis 3 h, puis 12 h
   const LIST_TTL_MS = 3 * 60 * 60 * 1000;      // la liste des campagnes est relue au-dela
@@ -373,6 +375,14 @@
     return mins.sort((a, b) => a - b);
   }
 
+  // Pause d'une campagne dont l'image s'arrete : une heure, moins si elle y perdait une recompense encore possible. La
+  // moitie du temps de reste, pour garder d'autres essais (vu le 01/01/2027 : 65 min a regarder, 2 h devant elle, perdues).
+  function haltMs(c, list, stats, earned, now) {
+    const time = c.end - now;
+    const can = rewardMins(c, list, stats, earned, now).filter((m) => m * 60000 <= time);
+    return can.length ? Math.min(HALT_MS, Math.max(HALT_MIN_MS, (time - can[can.length - 1] * 60000) / 2)) : HALT_MS;
+  }
+
   // Delai avant de rechercher a nouveau un jeu (sa cle) sans personne en direct. Avec beaucoup de jeux hors
   // ligne, les premiers seraient deja a reessayer avant que les derniers aient eu leur tour : il s'allonge.
   // Un jeu prioritaire ou dont une campagne ferme bientot n'attend pas les autres, seulement ses semblables ;
@@ -638,7 +648,7 @@
     return url + (chans && chans.length ? `&tachan=${chans.join(',')}` : skip && skip.length ? `&taskip=${skip.join(',')}` : '') + (tok ? `&tatok=${tok}` : '');
   }
 
-  const api = { key, reserved, sanitizeIds, toEarn, withClaims, markShared, mergeClaims, sanitizeGames, sanitizeFarm, blockedGames, autoGames, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, asideNote, asideUntil, ASIDE_MS, offlineWait, plan, searchUrl, bulkLeft, freshLeft, UNDO_MS, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
+  const api = { key, reserved, sanitizeIds, toEarn, withClaims, markShared, mergeClaims, sanitizeGames, sanitizeFarm, blockedGames, autoGames, moveGame, searchGames, rememberGames, sanitizeCampaigns, dropsOf, leftMin, tooLate, haltMs, HALT_MS, asideNote, asideUntil, ASIDE_MS, offlineWait, plan, searchUrl, bulkLeft, freshLeft, UNDO_MS, OFFLINE_RETRY_MS, LIST_TTL_MS, LIST_FIRST_TTL_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAFarm = api;
 })(typeof self !== 'undefined' ? self : this);
