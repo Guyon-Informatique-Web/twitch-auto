@@ -172,12 +172,12 @@ const flush = () => new Promise((r) => setImmediate(r));
   // Le saut vient a 8 s, pas avant ; il fait repartir l'image : un seul, note avec l'heure de la reprise.
   let g = go(); g.e.repart = true; assert.strictEqual(g.mod.status(), null);
   g.e.advance(7999); assert.deepStrictEqual(g.sauts, []); g.e.advance(1); g.v.readyState = 2; g.e.tick(); assert.deepStrictEqual(g.sauts, [0.1], 'pas deux sauts de suite'); g.v.readyState = 4;
-  assert.deepStrictEqual(plain(g.mod.status()), { at: g.at + 8000, ch: 'chan', n: 1, last: g.at + 8000 }); g.e.advance(2000); g.joue(10); g.temps(); assert.strictEqual(g.mod.status().back, undefined, 'dix secondes ne suffisent pas'); g.joue(0.5); g.temps();
-  assert.deepStrictEqual(plain(g.mod.status()), { at: g.at + 8000, ch: 'chan', n: 1, last: g.at + 8000, back: g.at + 10000 }); g.e.advance(60000); assert.deepStrictEqual(g.sauts, [0.1]);
+  assert.deepStrictEqual(plain(g.mod.status()), { at: g.at + 8000, ch: 'chan', n: 1, last: g.at + 8000, hole: 0 }); g.e.advance(2000); g.joue(10); g.temps(); assert.strictEqual(g.mod.status().back, undefined, 'dix secondes ne suffisent pas'); g.joue(0.5); g.temps();
+  assert.deepStrictEqual(plain(g.mod.status()), { at: g.at + 8000, ch: 'chan', n: 1, last: g.at + 8000, hole: 0, back: g.at + 10000 }); g.e.advance(60000); assert.deepStrictEqual(g.sauts, [0.1]);
   // Nouvel arret plus tard, signale par 'waiting' : nouveau deblocage.
   g.v.readyState = 2; g.joue(5); g.wait(); g.e.advance(8000); assert.deepStrictEqual(g.sauts, [0.1, 0.1]); assert.strictEqual(g.mod.status().at, g.at + 78000);
   // Rien n'y fait : trois essais, une seule note, sans heure de reprise ; affichee, elle repart sans nous.
-  g = go(); for (let i = 0; i < 9; i++) g.e.advance(8000); assert.deepStrictEqual(g.sauts, [0.1, 0.1, 0.1]); assert.deepStrictEqual(plain(g.mod.status()), { at: g.at + 8000, ch: 'chan', n: 3, last: g.at + 24000 });
+  g = go(); for (let i = 0; i < 9; i++) g.e.advance(8000); assert.deepStrictEqual(g.sauts, [0.1, 0.1, 0.1]); assert.deepStrictEqual(plain(g.mod.status()), { at: g.at + 8000, ch: 'chan', n: 3, last: g.at + 24000, hole: 0 });
   g.e.setHidden(false); g.v.readyState = 4; g.joue(30); g.e.setHidden(true); g.e.tick(); assert.strictEqual(g.mod.status().back, undefined);
   // Derniere position relevee un peu avant l'arret : nos sauts ne passent ni pour une reprise, ni pour une lecture.
   for (const ecart of [0.5, 0.75, 0.95, 1]) {
@@ -195,7 +195,14 @@ const flush = () => new Promise((r) => setImmediate(r));
   // Jamais : image qui avance, en pause voulue, finie, en plein saut, sans donnees devant elle (fin de la memoire ou trou), onglet devant.
   const jamais = (x, nom) => { for (let i = 0; i < 6; i++) { x.e.advance(8000); x.e.tick(); } assert.deepStrictEqual(x.sauts, [], nom); };
   jamais(go({ readyState: 4 }), 'prete'); jamais(go({ readyState: 1 }), 'sans image'); jamais(go({ ended: true }), 'finie'); jamais(go({ seeking: true }), 'en plein saut');
-  jamais(go({}, true, [[90, 102.9]]), 'trop peu de donnees'); jamais(go({}, true, [[90, 101], [105, 200]]), 'trou'); jamais(go({}, true, []), 'rien en memoire'); jamais(go({}, true, [[105, 200]]), 'donnees plus loin'); jamais(go({}, false), 'onglet devant');
+  jamais(go({}, true, [[90, 102.9]]), 'trop peu de donnees'); jamais(go({}, true, [[90, 100], [102.1, 200]]), 'trou de plus de 2 s'); jamais(go({}, true, [[90, 100.6], [101, 200]]), 'pas encore au bord du trou'); jamais(go({}, true, [[90, 100], [100.3, 103.2]]), 'trop peu de donnees apres le trou'); jamais(go({}, true, [[90, 100], [100.3, 101], [101.5, 200]]), 'deux trous'); jamais(go({}, true, []), 'rien en memoire'); jamais(go({}, true, [[105, 200]]), 'donnees plus loin');
+  // Au bord d'un petit trou : l'image passe de l'autre cote, pas plus loin.
+  g = go({}, true, [[10, 40], [90, 100], [100.3, 131]]); g.e.repart = true; g.e.advance(7999); assert.deepStrictEqual(g.sauts, []); g.e.advance(1); assert.deepStrictEqual([g.sauts, g.mod.status().hole, g.mod.status().n], [[0.4], 0.3, 1]); g.joue(11); g.temps(); assert.ok(g.mod.status().back);
+  for (const r of [[[90, 100.5], [102, 131]], [[101.9, 131]]]) { g = go({}, true, r); g.e.advance(8000); assert.strictEqual(g.sauts.length, 1); }
+  // Pour la trace : dernier passage, essais, raison du refus.
+  const vu = (x) => plain(x.mod.look([x.v, {}])); g = go({}, true, [[90, 101]]); g.e.advance(5000); assert.deepStrictEqual(vu(g), ['5 0 donnees', '-']); g.e.userPaused = true; g.v.paused = true; g.e.tick(); assert.deepStrictEqual(vu(g), ['0 0 pause', '-']);
+  for (const [o, r] of [[{}, '0 0'], [{ ended: true }, '0 0 finie'], [{ seeking: true }, '0 0 saut'], [{ readyState: 3 }, '0 0 prete 3']]) assert.strictEqual(vu(go(o))[0], r);
+  g = go(); for (let i = 0; i < 9; i++) { g.e.advance(8000); g.e.tick(); } assert.strictEqual(vu(g)[0], '0 3 max'); jamais(go({}, false), 'onglet devant');
   g = go({ play() { return Promise.resolve(); } }); g.v.paused = true; jamais(g, 'en pause');
   g = go({}, true, [[0, 50], [90, 103]]); g.e.advance(8000); assert.deepStrictEqual(g.sauts, [0.1], 'deuxieme morceau, 3 s d avance');
   g = go(); for (let i = 0; i < 20; i++) { g.e.advance(4000); g.joue(3); g.e.tick(); } assert.deepStrictEqual(g.sauts, [], 'lente, mais elle avance');
