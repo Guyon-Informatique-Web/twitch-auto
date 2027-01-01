@@ -12,8 +12,8 @@
 // Image bloquee (mesure du 01/01/2027, 3 arrets sur 3) : onglet cache, une dizaine de secondes apres le debut
 // d'une coupure pub, la video s'arrete sans pause ni erreur, avec 30 s d'avance en memoire, et ne repart que
 // quand l'onglet est affiche, exactement ou elle en etait. Un saut de 0,1 s sur place relance le decodage ; arretee au
-// bord d'un petit trou de la memoire (2 s au plus), elle passe de l'autre cote. Il n'y a pas d'image dans ce trou :
-// rien n'est passe, ni la pub ni le stream. Trois essais au plus par arret, puis le farm affiche l'onglet.
+// bord d'un petit trou de la memoire (2 s au plus), elle passe de l'autre cote. Seul ce bout
+// manquant est saute : la suite de la pub ou du stream est jouee. Trois essais au plus par arret, puis le farm affiche l'onglet.
 window.TA = window.TA || {};
 TA.modules = TA.modules || {};
 TA.modules.keepalive = (function () {
