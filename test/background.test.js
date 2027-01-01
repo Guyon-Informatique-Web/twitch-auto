@@ -482,8 +482,8 @@ const names = (o) => Object.keys(o);
     g = await go([], [camp('g', 'Fortnite', 50), camp('p', 'Palia', 90)]); await g.pick('c1', 'fortnite'); stop(g); await g.minute(4); await g.pick('', 'fortnite');
     assert.strictEqual(g.store.farm.cur.id, 'p'); assert.strictEqual(g.store.farm.aside.fortnite.until - g.now(), H); assert.deepStrictEqual([g.store.farm.tried, g.store.farm.again], [{}, {}]);
     // Chaque arret est note avec l'etat du lecteur, et l'heure de la reprise ; les trente derniers.
-    g = await go(['a'], [own('x', 50, 'a')]); await g.pick('a', 'fortnite'); g.farmTab().live.player = { v: ['1 4 0 0 1 60 1'], ad: true, txt: '' }; stop(g); await g.minute(2); const at = g.now();
-    g.farmTab().live.playing = true; await g.minute(3); assert.deepStrictEqual(g.store.farm.stops, [{ at, ch: 'a', v: ['1 4 0 0 1 60 1'], ad: true, txt: '', back: at + 60000 }]);
+    g = await go(['a'], [own('x', 50, 'a')]); await g.pick('a', 'fortnite'); g.farmTab().live.player = { v: ['1 4 0 0 1 60 1'], ad: true, txt: '' }; g.farmTab().live.trace = { log: ['-90 waiting 0 2'], ads: ['video-ad-label'] }; stop(g); await g.minute(2); const at = g.now();
+    g.farmTab().live.playing = true; g.farmTab().live.trace = { log: ['-9 playing 0 4'], ads: [] }; await g.minute(3); assert.deepStrictEqual(g.store.farm.stops, [{ at, ch: 'a', v: ['1 4 0 0 1 60 1'], ad: true, txt: '', log: ['-90 waiting 0 2'], ads: ['video-ad-label'], back: at + 60000, after: { log: ['-9 playing 0 4'], ads: [] } }]);
     for (let i = 0; i < 32; i++) { stop(g); await g.minute(2); g.farmTab().live.playing = true; await g.minute(11); } assert.strictEqual(g.store.farm.stops.length, 30);
     // Chrome reduit : l'arret est note quand meme, une fois, sans rien changer d'autre.
     g = await go(['a'], [own('x', 50, 'a')], { windowState: 'fullscreen' }); await g.pick('a', 'fortnite'); stop(g); await g.minute(2); const t2 = g.now(); await g.minute(6);
