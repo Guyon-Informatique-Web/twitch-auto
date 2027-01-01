@@ -89,12 +89,13 @@ window.TA = window.TA || {};
   // Ce qui arrive au lecteur, pour savoir pourquoi l'image s'arrete et ce qui la fait repartir : les derniers
   // evenements video, et le passage devant ou derriere. Un evenement : heure, nom, numero de la video dans la
   // page (- si elle n'y est plus), donnees pretes (0 a 4). Rien d'autre n'est lu ni garde.
-  const TRAIL = 14;
+  const TRAIL = 20;
   const trail = [];
+  const videoOf = (x) => (x.v ? x.v.deref() : null);   // reference faible : une video retiree par Twitch reste liberable
   function note(name, v) {
     const last = trail[trail.length - 1];
-    if (last && last.name === name && last.v === v) { last.at = Date.now(); last.n += 1; return; }   // repete : une ligne
-    trail.push({ at: Date.now(), name, v, n: 1, ready: v ? v.readyState || 0 : null });
+    if (last && last.name === name && (videoOf(last) || null) === v) { last.at = Date.now(); last.n += 1; return; }   // repete : une ligne
+    trail.push({ at: Date.now(), name, v: v ? new WeakRef(v) : null, n: 1, ready: v ? v.readyState || 0 : null });
     if (trail.length > TRAIL) trail.shift();
   }
   ['loadstart', 'emptied', 'waiting', 'stalled', 'playing', 'pause', 'ended', 'error'].forEach((type) => {
@@ -112,7 +113,7 @@ window.TA = window.TA || {};
   function trace(videos) {
     const now = Date.now();
     return {
-      log: trail.map((x) => [Math.round((x.at - now) / 1000), x.name + (x.n > 1 ? '*' + x.n : ''), ...(x.v ? [videos.includes(x.v) ? videos.indexOf(x.v) : '-', x.ready] : [])].join(' ')),
+      log: trail.map((x) => [Math.round((x.at - now) / 1000), x.name + (x.n > 1 ? '*' + x.n : ''), ...(x.v ? [videos.includes(videoOf(x)) ? videos.indexOf(videoOf(x)) : '-', x.ready] : [])].join(' ')),
       ads: adMarks()
     };
   }
