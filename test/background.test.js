@@ -482,6 +482,8 @@ const names = (o) => Object.keys(o);
     // Ouverte a toutes : la pause vaut pour tout le jeu, la plus pressee de ses campagnes decide ; une autre, reservee, non.
     { const c2 = (id, min, o) => ({ ...camp(id, 'Fortnite', 2, [min]), ...o }); g = await go([], [c2('g', 15), c2('h', 70), c2('r', 100, { chans: ['z'] }), camp('p', 'Palia', 90)]);
       for (const c of ['c1', 'c2', 'c3', 'c4', 'c5']) { await g.pick(c, 'fortnite'); stop(g); await g.minute(4); } assert.strictEqual(g.store.farm.aside.fortnite.until - g.now(), Math.max(5 * 60e3, (T0 + 2 * H - g.now() - 70 * 60e3) / 2)); }
+    // Reservee : sa pause ne depend que d'elle, pas de la campagne ouverte a tous qui ferme avant.
+    g = await go(['a'], [{ ...own('x', 200, 'a'), mins: [60] }, camp('g', 'Fortnite', 3, [60])]); assert.strictEqual(g.store.farm.cur.id, 'x'); await g.pick('a', 'fortnite'); stop(g); await g.minute(10); assert.strictEqual(g.store.farm.aside.x.until - g.now(), H);
     // Ouverte a toutes les chaines : une autre apres chaque arret, jamais comptee comme un echec ; cinq de suite, un autre jeu.
     g = await go([], [camp('g', 'Fortnite', 50), camp('p', 'Palia', 90)]); assert.strictEqual(g.store.farm.cur.id, 'g');
     for (const c of ['c1', 'c2', 'c3', 'c4', 'c5']) { assert.deepStrictEqual([g.store.farm.cur.id, g.store.farm.cur.phase, g.store.farm.cur.fails], ['g', 'search', 0]); assert.ok(c === 'c1' || g.farmTab().url.includes('taskip=')); await g.pick(c, 'fortnite'); stop(g); await g.minute(4); }
