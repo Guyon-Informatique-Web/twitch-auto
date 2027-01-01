@@ -19,7 +19,7 @@
 //  askedAt  debut de l'attente de la premiere lecture de l'inventaire
 //  urgentAt derniere bascule vers une campagne qui passe devant ; firstAt { campagne: date } idem pour
 //           un jeu prioritaire ou une campagne reservee du meme jeu ; sideAt  derniere de ces bascules
-//  seq  numero de la derniere recherche ; stops  derniers arrets d'image { at, ch, back, small, v, ad, txt } (content.js, playerState)
+//  seq  numero de la derniere recherche ; stops  derniers arrets d'image { at, ch, back, small, v, ad, txt, log, ads, after } (content.js, playerState et trace)
 const CAMPAIGNS_URL = 'https://www.twitch.tv/drops/campaigns';
 const FARM_SHOW_MS = 5000;                   // duree d'affichage de la chaine, le temps que la video demarre
 const FARM_SHOW_MAX_MS = 12000;
@@ -633,7 +633,7 @@ async function followCurrent(ctx) {
     if (moved) { Object.assign(cur, { channel: snap.channel, relit: false, shows: 0, ran: 0 }); f.last = { key: cur.key, channel: snap.channel }; }   // raid
     if (cur.own && !camp.chans.includes(snap.channel)) { await changeChannel(ctx, tab, 'gone'); return; }
     const stop = (f.stops || []).slice(-1)[0];
-    if (cur.stopAt && stop && stop.at === cur.stopAt && stop.ch === cur.channel) stop.back = now;   // reparti
+    if (cur.stopAt && stop && stop.at === cur.stopAt && stop.ch === cur.channel) { stop.back = now; if (snap.trace) stop.after = snap.trace; }   // reparti
     cur.halt = 0; cur.stopAt = 0;
     cur.left = 0;
     return checkProgress(ctx, camp, tab);
@@ -649,7 +649,7 @@ async function followCurrent(ctx) {
     cur.halt = (cur.halt || 0) + 1;
     if (cur.halt >= 2) {
       cur.stopAt = now;
-      f.stops = [...(f.stops || []), { at: now, ch: cur.channel, ...(visible ? {} : { small: true }), ...(snap.player || {}) }].slice(-FARM_STOPS);
+      f.stops = [...(f.stops || []), { at: now, ch: cur.channel, ...(visible ? {} : { small: true }), ...(snap.player || {}), ...(snap.trace || {}) }].slice(-FARM_STOPS);
     }
   }
   if (!visible) return;                                                             // Chrome reduit : on attend

@@ -86,18 +86,54 @@ window.TA = window.TA || {};
   // pour la qualite (la cle 'video-quality' est commune a tous les onglets, elle ne dit rien de
   // CET onglet), plutot que d'etre rededuit ici a partir des reglages.
   function isFarmTab() { try { return sessionStorage.getItem('ta_farm') === '1'; } catch (e) { return false; } }
+  // Ce qui arrive au lecteur, pour savoir pourquoi l'image s'arrete et ce qui la fait repartir : les derniers
+  // evenements video, et le passage devant ou derriere. Un evenement : heure, nom, numero de la video dans la
+  // page (- si elle n'y est plus), donnees pretes (0 a 4). Rien d'autre n'est lu ni garde.
+  const TRAIL = 14;
+  const trail = [];
+  function note(name, v) {
+    const last = trail[trail.length - 1];
+    if (last && last.name === name && last.v === v) { last.at = Date.now(); last.n += 1; return; }   // repete : une ligne
+    trail.push({ at: Date.now(), name, v, n: 1, ready: v ? v.readyState || 0 : null });
+    if (trail.length > TRAIL) trail.shift();
+  }
+  ['loadstart', 'emptied', 'waiting', 'stalled', 'playing', 'pause', 'ended', 'error'].forEach((type) => {
+    document.addEventListener(type, (e) => { if (e.target && e.target.tagName === 'VIDEO') note(type, e.target); }, true);
+  });
+  document.addEventListener('visibilitychange', () => note(document.hidden ? 'hidden' : 'visible', null));
+  // Noms des reperes de pub presents dans la page (jamais leur texte) : a comparer image arretee et repartie.
+  function adMarks() {
+    const names = new Set();
+    document.querySelectorAll('[data-a-target], [data-test-selector]').forEach((el) => {
+      [el.getAttribute('data-a-target'), el.getAttribute('data-test-selector')].forEach((n) => { if (n && /(^|[-_])ads?([-_]|$)/i.test(n)) names.add(n.slice(0, 40)); });
+    });
+    return Array.from(names).slice(0, 6);
+  }
+  function trace(videos) {
+    const now = Date.now();
+    return {
+      log: trail.map((x) => [Math.round((x.at - now) / 1000), x.name + (x.n > 1 ? '*' + x.n : ''), ...(x.v ? [videos.includes(x.v) ? videos.indexOf(x.v) : '-', x.ready] : [])].join(' ')),
+      ads: adMarks()
+    };
+  }
+  function ahead(v) {
+    const b = v.buffered;
+    return b && b.length ? Math.round(b.end(b.length - 1) - v.currentTime) : -1;
+  }
   // Lecteur arrete : ce qu'on en voit, pour savoir pourquoi (pause de Chrome, flux coupe, erreur, pub). Par
-  // video : en pause, donnees pretes (0 a 4), finie, code d'erreur, muette, position en secondes, direct.
+  // video : en pause, donnees pretes (0 a 4), finie, code d'erreur, muette, position en secondes, direct, reseau
+  // (0 a 3), secondes d'avance en memoire (-1 : aucune), largeur affichee, hauteur de l'image.
   function playerState(videos) {
     const overlay = TA.dom.findFirst(TA.selectors.playerOverlay || []);
     return {
-      v: videos.slice(0, 3).map((v) => [v.paused ? 1 : 0, v.readyState || 0, v.ended ? 1 : 0, (v.error && v.error.code) || 0, v.muted ? 1 : 0, Math.round(v.currentTime || 0), isFinite(v.duration) ? 0 : 1].join(' ')),
+      v: videos.slice(0, 3).map((v) => [v.paused ? 1 : 0, v.readyState || 0, v.ended ? 1 : 0, (v.error && v.error.code) || 0, v.muted ? 1 : 0, Math.round(v.currentTime || 0), isFinite(v.duration) ? 0 : 1,
+        v.networkState || 0, ahead(v), Math.round(v.getBoundingClientRect().width), v.videoHeight || 0].join(' ')),
       ad: !!document.querySelector('[data-a-target*="video-ad"], [data-test-selector*="ad-banner"]'),
       txt: overlay ? String(overlay.textContent || '').trim().slice(0, 80) : ''
     };
   }
   // Une trace ratee ne doit pas empecher de lire l'etat de l'onglet.
-  function safePlayerState(videos) { try { return playerState(videos); } catch (e) { return null; } }
+  function safe(read, videos) { try { return read(videos); } catch (e) { return null; } }
   function liveState() {
     const channel = TA.dom.currentChannel();
     const videos = Array.from(document.querySelectorAll('video'));
@@ -120,7 +156,8 @@ window.TA = window.TA || {};
       hidden: document.hidden,
       // Hors page de chaine (inventaire, annuaire...), la detection hors-ligne n'a pas de sens.
       offline: channel ? TA.dom.isChannelOffline() : false,
-      player: playing || !channel ? null : safePlayerState(videos),
+      player: playing || !channel ? null : safe(playerState, videos),
+      trace: channel && isFarmTab() ? safe(trace, videos) : null,
       stalled: !!(wd && wd.stalled),
       stalledMin: wd ? wd.stalledMin : null,
       reloads: wd ? wd.reloads : 0,

@@ -10,7 +10,7 @@ function page({ settings, pathname = '/chan', hidden = false } = {}) {
   let clock = 1e9;
   const on = {};
   const signals = [];
-  const p = { hidden, videos: [], log: [], refreshed: 0 };
+  const p = { hidden, videos: [], log: [], refreshed: 0, marks: [], farm: false };
   let onMessage = null;
   let onChanged = null;
   class FakeDate extends Date { static now() { return clock; } }
@@ -23,8 +23,9 @@ function page({ settings, pathname = '/chan', hidden = false } = {}) {
       get hidden() { return p.hidden; }, body: { textContent: '' }, documentElement: {},
       addEventListener: (type, fn) => { (on[type] = on[type] || []).push(fn); }, removeEventListener() {},
       dispatchEvent: (e) => { signals.push(e.type); return true; },
-      querySelector: () => null, querySelectorAll: (s) => (s === 'video' ? p.videos : [])
+      querySelector: () => null, querySelectorAll: (s) => (s === 'video' ? p.videos : s.startsWith('[data-a-target]') ? p.marks.map((m) => ({ getAttribute: (k) => m[k] || null })) : [])
     },
+    sessionStorage: { getItem: (k) => (k === 'ta_farm' && p.farm ? '1' : null) },
     chrome: {
       storage: { local: { get: async () => ({ settings }) }, onChanged: { addListener: (fn) => { onChanged = fn; } } },
       runtime: { sendMessage: async () => {}, onMessage: { addListener: (fn) => { onMessage = fn; } } }
@@ -50,7 +51,7 @@ function page({ settings, pathname = '/chan', hidden = false } = {}) {
   });
 }
 const flush = () => new Promise((r) => setImmediate(r));
-const video = (o) => ({ paused: false, ended: false, readyState: 4, currentTime: 5, duration: Infinity, getBoundingClientRect: () => ({ left: 0, top: 0, right: 300, bottom: 200 }), ...o });
+const video = (o) => ({ paused: false, ended: false, readyState: 4, currentTime: 5, duration: Infinity, getBoundingClientRect: () => ({ left: 0, top: 0, right: 300, bottom: 200, width: 300 }), ...o });
 
 (async () => {
 // Extension coupee : seul "participate" demarre, et la page n'est plus modifiee.
@@ -105,8 +106,25 @@ const video = (o) => ({ paused: false, ended: false, readyState: 4, currentTime:
   assert.deepStrictEqual([s.playing, s.frozen, s.autoReload], [false, true, false]);
   // Etat du lecteur, seulement quand il est arrete.
   p.videos = [video({ paused: true, muted: true, currentTime: 61.4, error: { code: 3 } })];
-  const q = p.ask('liveState').player; assert.deepStrictEqual(JSON.parse(JSON.stringify(q)), { v: ['1 ' + p.videos[0].readyState + ' 0 3 1 61 1'], ad: false, txt: '' });
+  const q = p.ask('liveState').player; assert.deepStrictEqual(JSON.parse(JSON.stringify(q)), { v: ['1 ' + p.videos[0].readyState + ' 0 3 1 61 1 0 -1 300 0'], ad: false, txt: '' });
   p.videos = [video()]; assert.strictEqual(p.ask('liveState').player, null);
+}
+// Trace du lecteur, onglet du farm seulement : evenements des videos, passage devant, reperes de pub.
+{
+  const p = page({ settings: {}, hidden: true }); await flush(); const plain = (x) => JSON.parse(JSON.stringify(x));
+  const main = video({ tagName: 'VIDEO', readyState: 2, networkState: 2, videoHeight: 160, currentTime: 100, buffered: { length: 2, end: (i) => [40, 103.6][i] } }), ad = video({ tagName: 'VIDEO', readyState: 0 });
+  p.videos = [main, ad]; p.fire('playing', { target: main }); p.advance(480000);
+  p.fire('loadstart', { target: ad }); p.fire('waiting', { target: main }); p.advance(20000); p.fire('waiting', { target: main }); p.fire('error', { target: { tagName: 'IMG' } });
+  p.marks = [{ 'data-a-target': 'video-ad-label' }, { 'data-test-selector': 'ad-banner' }, { 'data-a-target': 'player-overlay', 'data-test-selector': 'load-more' }, { 'data-a-target': 'video-ad-label' }]; p.advance(60000);
+  assert.strictEqual(p.ask('liveState').trace, null, 'pas un onglet du farm'); p.farm = true; p.advance(30000);
+  assert.deepStrictEqual(plain(p.ask('liveState').trace), { log: ['-590 playing 0 2', '-110 loadstart 1 0', '-90 waiting*2 0 2'], ads: ['video-ad-label', 'ad-banner'] });
+  assert.strictEqual(p.ask('liveState').player.v[0], '0 2 0 0 0 100 1 2 4 300 160');
+  // Affiche, l'image repart ; la video de la pub a quitte la page ; les vingt derniers evenements seulement.
+  p.hidden = false; p.fire('visibilitychange'); p.videos = [main]; p.fire('playing', { target: main });
+  assert.deepStrictEqual(plain(p.ask('liveState').trace.log), ['-590 playing 0 2', '-110 loadstart - 0', '-90 waiting*2 0 2', '0 visible', '0 playing 0 2']);
+  for (let i = 0; i < 30; i++) { p.fire('pause', { target: main }); p.fire('playing', { target: main }); } assert.strictEqual(p.ask('liveState').trace.log.length, 20);
+  // Une trace ratee ne prive pas du reste.
+  main.getBoundingClientRect = () => { throw new Error('x'); }; main.buffered = { length: 1, end: () => { throw new Error('x'); } }; p.marks = [{}]; p.marks[0] = null; assert.strictEqual(p.ask('liveState').trace, null);
 }
 console.log('OK content');
 })().catch((e) => { console.error(e); process.exit(1); });
