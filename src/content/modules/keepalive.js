@@ -30,7 +30,7 @@ TA.modules.keepalive = (function () {
   const STUCK_AHEAD_S = 3;            // en dessous, elle attend des donnees : un saut n'y changerait rien
   const MAX_KICKS = 3;
   const KICK_S = 0.1;
-  let held = new WeakMap();           // video -> { t: position, at: immobile depuis, n: essais, kick }
+  let held = new WeakMap();           // video -> { t: position, at: immobile depuis, n: essais, kick, from: position apres le dernier essai }
   let kick = null;                    // dernier deblocage { at, ch, n: essais, last: dernier essai, back: heure de la reprise }
   let probe = null;
 
@@ -89,17 +89,19 @@ TA.modules.keepalive = (function () {
     const now = Date.now();
     const t = v.currentTime;
     let h = held.get(v);
-    if (!h || Math.abs(t - h.t) > 1) {
-      if (h && h.kick && t > h.t) h.kick.back = now;
+    const since = h && h.kick ? t - h.from : 0;
+    if (!h || Math.abs(since) > TAUtil.NUDGE_OK_S) {      // premiere vue, ou repartie pour de bon
+      if (since > 0) h.kick.back = now;
       h = { t, at: now, n: 0, kick: null };
       held.set(v, h);
     }
+    if (Math.abs(t - h.t) > 1) { h.t = t; h.at = now; }
     if (h.n >= MAX_KICKS) return false;
     if (v.paused || v.ended || v.seeking || v.readyState !== 2 || room(v) < STUCK_AHEAD_S) { h.at = now; return false; }
     if (now - h.at < STUCK_MS) return true;
     h.n += 1;
     h.at = now;
-    h.t = t + KICK_S;   // notre saut n'est pas une reprise
+    h.t = h.from = t + KICK_S;   // notre saut n'est pas une reprise
     if (!h.kick) { h.kick = { at: now, ch: TA.dom.currentChannel() }; kick = h.kick; }
     h.kick.n = h.n;
     h.kick.last = now;
@@ -131,7 +133,8 @@ TA.modules.keepalive = (function () {
   }
 
   // Affiche, l'image repart d'elle-meme : ce n'est pas notre relance.
-  function onVis() { if (document.hidden) sweep(); else { held = new WeakMap(); giveSoundBack(); resumeStopped(); } }
+  function forget() { held = new WeakMap(); document.querySelectorAll('video').forEach((v) => TAUtil.videoNudged(v, null)); }
+  function onVis() { if (document.hidden) sweep(); else { forget(); giveSoundBack(); resumeStopped(); } }
 
   return {
     id: 'keepalive',
@@ -156,6 +159,7 @@ TA.modules.keepalive = (function () {
       document.removeEventListener('waiting', sweep, true);
       document.removeEventListener('timeupdate', onTime, true);
       if (probe) { clearTimeout(probe); probe = null; }
+      forget();
       if (retry) { clearTimeout(retry); retry = null; }
       stopped.clear();
       if (unsub) { unsub(); unsub = null; }

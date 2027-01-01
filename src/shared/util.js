@@ -293,13 +293,14 @@
   const FROZEN_MS = 20 * 1000;
   const flow = new WeakMap();   // video -> { t: dernier currentTime, at: date de son dernier mouvement }
   // Saut de l'anti-pause sur une image bloquee : la position change sans que rien ne joue. Tant qu'elle n'a pas
-  // avance de plus d'une seconde, la video n'est pas en lecture.
+  // avance de plus de 10 s, la video n'est pas en lecture (une image qui repart un instant puis recale non plus).
+  const NUDGE_OK_S = 10;
   const nudged = new WeakMap();   // video -> position juste apres le saut
-  function videoNudged(v, t) { nudged.set(v, t); }
+  function videoNudged(v, t) { if (t == null) nudged.delete(v); else nudged.set(v, t); }
   // Le PREMIER releve d'une video ne prouve rien : elle est supposee en lecture. sure = true exige
   // un mouvement constate (temps de visionnage : on ne compte pas une minute jamais vue).
   function videoPlaying(v, now, sure) {
-    if (nudged.has(v)) { if (Math.abs(v.currentTime - nudged.get(v)) <= 1) return false; nudged.delete(v); }
+    if (nudged.has(v)) { if (Math.abs(v.currentTime - nudged.get(v)) <= NUDGE_OK_S) return false; nudged.delete(v); }
     if (v.paused || v.ended || !(v.readyState >= 2)) { flow.delete(v); return false; }
     const f = flow.get(v);
     if (!f || f.t !== v.currentTime) { flow.set(v, { t: v.currentTime, at: now, moved: !!f }); return !!f || !sure; }
@@ -671,7 +672,7 @@
     groupDropsByGame, gameNameFromHref, gameSlugFromHref, gameKey, participateUrl,
     dayKey, groupHistoryByDay, parseEndDate, campaignRemainingMin, nextFallback,
     dropKey, trackProgress, STUCK_MS,
-    isInventoryPath, isClaimPage, videoPlaying, playingVideo, videoNudged, durationMin, isProgressText, progressTotalMin, own, channelSlug, parseCount, sanitizeSettings, sanitizeStats, sanitizeHistory, settingsLock
+    isInventoryPath, isClaimPage, videoPlaying, playingVideo, videoNudged, NUDGE_OK_S, durationMin, isProgressText, progressTotalMin, own, channelSlug, parseCount, sanitizeSettings, sanitizeStats, sanitizeHistory, settingsLock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TAUtil = api;

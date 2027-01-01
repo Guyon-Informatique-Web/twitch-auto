@@ -172,10 +172,10 @@ const flush = () => new Promise((r) => setImmediate(r));
   // Le saut vient a 8 s, pas avant ; il fait repartir l'image : un seul, note avec l'heure de la reprise.
   let g = go(); g.e.repart = true; assert.strictEqual(g.mod.status(), null);
   g.e.advance(7999); assert.deepStrictEqual(g.sauts, []); g.e.advance(1); g.v.readyState = 2; g.e.tick(); assert.deepStrictEqual(g.sauts, [0.1], 'pas deux sauts de suite'); g.v.readyState = 4;
-  assert.deepStrictEqual(plain(g.mod.status()), { at: g.at + 8000, ch: 'chan', n: 1, last: g.at + 8000 }); g.e.advance(2000); g.joue(2); g.temps();
+  assert.deepStrictEqual(plain(g.mod.status()), { at: g.at + 8000, ch: 'chan', n: 1, last: g.at + 8000 }); g.e.advance(2000); g.joue(10); g.temps(); assert.strictEqual(g.mod.status().back, undefined, 'dix secondes ne suffisent pas'); g.joue(0.5); g.temps();
   assert.deepStrictEqual(plain(g.mod.status()), { at: g.at + 8000, ch: 'chan', n: 1, last: g.at + 8000, back: g.at + 10000 }); g.e.advance(60000); assert.deepStrictEqual(g.sauts, [0.1]);
   // Nouvel arret plus tard, signale par 'waiting' : nouveau deblocage.
-  g.v.readyState = 2; g.joue(20); g.wait(); g.e.advance(8000); assert.deepStrictEqual(g.sauts, [0.1, 0.1]); assert.strictEqual(g.mod.status().at, g.at + 78000);
+  g.v.readyState = 2; g.joue(5); g.wait(); g.e.advance(8000); assert.deepStrictEqual(g.sauts, [0.1, 0.1]); assert.strictEqual(g.mod.status().at, g.at + 78000);
   // Rien n'y fait : trois essais, une seule note, sans heure de reprise ; affichee, elle repart sans nous.
   g = go(); for (let i = 0; i < 9; i++) g.e.advance(8000); assert.deepStrictEqual(g.sauts, [0.1, 0.1, 0.1]); assert.deepStrictEqual(plain(g.mod.status()), { at: g.at + 8000, ch: 'chan', n: 3, last: g.at + 24000 });
   g.e.setHidden(false); g.v.readyState = 4; g.joue(30); g.e.setHidden(true); g.e.tick(); assert.strictEqual(g.mod.status().back, undefined);
@@ -184,11 +184,11 @@ const flush = () => new Promise((r) => setImmediate(r));
     g = go(); const lit = (sure) => !!g.e.g.TAUtil.playingVideo([g.v], g.e.now(), sure); g.joue(ecart); assert.strictEqual(lit(), true);
     for (let i = 0; i < 9; i++) { g.e.advance(8000); g.e.tick(); g.temps(); assert.deepStrictEqual([lit(), lit(true)], [false, false], ecart + ' s, tour ' + i); }
     assert.deepStrictEqual([g.sauts, g.mod.status().n, g.mod.status().back], [[0.1, 0.1, 0.1], 3, undefined], ecart + ' s');
-    g.v.readyState = 4; g.joue(0.5); g.temps(); assert.deepStrictEqual([lit(), g.mod.status().back], [false, undefined]); g.joue(1); g.temps(); assert.deepStrictEqual([lit(), g.mod.status().back], [true, g.e.now()]);
+    g.v.readyState = 4; g.joue(9.5); g.temps(); assert.deepStrictEqual([lit(), g.mod.status().back], [false, undefined]); g.joue(1); g.temps(); assert.deepStrictEqual([lit(), g.mod.status().back], [true, g.e.now()]);
     g.joue(-1); assert.strictEqual(lit(), true, 'position deja vue, apres la reprise');
   }
   // Onglet devant : l'heure qui avance n'est pas a mettre a notre compte. Etat qui change : les 8 s repartent.
-  g = go(); g.e.advance(8000); g.v.readyState = 4; g.joue(5); g.e.hidden = false; g.temps(); assert.strictEqual(g.mod.status().back, undefined);
+  g = go(); g.e.advance(8000); g.v.readyState = 4; g.joue(15); g.e.hidden = false; g.temps(); assert.strictEqual(g.mod.status().back, undefined);
   g = go(); g.e.advance(4000); g.v.seeking = true; g.e.tick(); g.v.seeking = false; g.e.advance(4000); g.e.tick(); g.e.advance(3999); assert.deepStrictEqual(g.sauts, []); g.e.tick(); g.e.advance(8000); assert.deepStrictEqual(g.sauts, [0.1]);
   // Flux recharge depuis le debut : pas une reprise.
   g = go(); g.e.advance(8000); g.joue(-90); g.e.tick(); assert.strictEqual(g.mod.status().back, undefined);
@@ -201,7 +201,12 @@ const flush = () => new Promise((r) => setImmediate(r));
   g = go(); for (let i = 0; i < 20; i++) { g.e.advance(4000); g.joue(3); g.e.tick(); } assert.deepStrictEqual(g.sauts, [], 'lente, mais elle avance');
   // Module arrete : plus rien, meme avec un controle en attente.
   g = go(); g.mod.stop(); g.e.advance(20000); g.wait(); g.e.advance(20000); assert.deepStrictEqual(g.sauts, []);
-  g = go(); g.e.advance(8000); g.mod.stop(); g.joue(5); g.temps(); assert.strictEqual(g.mod.status().back, undefined);
+  g = go(); g.e.advance(8000); g.mod.stop(); g.joue(15); g.temps(); assert.strictEqual(g.mod.status().back, undefined);
+  g.mod.start(); assert.strictEqual(g.mod.status().back, undefined, 'repartie pendant que le module etait coupe');
+  // Repart un instant puis recale : trois essais en tout, jamais une lecture ni une reprise.
+  g = go({}, true, [[90, 400]]); for (let i = 0; i < 9; i++) { g.e.advance(8000); g.joue(1.5); g.temps(); g.e.tick(); assert.ok(i > 4 || !g.e.g.TAUtil.playingVideo([g.v], g.e.now())); } assert.strictEqual(g.sauts.length, 3);
+  // Affichee apres un saut rate : en lecture des qu'elle repart, sans attendre.
+  g = go(); const lue = () => !!g.e.g.TAUtil.playingVideo([g.v], g.e.now()); g.e.advance(8000); assert.strictEqual(lue(), false); g.e.setHidden(false); g.v.readyState = 4; g.joue(1); assert.strictEqual(lue(), true);
 }
 // --- spoof (monde de la page) ---
 {
