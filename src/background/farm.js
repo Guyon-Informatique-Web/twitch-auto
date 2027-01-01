@@ -20,7 +20,7 @@
 //  urgentAt derniere bascule vers une campagne qui passe devant ; firstAt { campagne: date } idem pour
 //           un jeu prioritaire ou une campagne reservee du meme jeu ; sideAt  derniere de ces bascules
 //  seq  numero de la derniere recherche ; stops  derniers arrets d'image { at, ch, back, small, v, ad, txt, log, ads, after } (content.js, playerState et trace)
-//  kicks  derniers deblocages de l'image sans afficher l'onglet { at, ch, n: essais, back: heure de la reprise } (keepalive.js)
+//  kicks  derniers deblocages de l'image sans afficher l'onglet { at, ch, n: essais, last: dernier essai, back: heure de la reprise } (keepalive.js)
 const CAMPAIGNS_URL = 'https://www.twitch.tv/drops/campaigns';
 const FARM_SHOW_MS = 5000;                   // duree d'affichage de la chaine, le temps que la video demarre
 const FARM_SHOW_MAX_MS = 12000;
