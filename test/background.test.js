@@ -469,11 +469,16 @@ const names = (o) => Object.keys(o);
     g = await go(['a', 'b'], on2); assert.strictEqual(g.store.farm.cur.id, 'x'); await g.pick('a', 'fortnite'); g.calls.shown.length = 0; stop(g); await g.minute(2);
     assert.strictEqual(g.calls.shown.length, 2, 'une relance'); assert.strictEqual(g.store.farm.cur.channel, 'a'); await g.minute(2);
     assert.strictEqual(g.store.farm.cur.id, 'x'); assert.ok(g.farmTab().url.includes('tachan=b&'), 'meme campagne, autre chaine'); assert.strictEqual(g.store.farm.cur.fails, 0);
-    await g.pick('b', 'fortnite'); stop(g); await g.minute(7); assert.strictEqual(g.store.farm.cur.id, 'x', 'derniere chaine : trois relances'); await g.minute(1);
+    await g.pick('b', 'fortnite'); stop(g); const vus = g.calls.shown.length; await g.minute(2); assert.deepStrictEqual([g.calls.shown.length - vus, g.calls.reloaded.length], [2, 0]); await g.minute(2); assert.deepStrictEqual([g.calls.shown.length - vus, g.calls.reloaded], [2, [g.store.farm.tab]], 'page rechargee, rien a l ecran'); await g.minute(5); assert.strictEqual(g.store.farm.cur.id, 'x', 'derniere chaine : trois relances'); assert.deepStrictEqual([g.calls.shown.length - vus, g.calls.reloaded.length], [6, 1]); await g.minute(1);
     assert.strictEqual(g.store.farm.cur.id, 'p'); assert.strictEqual(g.store.farm.aside.x.why, 'left'); assert.strictEqual(g.store.farm.aside.x.until - g.now(), H); assert.deepStrictEqual(g.store.farm.again, {}); assert.ok(!g.store.farm.tried.x);
     // Seule chaine de la campagne, que chaque relance fait repartir : gardee.
     g = await go(['a'], [own('x', 50, 'a'), camp('p', 'Palia', 90)]); await g.pick('a', 'fortnite');
     for (let i = 0; i < 6; i++) { stop(g); await g.minute(2); g.farmTab().live.playing = true; await g.minute(11); } assert.deepStrictEqual([g.store.farm.cur.id, g.store.farm.cur.channel, g.store.farm.aside], ['x', 'a', {}]);
+    // Elle relit 10 min, puis s'arrete encore : rechargee a nouveau avant tout affichage.
+    g = await go(['a'], [own('x', 50, 'a')]); await g.pick('a', 'fortnite'); for (const n of [1, 2]) { stop(g); await g.minute(n === 1 ? 4 : 2); assert.strictEqual(g.calls.reloaded.length, n); g.farmTab().live.playing = true; await g.minute(11); }
+    // Elle ferme dans 2 h, il reste 1 h a regarder : reprise avant une heure, a temps.
+    g = await go(['a'], [own('x', 2, 'a'), camp('p', 'Palia', 90)]); assert.strictEqual(g.store.farm.cur.id, 'x'); await g.pick('a', 'fortnite'); stop(g); await g.minute(10); assert.strictEqual(g.store.farm.cur.id, 'p');
+    assert.strictEqual(g.store.farm.aside.x.until - g.now(), (T0 + 2 * H - g.now() - H) / 2);
     // Ouverte a toutes les chaines : une autre apres chaque arret, jamais comptee comme un echec ; cinq de suite, un autre jeu.
     g = await go([], [camp('g', 'Fortnite', 50), camp('p', 'Palia', 90)]); assert.strictEqual(g.store.farm.cur.id, 'g');
     for (const c of ['c1', 'c2', 'c3', 'c4', 'c5']) { assert.deepStrictEqual([g.store.farm.cur.id, g.store.farm.cur.phase, g.store.farm.cur.fails], ['g', 'search', 0]); assert.ok(c === 'c1' || g.farmTab().url.includes('taskip=')); await g.pick(c, 'fortnite'); stop(g); await g.minute(4); }
@@ -494,19 +499,22 @@ const names = (o) => Object.keys(o);
     g = await go(['a'], [own('x', 50, 'a')], { windowState: 'fullscreen' }); await g.pick('a', 'fortnite'); stop(g); await g.minute(2); const t2 = g.now(); await g.minute(6);
     assert.deepStrictEqual([g.store.farm.stops, g.store.farm.cur.channel, g.calls.shown], [[{ at: t2, ch: 'a', small: true }], 'a', []]);
     // Repris une heure apres sur la meme chaine : ce n'est pas la fin de cet arret.
-    g = await go(['a'], [own('x', 50, 'a')]); await g.pick('a', 'fortnite'); stop(g); await g.minute(9); assert.strictEqual(g.store.farm.cur, null); for (let i = 0; i < 90 && !g.store.farm.cur; i++) { g.store.inventoryRead = g.now(); g.store.campaigns.ts = g.now(); await g.minute(); }
+    g = await go(['a'], [own('x', 50, 'a')]); await g.pick('a', 'fortnite'); stop(g); await g.minute(11); assert.strictEqual(g.store.farm.cur, null); for (let i = 0; i < 90 && !g.store.farm.cur; i++) { g.store.inventoryRead = g.now(); g.store.campaigns.ts = g.now(); await g.minute(); }
     await g.pick('a', 'fortnite'); await g.minute(2); assert.strictEqual(g.store.farm.cur.channel, 'a'); assert.deepStrictEqual(g.store.farm.stops.map((x) => x.back), [undefined]);
     // L'utilisateur est sur l'onglet arrete : un seul arret note, pas un par minute.
     g = await go(['a'], [own('x', 50, 'a')]); await g.pick('a', 'fortnite'); g.farmTab().active = true; g.tabs[0].active = false; stop(g); await g.minute(8); assert.strictEqual(g.store.farm.stops.length, 1);
     // Relances trop rapprochees (moins de 10 min de lecture d'affilee) : trois au plus.
     g = await go(['a'], [own('x', 50, 'a'), camp('p', 'Palia', 90)]); await g.pick('a', 'fortnite'); g.calls.shown.length = 0;
-    for (let i = 0; i < 4 && g.store.farm.cur.id === 'x'; i++) { stop(g); await g.minute(2); if (g.store.farm.cur.id === 'x') { g.farmTab().live.playing = true; await g.minute(6); } } assert.deepStrictEqual([g.store.farm.cur.id, g.calls.shown.length], ['p', 6]);
+    for (let i = 0; i < 5 && g.store.farm.cur.id === 'x'; i++) { stop(g); await g.minute(2); if (g.store.farm.cur.id === 'x') { g.farmTab().live.playing = true; await g.minute(6); } } assert.deepStrictEqual([g.store.farm.cur.id, g.calls.shown.length], ['p', 6]);
     // "Rien n'avance" sur a, image arretee sur b : l'echec de a reste compte apres la pause.
-    g = await go(['a', 'b'], on2); await g.pick('a', 'fortnite'); await g.watch(16, 'fortnite'); await g.pick('b', 'fortnite'); assert.strictEqual(g.store.farm.cur.fails, 1); stop(g); await g.minute(8);
+    g = await go(['a', 'b'], on2); await g.pick('a', 'fortnite'); await g.watch(16, 'fortnite'); await g.pick('b', 'fortnite'); assert.strictEqual(g.store.farm.cur.fails, 1); stop(g); await g.minute(10);
     assert.strictEqual(g.store.farm.aside.x.why, 'left'); assert.deepStrictEqual([g.store.farm.tried.x.tries, g.store.farm.tried.x.fails], [[], 1]);
     // Raid : la nouvelle chaine a droit a sa relance.
     g = await go([], [camp('g', 'Fortnite', 50)]); await g.pick('c1', 'fortnite'); stop(g); await g.minute(2); Object.assign(g.farmTab(), { url: 'https://www.twitch.tv/r1' }); Object.assign(g.farmTab().live, { channel: 'r1', playing: true }); await g.minute(1);
     g.calls.shown.length = 0; stop(g); await g.minute(2); assert.deepStrictEqual([g.store.farm.cur.channel, g.calls.shown.length], ['r1', 2]);
+    // Raid vers l'autre chaine de la campagne, page deja rechargee sur la premiere : elle y a droit aussi.
+    { const l = ['a']; const r = await go(l, [own('x', 50, 'a', 'b')]); await r.pick('a', 'fortnite'); stop(r); await r.minute(4); assert.strictEqual(r.calls.reloaded.length, 1);
+      l[0] = 'b'; r.farmTab().url = 'https://www.twitch.tv/b'; Object.assign(r.farmTab().live, { channel: 'b', playing: true }); await r.minute(1); stop(r); await r.minute(4); assert.deepStrictEqual([r.store.farm.cur.channel, r.calls.reloaded.length], ['b', 2]); }
     // Un drop qui avance entre deux arrets : le compte des streams arretes repart de zero.
     g = await go([], [camp('g', 'Fortnite', 50), camp('p', 'Palia', 90)], { stats: { inProgress: [], watchByGame: {} } });
     for (let i = 1; i <= 7; i++) { g.store.inventoryRead = g.now(); await g.pick('c' + i, 'fortnite'); for (const n of [0, 1]) { g.store.stats.inProgress = [{ name: 'Casque', game: 'Fortnite', gameSlug: 'fortnite', campaign: 'Camp g', percent: i * 5 + n, remainingMin: 200 }]; await g.watch(1, 'fortnite'); } stop(g); await g.minute(4); }

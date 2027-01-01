@@ -12,8 +12,9 @@
 // Image bloquee (mesure du 01/01/2027, 3 arrets sur 3) : onglet cache, une dizaine de secondes apres le debut
 // d'une coupure pub, la video s'arrete sans pause ni erreur, avec 30 s d'avance en memoire, et ne repart que
 // quand l'onglet est affiche, exactement ou elle en etait. Un saut de 0,1 s sur place relance le decodage ; arretee au
-// bord d'un petit trou de la memoire (2 s au plus), elle passe de l'autre cote. Seul ce bout
-// manquant est saute : la suite de la pub ou du stream est jouee. Trois essais au plus par arret, puis le farm affiche l'onglet.
+// bord d'un trou de la memoire (30 s au plus), elle passe de l'autre cote. Seul ce bout
+// manquant est saute : la suite de la pub ou du stream est jouee. Trous de 0,1 s aux coupures pub, et de 6 a 16 s quand
+// des morceaux ne sont jamais arrives (mesure du 01/01/2027, deux arrets). Trois essais au plus par arret, puis le farm affiche l'onglet.
 window.TA = window.TA || {};
 TA.modules = TA.modules || {};
 TA.modules.keepalive = (function () {
@@ -31,7 +32,8 @@ TA.modules.keepalive = (function () {
   const STUCK_AHEAD_S = 3;            // en dessous, elle attend des donnees : un saut n'y changerait rien
   const MAX_KICKS = 3;
   const KICK_S = 0.1;
-  const HOLE_S = 2;                   // trou plus long : il manque vraiment de la video
+  const HOLE_S = 30;                  // trou plus long : la page est a recharger
+  const PIECE_S = 1;                  // morceau plus court entre deux trous : saute avec eux
   const EDGE_S = 0.5;
   let held = new WeakMap();           // video -> { t: position, at: immobile depuis, n: essais, kick, from: position apres le dernier essai, seen: dernier passage, why: refus }
   let kick = null;                    // dernier deblocage { at, ch, n: essais, last: dernier essai, hole: secondes de trou, back: heure de la reprise }
@@ -95,8 +97,9 @@ TA.modules.keepalive = (function () {
     const b = v.buffered;
     for (let i = 0; left <= EDGE_S && b && i < b.length; i++) {
       if (b.start(i) <= t) continue;
+      if (b.end(i) - b.start(i) < (i === b.length - 1 ? STUCK_AHEAD_S : PIECE_S)) continue;
       const hole = b.start(i) - t;
-      return hole <= HOLE_S && b.end(i) - b.start(i) >= STUCK_AHEAD_S ? { to: b.start(i) + KICK_S, hole: Math.round(hole * 100) / 100 } : null;
+      return hole <= HOLE_S ? { to: b.start(i) + KICK_S, hole: Math.round(hole * 100) / 100 } : null;
     }
     return null;
   }

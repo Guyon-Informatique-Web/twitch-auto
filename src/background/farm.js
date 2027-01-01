@@ -470,7 +470,7 @@ function handleFarmPick(msg, sender) {
     if (!channel) {
       // Rien n'avancait sur la chaine precedente, et pas d'autre : le jeu est mis de cote.
       if (f.cur.stuck) putAside(ctx, f.cur);
-      else if (f.cur.frozen) pauseCamp(f, f.cur, now);
+      else if (f.cur.frozen) pauseCamp(ctx, f.cur);
       else f.none[offKey(f.cur)] = now;
       f.cur = null;
       await farmStep(ctx);
@@ -569,11 +569,12 @@ function letGo(f, now, why = 'moved') {
 }
 // Ou se note une campagne sans chaine : pour elle seule si elle est reservee, sinon pour le jeu.
 function offKey(cur) { return cur.own ? cur.id : cur.key; }
-// L'image s'arretait et il n'y a pas d'autre chaine : un autre jeu, et nouvel essai dans une heure, sur toutes
-// les chaines. Un echec "aucun drop n'avancait" reste compte.
-function pauseCamp(f, cur, now) {
+// L'image s'arretait et il n'y a pas d'autre chaine : un autre jeu, et nouvel essai dans une heure, plus tot si la
+// campagne va fermer, sur toutes les chaines. Un echec "aucun drop n'avancait" reste compte.
+function pauseCamp({ farm: f, now, list, stats, earned }, cur) {
+  const camp = (list || []).find((c) => c.id === cur.id);
   if (cur.fails) f.tried[cur.id] = { tries: [], fails: cur.fails, at: now }; else delete f.tried[cur.id];
-  f.aside[offKey(cur)] = { until: now + FARM_LEFT_MS, why: 'left' };
+  f.aside[offKey(cur)] = { until: now + (camp ? TAFarm.haltMs(camp, list, stats, earned, now) : TAFarm.HALT_MS), why: 'left' };
   f.cur = null;
 }
 function putAside({ farm: f, now, list, stats, earned }, cur) {
@@ -630,13 +631,13 @@ async function followCurrent(ctx) {
     cur.paused = false;
     if (cur.shows) {
       cur.ran = (cur.ran || 0) + 1;
-      if (cur.ran >= FARM_RAN_MIN) { cur.shows = 0; cur.ran = 0; }
+      if (cur.ran >= FARM_RAN_MIN) { cur.shows = 0; cur.ran = 0; cur.fresh = false; }
     }
     // Raid, ou chaine ouverte avant de connaitre la liste : cette campagne ne s'y gagne peut-etre pas.
     const moved = snap.channel !== cur.channel;
     // Autre chaine qui ne compte pas, choisie par l'utilisateur ou arrivee sous ses yeux : il garde l'onglet.
     if (moved && cur.own && !camp.chans.includes(snap.channel) && touchedByUser(tab, f)) { letGo(f, now); return; }
-    if (moved) { Object.assign(cur, { channel: snap.channel, relit: false, shows: 0, ran: 0 }); f.last = { key: cur.key, channel: snap.channel }; }   // raid
+    if (moved) { Object.assign(cur, { channel: snap.channel, relit: false, fresh: false, shows: 0, ran: 0 }); f.last = { key: cur.key, channel: snap.channel }; }   // raid
     if (cur.own && !camp.chans.includes(snap.channel)) { await changeChannel(ctx, tab, 'gone'); return; }
     const stop = (f.stops || []).slice(-1)[0];
     if (cur.stopAt && stop && stop.at === cur.stopAt && stop.ch === cur.channel) { stop.back = now; if (snap.trace) stop.after = snap.trace; }   // reparti
@@ -666,6 +667,9 @@ async function followCurrent(ctx) {
   // Image arretee : l'onglet est affiche une fois. Si elle s'arrete encore, la campagne continue sur une autre
   // chaine (demande de Valentin du 31/12/2026). Seule une campagne reservee sans autre chaine en direct insiste.
   if (stopped && !tab.active && (cur.shows || 0) < FARM_MAX_SHOWS && (!cur.relit || (cur.own && !(await liveAmong(camp.chans.filter((c) => c !== cur.channel && !(cur.tries || []).includes(c)))).length))) {
+    // L'affichage n'a pas suffi : la page est rechargee une fois, sans rien montrer (des morceaux de video manquent,
+    // ils ne reviendront pas).
+    if (cur.relit && !cur.fresh) { cur.fresh = true; cur.bad = 0; await chrome.tabs.reload(tab.id).catch(() => {}); return; }
     cur.relit = true;
     cur.shows = (cur.shows || 0) + 1;
     cur.bad = 0;
@@ -735,7 +739,7 @@ async function changeChannel(ctx, tab, why) {
     f.cur = null;
     return;
   }
-  if (dead >= FARM_MAX_DEAD) { pauseCamp(f, cur, now); return; }
+  if (dead >= FARM_MAX_DEAD) { pauseCamp(ctx, cur); return; }
   f.tried[cur.id] = { tries, fails, left, dead, at: now };
   const row = { key: cur.key, game: cur.game, id: cur.id };
   if (cur.own) {
@@ -743,7 +747,7 @@ async function changeChannel(ctx, tab, why) {
     row.live = await liveAmong(row.chans.filter((c) => !tries.includes(c)));
     if (!row.live.length) {                                                         // aucune autre en direct
       if (why === 'stuck') putAside(ctx, cur);
-      else if (why === 'dead') pauseCamp(f, cur, now);
+      else if (why === 'dead') pauseCamp(ctx, cur);
       else { f.none[cur.id] = now; if (!fails) delete f.tried[cur.id]; }
       f.cur = null;
       return;
