@@ -475,10 +475,13 @@ const names = (o) => Object.keys(o);
     g = await go(['a'], [own('x', 50, 'a'), camp('p', 'Palia', 90)]); await g.pick('a', 'fortnite');
     for (let i = 0; i < 6; i++) { stop(g); await g.minute(2); g.farmTab().live.playing = true; await g.minute(11); } assert.deepStrictEqual([g.store.farm.cur.id, g.store.farm.cur.channel, g.store.farm.aside], ['x', 'a', {}]);
     // Elle relit 10 min, puis s'arrete encore : rechargee a nouveau avant tout affichage.
-    g = await go(['a'], [own('x', 50, 'a')]); await g.pick('a', 'fortnite'); for (const n of [1, 2]) { stop(g); await g.minute(n === 1 ? 4 : 2); assert.strictEqual(g.calls.reloaded.length, n); g.farmTab().live.playing = true; await g.minute(11); }
+    g = await go(['a'], [own('x', 50, 'a')]); await g.pick('a', 'fortnite'); for (const n of [1, 2, 3]) { stop(g); await g.minute(n === 1 ? 4 : 2); assert.strictEqual(g.calls.reloaded.length, n); g.farmTab().live.playing = true; await g.minute(11); }
     // Elle ferme dans 2 h, il reste 1 h a regarder : reprise avant une heure, a temps.
     g = await go(['a'], [own('x', 2, 'a'), camp('p', 'Palia', 90)]); assert.strictEqual(g.store.farm.cur.id, 'x'); await g.pick('a', 'fortnite'); stop(g); await g.minute(10); assert.strictEqual(g.store.farm.cur.id, 'p');
     assert.strictEqual(g.store.farm.aside.x.until - g.now(), (T0 + 2 * H - g.now() - H) / 2);
+    // Ouverte a toutes : la pause vaut pour tout le jeu, la plus pressee de ses campagnes decide ; une autre, reservee, non.
+    { const c2 = (id, min, o) => ({ ...camp(id, 'Fortnite', 2, [min]), ...o }); g = await go([], [c2('g', 15), c2('h', 70), c2('r', 100, { chans: ['z'] }), camp('p', 'Palia', 90)]);
+      for (const c of ['c1', 'c2', 'c3', 'c4', 'c5']) { await g.pick(c, 'fortnite'); stop(g); await g.minute(4); } assert.strictEqual(g.store.farm.aside.fortnite.until - g.now(), Math.max(5 * 60e3, (T0 + 2 * H - g.now() - 70 * 60e3) / 2)); }
     // Ouverte a toutes les chaines : une autre apres chaque arret, jamais comptee comme un echec ; cinq de suite, un autre jeu.
     g = await go([], [camp('g', 'Fortnite', 50), camp('p', 'Palia', 90)]); assert.strictEqual(g.store.farm.cur.id, 'g');
     for (const c of ['c1', 'c2', 'c3', 'c4', 'c5']) { assert.deepStrictEqual([g.store.farm.cur.id, g.store.farm.cur.phase, g.store.farm.cur.fails], ['g', 'search', 0]); assert.ok(c === 'c1' || g.farmTab().url.includes('taskip=')); await g.pick(c, 'fortnite'); stop(g); await g.minute(4); }

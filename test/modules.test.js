@@ -203,6 +203,9 @@ const flush = () => new Promise((r) => setImmediate(r));
     g = go({}, true, r); for (const s of lu) { g.e.advance(7999); g.e.advance(1); g.joue(s); g.temps(); g.e.tick(); } for (let i = 0; i < 4; i++) { g.e.advance(8000); g.e.tick(); }
     assert.deepStrictEqual(g.sauts.slice(0, sauts.length), sauts);
   }
+  // Plus de trous que d'essais : chacun est passe, tant que l'image relit entre deux. Immobile au bord : trois essais, pas plus.
+  g = go({}, true, [[84, 100], [106, 110], [120, 124], [130, 136], [142, 300]]); for (const s of [3.9, 3.9, 5.9, 2]) { g.e.advance(8000); g.joue(s); g.temps(); g.e.tick(); } assert.deepStrictEqual(g.sauts, [6.1, 10.1, 6.1, 6.1]);
+  g = go({}, true, [[90, 100], [106, 200]]); for (let i = 0; i < 9; i++) { g.e.advance(8000); g.e.tick(); } assert.deepStrictEqual(g.sauts, [6.1, 0.1, 0.1]);
   // Miette entre deux trous : passee avec eux ; 1 s pleine : lue.
   for (const [r, s] of [[[[90, 100], [100.3, 101.2], [101.5, 200]], 1.6], [[[90, 100], [100.3, 101.3], [101.5, 200]], 0.4], [[[90, 100], [130, 200]], 30.1]]) { g = go({}, true, r); g.e.advance(8000); assert.strictEqual(g.sauts[0], s); }
   for (const r of [[[90, 100.5], [102, 131]], [[101.9, 131]]]) { g = go({}, true, r); g.e.advance(8000); assert.strictEqual(g.sauts.length, 1); }

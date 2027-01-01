@@ -14,7 +14,8 @@
 // quand l'onglet est affiche, exactement ou elle en etait. Un saut de 0,1 s sur place relance le decodage ; arretee au
 // bord d'un trou de la memoire (30 s au plus), elle passe de l'autre cote. Seul ce bout
 // manquant est saute : la suite de la pub ou du stream est jouee. Trous de 0,1 s aux coupures pub, et de 6 a 16 s quand
-// des morceaux ne sont jamais arrives (mesure du 01/01/2027, deux arrets). Trois essais au plus par arret, puis le farm affiche l'onglet.
+// des morceaux ne sont jamais arrives (mesure du 01/01/2027, deux arrets). Trois essais au plus par
+// arret (un trou de plus, atteint en lisant, n'en est pas un), puis le farm affiche l'onglet.
 window.TA = window.TA || {};
 TA.modules = TA.modules || {};
 TA.modules.keepalive = (function () {
@@ -116,9 +117,11 @@ TA.modules.keepalive = (function () {
     }
     if (Math.abs(t - h.t) > 1) { h.t = t; h.at = now; }
     h.seen = now;
-    h.why = h.n >= MAX_KICKS ? 'max' : '';
-    if (h.why) return false;
     const land = landing(v);
+    // Arrivee au trou suivant apres un saut reussi : ce n'est pas un essai de plus sur le meme arret.
+    const next = !!land && land.hole > 0 && since > EDGE_S;
+    h.why = h.n >= MAX_KICKS && !next ? 'max' : '';
+    if (h.why) return false;
     h.why = v.paused ? 'pause' : v.ended ? 'finie' : v.seeking ? 'saut' : v.readyState !== 2 ? 'prete ' + v.readyState : land ? '' : 'donnees';
     if (h.why) { h.at = now; return false; }
     if (now - h.at < STUCK_MS) return true;

@@ -572,9 +572,10 @@ function offKey(cur) { return cur.own ? cur.id : cur.key; }
 // L'image s'arretait et il n'y a pas d'autre chaine : un autre jeu, et nouvel essai dans une heure, plus tot si la
 // campagne va fermer, sur toutes les chaines. Un echec "aucun drop n'avancait" reste compte.
 function pauseCamp({ farm: f, now, list, stats, earned }, cur) {
-  const camp = (list || []).find((c) => c.id === cur.id);
+  // Pour tout le jeu si la campagne est ouverte a toutes les chaines : la plus pressee de ses campagnes decide.
+  const camps = (list || []).filter((c) => c.id === cur.id || (!cur.own && TAFarm.key(c.game) === cur.key && !TAFarm.reserved(c) && c.start <= now && c.end > now));
   if (cur.fails) f.tried[cur.id] = { tries: [], fails: cur.fails, at: now }; else delete f.tried[cur.id];
-  f.aside[offKey(cur)] = { until: now + (camp ? TAFarm.haltMs(camp, list, stats, earned, now) : TAFarm.HALT_MS), why: 'left' };
+  f.aside[offKey(cur)] = { until: now + Math.min(TAFarm.HALT_MS, ...camps.map((c) => TAFarm.haltMs(c, list, stats, earned, now))), why: 'left' };
   f.cur = null;
 }
 function putAside({ farm: f, now, list, stats, earned }, cur) {
@@ -629,7 +630,7 @@ async function followCurrent(ctx) {
   if (snap && snap.playing && snap.channel && (!snap.game || !cur.slug || snap.game === cur.slug)) {
     cur.bad = 0;
     cur.paused = false;
-    if (cur.shows) {
+    if (cur.shows || cur.fresh) {
       cur.ran = (cur.ran || 0) + 1;
       if (cur.ran >= FARM_RAN_MIN) { cur.shows = 0; cur.ran = 0; cur.fresh = false; }
     }
