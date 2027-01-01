@@ -89,7 +89,7 @@ window.TA = window.TA || {};
   // Ce qui arrive au lecteur, pour savoir pourquoi l'image s'arrete et ce qui la fait repartir : les derniers
   // evenements video, et le passage devant ou derriere. Un evenement : heure, nom, numero de la video dans la
   // page (- si elle n'y est plus), donnees pretes (0 a 4). Rien d'autre n'est lu ni garde.
-  const TRAIL = 20;
+  const TRAIL = 30;
   const trail = [];
   const videoOf = (x) => (x.v ? x.v.deref() : null);   // reference faible : une video retiree par Twitch reste liberable
   function note(name, v) {
@@ -98,7 +98,7 @@ window.TA = window.TA || {};
     trail.push({ at: Date.now(), name, v: v ? new WeakRef(v) : null, n: 1, ready: v ? v.readyState || 0 : null });
     if (trail.length > TRAIL) trail.shift();
   }
-  ['loadstart', 'emptied', 'waiting', 'stalled', 'playing', 'pause', 'ended', 'error'].forEach((type) => {
+  ['loadstart', 'emptied', 'waiting', 'stalled', 'playing', 'pause', 'ended', 'error', 'seeking', 'seeked'].forEach((type) => {
     document.addEventListener(type, (e) => { if (e.target && e.target.tagName === 'VIDEO') note(type, e.target); }, true);
   });
   document.addEventListener('visibilitychange', () => note(document.hidden ? 'hidden' : 'visible', null));
@@ -164,6 +164,7 @@ window.TA = window.TA || {};
       offline: channel ? TA.dom.isChannelOffline() : false,
       player: playing || !channel ? null : safe(playerState, videos),
       trace: channel && isFarmTab() ? safe(trace, videos) : null,
+      kick: registry.keepalive && registry.keepalive.status ? registry.keepalive.status() : null,   // dernier deblocage de l'image
       stalled: !!(wd && wd.stalled),
       stalledMin: wd ? wd.stalledMin : null,
       reloads: wd ? wd.reloads : 0,

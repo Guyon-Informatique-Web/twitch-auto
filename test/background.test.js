@@ -484,6 +484,10 @@ const names = (o) => Object.keys(o);
     // Chaque arret est note avec l'etat du lecteur, et l'heure de la reprise ; les trente derniers.
     g = await go(['a'], [own('x', 50, 'a')]); await g.pick('a', 'fortnite'); g.farmTab().live.player = { v: ['1 4 0 0 1 60 1'], ad: true, txt: '' }; g.farmTab().live.trace = { log: ['-90 waiting 0 2'], ads: ['video-ad-label'] }; stop(g); await g.minute(2); const at = g.now();
     g.farmTab().live.playing = true; g.farmTab().live.trace = { log: ['-9 playing 0 4'], ads: [] }; await g.minute(3); assert.deepStrictEqual(g.store.farm.stops, [{ at, ch: 'a', v: ['1 4 0 0 1 60 1'], ad: true, txt: '', log: ['-90 waiting 0 2'], ads: ['video-ad-label'], back: at + 60000, after: { log: ['-9 playing 0 4'], ads: [] } }]);
+    // Deblocages de l'image : un par arret, complete a la reprise, sans compter d'arret ; les trente derniers.
+    { const h = await go(['a'], [own('x', 50, 'a')]); await h.pick('a', 'fortnite'); const live = h.farmTab().live; live.kick = { at: 5, ch: 'a', n: 1 }; await h.minute(2); assert.deepStrictEqual(h.store.farm.kicks, [{ at: 5, ch: 'a', n: 1 }]);
+      live.kick = { at: 5, ch: 'a', n: 2, back: 9 }; await h.minute(1); assert.deepStrictEqual(h.store.farm.kicks, [{ at: 5, ch: 'a', n: 2, back: 9 }]); assert.ok(!h.store.farm.stops);
+      for (let i = 10; i < 45; i++) { live.kick = { at: i, ch: 'a', n: 1 }; await h.minute(1); } assert.deepStrictEqual([h.store.farm.kicks.length, h.store.farm.kicks[29].at], [30, 44]); }
     for (let i = 0; i < 32; i++) { stop(g); await g.minute(2); g.farmTab().live.playing = true; await g.minute(11); } assert.strictEqual(g.store.farm.stops.length, 30);
     // Chrome reduit : l'arret est note quand meme, une fois, sans rien changer d'autre.
     g = await go(['a'], [own('x', 50, 'a')], { windowState: 'fullscreen' }); await g.pick('a', 'fortnite'); stop(g); await g.minute(2); const t2 = g.now(); await g.minute(6);

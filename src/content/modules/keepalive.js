@@ -9,6 +9,10 @@
 // Chrome refuse l'autoplay AVEC SON d'un onglet jamais clique -> repli en muet.
 // Au premier plan, ne relance qu'au retour, et seulement une video arretee en fond : une pause
 // volontaire est respectee.
+// Image bloquee (mesure du 01/01/2027, 3 arrets sur 3) : onglet cache, une dizaine de secondes apres le debut
+// d'une coupure pub, la video s'arrete sans pause ni erreur, avec 30 s d'avance en memoire, et ne repart que
+// quand l'onglet est affiche, exactement ou elle en etait. Un saut de 0,1 s sur place relance le decodage ;
+// rien n'est passe, ni la pub ni le stream. Trois essais au plus par arret, puis le farm affiche l'onglet.
 window.TA = window.TA || {};
 TA.modules = TA.modules || {};
 TA.modules.keepalive = (function () {
@@ -22,6 +26,13 @@ TA.modules.keepalive = (function () {
   const stopped = new Set();          // videos arretees en fond, a relancer meme au retour devant
   let retry = null;
   const mutedByUs = new Set();        // videos dont le son a ete coupe par le repli ci-dessous
+  const STUCK_MS = 8000;              // immobile depuis ce temps : bloquee
+  const STUCK_AHEAD_S = 3;            // en dessous, elle attend des donnees : un saut n'y changerait rien
+  const MAX_KICKS = 3;
+  const KICK_S = 0.1;
+  let held = new WeakMap();           // video -> { t: position, at: immobile depuis, n: essais, kick }
+  let kick = null;                    // dernier deblocage { at, ch, n: essais, back: heure de la reprise }
+  let probe = null;
 
   function play(v, force) {
     const now = Date.now();
@@ -67,6 +78,32 @@ TA.modules.keepalive = (function () {
   }
   function onPlaying(e) { stopped.delete(e.target); }
 
+  // Secondes d'avance SANS TROU a partir de la position.
+  function room(v) {
+    const b = v.buffered;
+    for (let i = 0; b && i < b.length; i++) { if (b.start(i) <= v.currentTime && v.currentTime <= b.end(i)) return b.end(i) - v.currentTime; }
+    return 0;
+  }
+  // true : bloquee, a regarder de nouveau.
+  function unstick(v) {
+    const now = Date.now();
+    const t = v.currentTime;
+    let h = held.get(v);
+    if (!h || Math.abs(t - h.t) > 1) {
+      if (h && h.kick && t > h.t) h.kick.back = now;
+      h = { t, at: now, n: 0, kick: null };
+      held.set(v, h);
+    }
+    if (v.paused || v.ended || v.seeking || v.readyState !== 2 || h.n >= MAX_KICKS || room(v) < STUCK_AHEAD_S) return false;
+    if (now - h.at < STUCK_MS) return true;
+    h.n += 1;
+    h.at = now;
+    if (!h.kick) { h.kick = { at: now, ch: TA.dom.currentChannel() }; kick = h.kick; }
+    h.kick.n = h.n;
+    v.currentTime = t + KICK_S;
+    return true;
+  }
+
   // Retour devant pendant que la video etait encore arretee : personne ne l'a mise en pause.
   function resumeStopped() {
     stopped.forEach((v) => { if (v.isConnected && v.paused && !v.ended && !TA.dom.isUserPaused(v)) play(v, true); });   // une seule fois : sans garde
@@ -75,19 +112,27 @@ TA.modules.keepalive = (function () {
 
   function sweep() {
     if (!document.hidden || !TA.dom.currentChannel()) return;
-    document.querySelectorAll('video').forEach((v) => { if (shouldResume(v)) play(v); });
+    let again = false;
+    document.querySelectorAll('video').forEach((v) => {
+      if (shouldResume(v)) play(v);
+      if (unstick(v)) again = true;
+    });
+    if (again && !probe) probe = setTimeout(() => { probe = null; sweep(); }, STUCK_MS);
   }
 
-  function onVis() { if (document.hidden) sweep(); else { giveSoundBack(); resumeStopped(); } }
+  // Affiche, l'image repart d'elle-meme : ce n'est pas notre relance.
+  function onVis() { if (document.hidden) sweep(); else { held = new WeakMap(); giveSoundBack(); resumeStopped(); } }
 
   return {
     id: 'keepalive',
     settingKey: 'keepAlive',
+    status: () => (kick ? { ...kick } : null),
     start() {
       active = true;
       // En capture : 'pause' et 'playing' ne remontent pas, et toute nouvelle video est couverte.
       document.addEventListener('pause', onPause, true);
       document.addEventListener('playing', onPlaying, true);
+      document.addEventListener('waiting', sweep, true);
       unsub = TA.dom.subscribe(sweep);
       document.addEventListener('visibilitychange', onVis);
       document.addEventListener('click', giveSoundBack, true);
@@ -97,6 +142,8 @@ TA.modules.keepalive = (function () {
       active = false;
       document.removeEventListener('pause', onPause, true);
       document.removeEventListener('playing', onPlaying, true);
+      document.removeEventListener('waiting', sweep, true);
+      if (probe) { clearTimeout(probe); probe = null; }
       if (retry) { clearTimeout(retry); retry = null; }
       stopped.clear();
       if (unsub) { unsub(); unsub = null; }

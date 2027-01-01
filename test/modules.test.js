@@ -160,6 +160,37 @@ const flush = () => new Promise((r) => setImmediate(r));
   pause(); e.setHidden(false); assert.strictEqual(v.paused, true, 'pause au premier plan');
   mod.stop(); e.hidden = true; pause(); assert.strictEqual(v.paused, true, 'anti-pause coupe');
 }
+{ // Image bloquee onglet cache, donnees en memoire : un petit saut sur place la relance, trois fois au plus
+  const plain = (x) => JSON.parse(JSON.stringify(x));
+  const go = (o = {}, hidden = true, ranges = [[90, 131]]) => {
+    const e = env({ hidden }); let t = 100; const sauts = [];
+    const v = video({ readyState: 2, muted: true, seeking: false, buffered: { get length() { return ranges.length; }, start: (i) => ranges[i][0], end: (i) => ranges[i][1] }, ...o });
+    Object.defineProperty(v, 'currentTime', { get: () => t, set: (x) => { sauts.push(Math.round((x - t) * 10) / 10); t = x; if (e.repart) v.readyState = 4; } });
+    e.videos = [v]; const mod = e.load('modules/keepalive.js').keepalive; mod.start(); const at = e.now();
+    return { e, v, mod, sauts, at, joue: (s) => { t += s; }, wait: () => e.document.dispatchEvent({ type: 'waiting', target: v }) };
+  };
+  // Le saut vient a 8 s, pas avant ; il fait repartir l'image : un seul, note avec l'heure de la reprise.
+  let g = go(); g.e.repart = true; assert.strictEqual(g.mod.status(), null);
+  g.e.advance(7999); assert.deepStrictEqual(g.sauts, []); g.e.advance(1); g.v.readyState = 2; g.e.tick(); assert.deepStrictEqual(g.sauts, [0.1], 'pas deux sauts de suite'); g.v.readyState = 4;
+  assert.deepStrictEqual(plain(g.mod.status()), { at: g.at + 8000, ch: 'chan', n: 1 }); g.e.advance(2000); g.joue(2); g.e.tick();
+  assert.deepStrictEqual(plain(g.mod.status()), { at: g.at + 8000, ch: 'chan', n: 1, back: g.at + 10000 }); g.e.advance(60000); assert.deepStrictEqual(g.sauts, [0.1]);
+  // Nouvel arret plus tard, signale par 'waiting' : nouveau deblocage.
+  g.v.readyState = 2; g.joue(20); g.wait(); g.e.advance(8000); assert.deepStrictEqual(g.sauts, [0.1, 0.1]); assert.strictEqual(g.mod.status().at, g.at + 78000);
+  // Rien n'y fait : trois essais, une seule note, sans heure de reprise ; affichee, elle repart sans nous.
+  g = go(); for (let i = 0; i < 9; i++) g.e.advance(8000); assert.deepStrictEqual(g.sauts, [0.1, 0.1, 0.1]); assert.deepStrictEqual(plain(g.mod.status()), { at: g.at + 8000, ch: 'chan', n: 3 });
+  g.e.setHidden(false); g.v.readyState = 4; g.joue(30); g.e.setHidden(true); g.e.tick(); assert.strictEqual(g.mod.status().back, undefined);
+  // Flux recharge depuis le debut : pas une reprise.
+  g = go(); g.e.advance(8000); g.joue(-90); g.e.tick(); assert.strictEqual(g.mod.status().back, undefined);
+  // Jamais : image qui avance, en pause voulue, finie, en plein saut, sans donnees devant elle (fin de la memoire ou trou), onglet devant.
+  const jamais = (x, nom) => { for (let i = 0; i < 6; i++) { x.e.advance(8000); x.e.tick(); } assert.deepStrictEqual(x.sauts, [], nom); };
+  jamais(go({ readyState: 4 }), 'prete'); jamais(go({ readyState: 1 }), 'sans image'); jamais(go({ ended: true }), 'finie'); jamais(go({ seeking: true }), 'en plein saut');
+  jamais(go({}, true, [[90, 102.9]]), 'trop peu de donnees'); jamais(go({}, true, [[90, 101], [105, 200]]), 'trou'); jamais(go({}, true, []), 'rien en memoire'); jamais(go({}, true, [[105, 200]]), 'donnees plus loin'); jamais(go({}, false), 'onglet devant');
+  g = go({ play() { return Promise.resolve(); } }); g.v.paused = true; jamais(g, 'en pause');
+  g = go({}, true, [[0, 50], [90, 103]]); g.e.advance(8000); assert.deepStrictEqual(g.sauts, [0.1], 'deuxieme morceau, 3 s d avance');
+  g = go(); for (let i = 0; i < 20; i++) { g.e.advance(4000); g.joue(3); g.e.tick(); } assert.deepStrictEqual(g.sauts, [], 'lente, mais elle avance');
+  // Module arrete : plus rien, meme avec un controle en attente.
+  g = go(); g.mod.stop(); g.e.advance(20000); g.wait(); g.e.advance(20000); assert.deepStrictEqual(g.sauts, []);
+}
 // --- spoof (monde de la page) ---
 {
   const e = env({ hidden: true }); e.load('spoof.js');

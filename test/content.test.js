@@ -6,7 +6,7 @@ const path = require('path');
 const vm = require('vm');
 const read = (f) => fs.readFileSync(path.join(__dirname, '../src', f), 'utf8');
 
-const MEDIA = ['loadstart', 'emptied', 'waiting', 'stalled', 'playing', 'pause', 'ended', 'error'];
+const MEDIA = ['loadstart', 'emptied', 'waiting', 'stalled', 'playing', 'pause', 'ended', 'error', 'seeking', 'seeked'];
 function page({ settings, pathname = '/chan', hidden = false } = {}) {
   let clock = 1e9;
   const on = {};
@@ -39,7 +39,7 @@ function page({ settings, pathname = '/chan', hidden = false } = {}) {
   g.TA.log = { info() {}, warn() {}, error: (m, e) => { throw e; } };
   const mod = (id, settingKey, more) => ({ id, settingKey, start: () => p.log.push('+' + id), stop: () => p.log.push('-' + id), ...more });
   g.TA.modules = {
-    points: mod('points', 'points'), keepalive: mod('keepalive', 'keepAlive'),
+    points: mod('points', 'points'), keepalive: mod('keepalive', 'keepAlive', { status: () => p.kick || null }),
     drops: mod('drops', 'drops', { refreshSoon: () => { p.refreshed += 1; } }),
     participate: mod('participate', 'participate', { ignoreMaster: true })
   };
@@ -121,13 +121,14 @@ const video = (o) => ({ paused: false, ended: false, readyState: 4, currentTime:
   assert.strictEqual(p.ask('liveState').trace, null, 'pas un onglet du farm'); p.farm = true; p.advance(30000);
   assert.deepStrictEqual(plain(p.ask('liveState').trace), { log: ['-590 playing 0 2', '-110 loadstart 1 0', '-90 waiting*2 0 2'], ads: ['video-ad-label', 'ad-banner'], v: ['0 2 0 0 0 100 1 2 4 300 160 b', '0 0 0 0 0 5 1 0 -1 300 0 h'] });
   assert.strictEqual(p.ask('liveState').player.v[0], '0 2 0 0 0 100 1 2 4 300 160 b');
-  // Affiche, l'image repart ; la video de la pub a quitte la page ; les vingt derniers evenements seulement.
+  // Affiche, l'image repart ; la video de la pub a quitte la page ; les trente derniers evenements seulement.
   p.hidden = false; p.fire('visibilitychange'); p.videos = [main]; p.fire('playing', { target: main });
   assert.deepStrictEqual(plain(p.ask('liveState').trace.log), ['-590 playing 0 2', '-110 loadstart - 0', '-90 waiting*2 0 2', '0 visible', '0 playing 0 2']);
-  for (let i = 0; i < 30; i++) { p.fire('pause', { target: main }); p.fire('playing', { target: main }); } assert.strictEqual(p.ask('liveState').trace.log.length, 20);
-  // Les plus recents restent ; un evenement par video, chacun des huit types, et le passage derriere.
+  for (let i = 0; i < 30; i++) { p.fire('pause', { target: main }); p.fire('playing', { target: main }); } assert.strictEqual(p.ask('liveState').trace.log.length, 30);
+  assert.strictEqual(p.ask('liveState').kick, null); p.kick = { at: 1, ch: 'a', n: 1 }; assert.strictEqual(p.ask('liveState').kick.at, 1);
+  // Les plus recents restent ; un evenement par video, chacun des dix types, et le passage derriere.
   MEDIA.forEach((t) => p.fire(t, { target: main })); p.videos = [main, ad]; p.fire('waiting', { target: main }); p.fire('waiting', { target: ad }); p.hidden = true; p.fire('visibilitychange');
-  assert.deepStrictEqual(plain(p.ask('liveState').trace.log.slice(-11)), [...MEDIA.map((t) => '0 ' + t + ' 0 2'), '0 waiting 0 2', '0 waiting 1 0', '0 hidden']);
+  assert.deepStrictEqual(plain(p.ask('liveState').trace.log.slice(-13)), [...MEDIA.map((t) => '0 ' + t + ' 0 2'), '0 waiting 0 2', '0 waiting 1 0', '0 hidden']);
   // Reperes de pub : mot entier, toute casse, 40 caracteres et six noms au plus.
   const long = 'ad-' + 'x'.repeat(60), marks = (l) => { p.marks = l.map((n) => ({ 'data-a-target': n })); return plain(p.ask('liveState').trace.ads); };
   assert.deepStrictEqual(marks(['admin-menu', 'load-more', 'stream-ads-x', 'Video-AD', long]), ['stream-ads-x', 'Video-AD', long.slice(0, 40)]);
