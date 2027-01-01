@@ -39,7 +39,7 @@ function page({ settings, pathname = '/chan', hidden = false } = {}) {
   g.TA.log = { info() {}, warn() {}, error: (m, e) => { throw e; } };
   const mod = (id, settingKey, more) => ({ id, settingKey, start: () => p.log.push('+' + id), stop: () => p.log.push('-' + id), ...more });
   g.TA.modules = {
-    points: mod('points', 'points'), keepalive: mod('keepalive', 'keepAlive', { status: () => p.kick || null }),
+    points: mod('points', 'points'), keepalive: mod('keepalive', 'keepAlive', { status: () => p.kick || null, look: (l) => ['vu ' + l.length] }),
     drops: mod('drops', 'drops', { refreshSoon: () => { p.refreshed += 1; } }),
     participate: mod('participate', 'participate', { ignoreMaster: true })
   };
@@ -114,13 +114,13 @@ const video = (o) => ({ paused: false, ended: false, readyState: 4, currentTime:
 // Trace du lecteur, onglet du farm seulement : evenements des videos, passage devant, reperes de pub.
 {
   const p = page({ settings: {}, hidden: true }); await flush(); const plain = (x) => JSON.parse(JSON.stringify(x));
-  const main = video({ tagName: 'VIDEO', readyState: 2, networkState: 2, videoHeight: 160, currentSrc: 'blob:x', currentTime: 100, buffered: { length: 2, end: (i) => [40, 103.6][i] } }), ad = video({ tagName: 'VIDEO', readyState: 0, currentSrc: 'https://x/y.mp4', buffered: { length: 0, end: () => { throw new Error('vide'); } } });
+  const main = video({ tagName: 'VIDEO', readyState: 2, networkState: 2, videoHeight: 160, currentSrc: 'blob:x', currentTime: 100, buffered: { length: 4, start: (i) => [0, 90, 100.3, 140][i], end: (i) => [98.9, 100.004, 103.6, 150][i] } }), ad = video({ tagName: 'VIDEO', readyState: 0, currentSrc: 'https://x/y.mp4', buffered: { length: 0, end: () => { throw new Error('vide'); } } });
   p.videos = [main, ad]; p.fire('playing', { target: main }); p.advance(480000);
   p.fire('loadstart', { target: ad }); p.fire('waiting', { target: main }); p.advance(20000); p.fire('waiting', { target: main }); p.fire('error', { target: { tagName: 'IMG' } });
   p.marks = [{ 'data-a-target': 'video-ad-label' }, { 'data-test-selector': 'ad-banner' }, { 'data-a-target': 'player-overlay', 'data-test-selector': 'load-more' }, { 'data-a-target': 'video-ad-label' }]; p.advance(60000);
   assert.strictEqual(p.ask('liveState').trace, null, 'pas un onglet du farm'); p.farm = true; p.advance(30000);
-  assert.deepStrictEqual(plain(p.ask('liveState').trace), { log: ['-590 playing 0 2', '-110 loadstart 1 0', '-90 waiting*2 0 2'], ads: ['video-ad-label', 'ad-banner'], v: ['0 2 0 0 0 100 1 2 4 300 160 b', '0 0 0 0 0 5 1 0 -1 300 0 h'] });
-  assert.strictEqual(p.ask('liveState').player.v[0], '0 2 0 0 0 100 1 2 4 300 160 b');
+  assert.deepStrictEqual(plain(p.ask('liveState').trace), { log: ['-590 playing 0 2', '-110 loadstart 1 0', '-90 waiting*2 0 2'], ads: ['video-ad-label', 'ad-banner'], v: ['0 2 0 0 0 100 1 2 50 300 160 b', '0 0 0 0 0 5 1 0 -1 300 0 h'], buf: ['-10:0 0.3:3.6 40:50', ''], look: ['vu 2'] });
+  assert.strictEqual(p.ask('liveState').player.v[0], '0 2 0 0 0 100 1 2 50 300 160 b');
   // Affiche, l'image repart ; la video de la pub a quitte la page ; les trente derniers evenements seulement.
   p.hidden = false; p.fire('visibilitychange'); p.videos = [main]; p.fire('playing', { target: main });
   assert.deepStrictEqual(plain(p.ask('liveState').trace.log), ['-590 playing 0 2', '-110 loadstart - 0', '-90 waiting*2 0 2', '0 visible', '0 playing 0 2']);

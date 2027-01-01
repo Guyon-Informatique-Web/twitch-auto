@@ -115,8 +115,18 @@ window.TA = window.TA || {};
     return {
       log: trail.map((x) => [Math.round((x.at - now) / 1000), x.name + (x.n > 1 ? '*' + x.n : ''), ...(x.v ? [videos.includes(videoOf(x)) ? videos.indexOf(videoOf(x)) : '-', x.ready] : [])].join(' ')),
       ads: adMarks(),
-      v: videoStates(videos)
+      v: videoStates(videos),
+      buf: videos.slice(0, 3).map(pieces),
+      look: registry.keepalive && registry.keepalive.look ? registry.keepalive.look(videos.slice(0, 3)) : null
     };
+  }
+  // Morceaux de video en memoire autour de la position, en secondes ("-20:0 0.3:30") : un trou arrete l'image.
+  function pieces(v) {
+    const b = v.buffered;
+    const at = (x) => Math.round((x - v.currentTime) * 100) / 100;
+    const all = [];
+    for (let i = 0; b && i < b.length; i++) { if (at(b.end(i)) >= -1) all.push(at(b.start(i)) + ':' + at(b.end(i))); }
+    return all.slice(0, 4).join(' ');
   }
   function ahead(v) {
     const b = v.buffered;
